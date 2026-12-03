@@ -1,0 +1,31 @@
+{
+  "name": "arena-fighter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser-based 2D side-view multiplayer arena fighter. Self-hosted on a LAN.",
+  "scripts": {
+    "start": "vite build && tsx server/index.ts",
+    "serve": "tsx server/index.ts",
+    "build": "vite build",
+    "dev": "concurrently -k -n server,client \"tsx watch server/index.ts\" \"vite\"",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx test/sim.test.ts && tsx test/net.test.ts",
+    "tunnel": "npx -y cloudflared@0.9.0 tunnel --url http://localhost:3000"
+  },
+  "dependencies": {
+    "phaser": "3.90.0",
+    "tsx": "4.19.4",
+    "vite": "6.3.5",
+    "ws": "8.18.2"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.21",
+    "@types/ws": "8.18.1",
+    "concurrently": "9.1.2",
+    "typescript": "5.8.3"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

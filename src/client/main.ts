@@ -1,0 +1,389 @@
+import Phaser from 'phaser';
+import { ARCHETYPES, Arch, GameEvent, GameState } from '../shared/sim';
+import type { LobbyPlayer, ServerMsg } from '../shared/protocol';
+import type { GameConfig } from '../shared/config';
+import { ACTIONS } from '../shared/input';
+import { VIEW_H, VIEW_W } from '../shared/stage';
+import { Net } from './net';
+import { Keyboard, ACTION_LABELS, keyName } from './keys';
+import { Predictor } from './predict';
+import { ArenaScene, TRIM_CSS } from './render';
+
+const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string; twist: string }> = {
+  duelist: { name: 'Duelist', style: 'Fast, technical combos', trait: 'Longer cancel windows; can chain light into light and cancel on block.', twist: 'Sword: Blade Dance. Each hit in a combo makes your next attack faster.' },
+  brawler: { name: 'Brawler', style: 'Heavy hits, armour', trait: 'Heavy attacks have super armour against hits of 8 damage or less.', twist: 'Sword: Greatsword Grip. Slower, fully armoured heavy swings that break shields.' },
+  skirmisher: { name: 'Skirmisher', style: 'Mobility, hit-and-run', trait: 'Two air-dashes instead of one.', twist: 'Sword: Dash-Slash. Your dash cuts through anyone in the way.' },
+  warden: { name: 'Warden', style: 'Defence and punishes', trait: 'A larger parry window.', twist: 'Sword: Counter-Edge. A parry with the sword fires a guaranteed counter-slash.' },
+};
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+function store(key: string, v?: string): string {
+  try {
+    if (v !== undefined) localStorage.setItem(key, v);
+    return localStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+// ---------------------------------------------------------------- state
+
+const net = new Net();
+const keys = new Keyboard();
+let myId = -1;
+let roomCode = '';
+let hostId = -1;
+let lobbyPlayers: LobbyPlayer[] = [];
+let myArch: Arch = (ARCHETYPES.includes(store('arena-fighter.arch') as Arch) ? store('arena-fighter.arch') : 'duelist') as Arch;
+let predictor: Predictor | null = null;
+let scene: ArenaScene | null = null;
+let game: Phaser.Game | null = null;
+let lastEnded = false;
+
+// ---------------------------------------------------------------- screens
+
+function show(id: 'menu' | 'lobby' | 'game-screen') {
+  for (const s of ['menu', 'lobby', 'game-screen']) $(s).classList.toggle('hidden', s !== id);
+  keys.enabled = id === 'game-screen';
+}
+
+function renderArchs(el: HTMLElement, compact: boolean) {
+  el.innerHTML = ARCHETYPES.map((a) => {
+    const i = ARCH_INFO[a];
+    return `<button class="arch ${a === myArch ? 'on' : ''}" data-arch="${a}"><b>${i.name}</b><small>${i.style}. ${i.trait}</small><small class="twist">${i.twist}</small></button>`;
+  }).join('');
+  el.querySelectorAll<HTMLButtonElement>('.arch').forEach((b) =>
+    b.addEventListener('click', () => {
+      myArch = b.dataset.arch as Arch;
+      store('arena-fighter.arch', myArch);
+      renderArchs($('archs'), false);
+      renderArchs($('lobby-archs'), true);
+      if (roomCode) net.send({ t: 'arch', arch: myArch });
+    }),
+  );
+  void compact;
+}
+
+// ---------------------------------------------------------------- menu
+
+const nameInput = $<HTMLInputElement>('name');
+const codeInput = $<HTMLInputElement>('code');
+nameInput.value = store('arena-fighter.name');
+const urlRoom = new URLSearchParams(location.search).get('room');
+if (urlRoom) codeInput.value = urlRoom.toUpperCase().slice(0, 4);
+renderArchs($('archs'), false);
+renderArchs($('lobby-archs'), true);
+
+async function ensureConnected() {
+  if (net.open) return;
+  await net.connect();
+}
+
+async function go(kind: 'create' | 'join') {
+  $('menu-error').textContent = '';
+  const name = nameInput.value.trim() || 'Player';
+  store('arena-fighter.name', name);
+  const code = codeInput.value.trim().toUpperCase();
+  if (kind === 'join' && code.length !== 4) {
+    $('menu-error').textContent = 'Enter the 4-letter room code.';
+    return;
+  }
+  try {
+    await ensureConnected();
+  } catch (e) {
+    $('menu-error').textContent = (e as Error).message;
+    return;
+  }
+  if (kind === 'create') net.send({ t: 'create', name, arch: myArch, tapJump: keys.tapJump });
+  else net.send({ t: 'join', code, name, arch: myArch, tapJump: keys.tapJump });
+}
+
+$('create').addEventListener('click', () => go('create'));
+$('join').addEventListener('click', () => go('join'));
+codeInput.addEventListener('keydown', (e) => e.key === 'Enter' && go('join'));
+
+// ---------------------------------------------------------------- lobby
+
+$('add-bot').addEventListener('click', () => net.send({ t: 'addBot' }));
+$('remove-bot').addEventListener('click', () => net.send({ t: 'removeBot' }));
+$('start').addEventListener('click', () => net.send({ t: 'start' }));
+$('back-lobby').addEventListener('click', () => net.send({ t: 'toLobby' }));
+const sendConfig = () =>
+  net.send({ t: 'config', config: { startingLives: Number($<HTMLSelectElement>('cfg-lives').value), leaderRule: $<HTMLSelectElement>('cfg-leader').value as GameConfig['leaderRule'], suddenDeathSeconds: Number($<HTMLSelectElement>('cfg-sd').value) } });
+for (const id of ['cfg-lives', 'cfg-leader', 'cfg-sd']) $(id).addEventListener('change', sendConfig);
+
+function renderLobby(players: LobbyPlayer[], config: GameConfig) {
+  const isHost = hostId === myId;
+  $('room-code').textContent = roomCode;
+  $('count').textContent = `(${players.length}/${config.maxPlayers})`;
+  $('players').innerHTML = players
+    .map((p, i) => `<li><span class="swatch" style="background:${TRIM_CSS[i % 8]}"></span>${esc(p.name)}${p.id === myId ? ' <span class="muted">(you)</span>' : ''}<span class="tag">${ARCH_INFO[p.arch].name}${p.id === hostId ? ' · host' : ''}${p.bot ? ' · bot' : ''}</span></li>`)
+    .join('');
+  $('host-bots').classList.toggle('hidden', !isHost);
+  const startBtn = $<HTMLButtonElement>('start');
+  startBtn.classList.toggle('hidden', !isHost);
+  startBtn.textContent = players.length < 2 ? 'Start practice (solo)' : 'Start match';
+  $('wait-note').textContent = isHost ? (players.length < 2 ? 'Add a bot or wait for friends. Solo matches never end.' : '') : 'Waiting for the host to start…';
+  $<HTMLSelectElement>('cfg-lives').value = String(config.startingLives);
+  $<HTMLSelectElement>('cfg-leader').value = config.leaderRule;
+  $<HTMLSelectElement>('cfg-sd').value = String(config.suddenDeathSeconds);
+  for (const id of ['cfg-lives', 'cfg-leader', 'cfg-sd']) $<HTMLSelectElement>(id).disabled = !isHost;
+  $('rules-note').textContent = isHost ? '' : '(host sets these)';
+}
+
+function renderShareLinks(lanUrls: string[]) {
+  // If you opened the game via localhost, friends need your LAN address instead.
+  const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const bases = local && lanUrls.length ? lanUrls : [location.origin];
+  $('share-links').innerHTML = bases
+    .map((b) => `${b}/?room=${roomCode}`)
+    .map((u) => `<div class="share-link"><input readonly value="${esc(u)}" /><button data-copy="${esc(u)}">Copy</button></div>`)
+    .join('') + (local && !lanUrls.length ? '<div class="muted">No network address found. Are you on Wi-Fi or Ethernet?</div>' : '');
+  $('share-links').querySelectorAll<HTMLButtonElement>('button[data-copy]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy!);
+        b.textContent = 'Copied';
+      } catch {
+        (b.previousElementSibling as HTMLInputElement).select();
+      }
+    }),
+  );
+}
+
+// ---------------------------------------------------------------- network
+
+net.onClose = () => {
+  if (game) {
+    game.destroy(true);
+    game = null;
+    scene = null;
+  }
+  predictor = null;
+  roomCode = '';
+  show('menu');
+  $('menu-error').textContent = 'Disconnected from the server.';
+};
+
+net.onMsg = (m: ServerMsg) => {
+  switch (m.t) {
+    case 'error':
+      $('menu-error').textContent = m.msg;
+      break;
+    case 'joined':
+      myId = m.you;
+      roomCode = m.code;
+      history.replaceState(null, '', `?room=${m.code}`);
+      renderShareLinks(m.lanUrls);
+      show('lobby');
+      break;
+    case 'lobby':
+      hostId = m.host;
+      lobbyPlayers = m.players;
+      renderLobby(m.players, m.config);
+      if (m.phase === 'lobby' && predictor) leaveGame();
+      if (m.phase === 'lobby') show('lobby');
+      $('back-lobby').classList.toggle('hidden', hostId !== myId);
+      $('results-wait').classList.toggle('hidden', hostId === myId);
+      break;
+    case 'start':
+      startGame(m.state);
+      break;
+    case 'snap':
+      if (!predictor) startGame(m.state);
+      predictor!.onSnapshot(m.state, m.ack);
+      if (m.ev.length) {
+        scene?.playEvents(m.ev, m.state);
+        feed(m.ev, m.state);
+      }
+      break;
+  }
+};
+
+// ---------------------------------------------------------------- game
+
+function startGame(state: GameState) {
+  predictor = new Predictor(myId);
+  predictor.reset(state);
+  lastEnded = false;
+  $('results').classList.add('hidden');
+  $('feed').innerHTML = '';
+  $('banner').textContent = '';
+  show('game-screen');
+  if (!game) {
+    scene = new ArenaScene();
+    scene.getState = () => predictor?.state ?? null;
+    game = new Phaser.Game({
+      type: Phaser.AUTO,
+      parent: 'game',
+      width: VIEW_W,
+      height: VIEW_H,
+      backgroundColor: '#05060a',
+      scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+      input: { keyboard: false, mouse: false, touch: false },
+      audio: { noAudio: true },
+      banner: false,
+      scene: [scene],
+    });
+  }
+  scene!.myId = myId;
+}
+
+function leaveGame() {
+  predictor = null;
+}
+
+// Fixed 60 Hz input + prediction loop, independent of the render frame rate.
+const STEP = 1000 / 60;
+let acc = 0;
+let last = performance.now();
+function loop(now: number) {
+  acc += now - last;
+  last = now;
+  if (acc > 200) acc = STEP;
+  while (acc >= STEP) {
+    acc -= STEP;
+    if (predictor) {
+      const input = predictor.tick(keys.mask());
+      if (input) net.send({ t: 'in', s: input.s, b: input.b });
+    }
+  }
+  if (predictor?.state) updateHud(predictor.state);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+keys.onBlur = () => {
+  // Make sure the server sees the release even if the tab stops ticking.
+  if (predictor) {
+    const input = predictor.tick(0);
+    if (input) net.send({ t: 'in', s: input.s, b: 0 });
+  }
+};
+
+// ---------------------------------------------------------------- HUD
+
+let hudFrame = -1;
+function updateHud(s: GameState) {
+  if (s.frame === hudFrame) return;
+  hudFrame = s.frame;
+  if (s.frame % 3 === 0 || s.phase === 'ended') {
+    $('hud').innerHTML = s.players
+      .map((p) => {
+        const trim = TRIM_CSS[p.slot % 8];
+        const heat = Math.min(1, p.damage / 150);
+        const col = `rgb(255,${Math.round(255 - heat * 200)},${Math.round(255 - heat * 220)})`;
+        const pips = Array.from({ length: s.config.maxLives }, (_, i) => `<span class="pip" style="background:${i < p.lives ? trim : '#222a3d'}"></span>`).join('');
+        const status = p.mode === 'dead' ? 'respawning' : p.eliminated ? 'OUT' : p.weapon ? '⚔ sword' : '';
+        return `<div class="card ${p.eliminated ? 'out' : ''} ${s.leader === p.id ? 'leader' : ''} ${p.id === myId ? 'me' : ''}" style="border-top-color:${trim}">
+          <div class="nm" style="color:${trim}">${s.leader === p.id ? '♛ ' : ''}${esc(p.name)}</div>
+          <div class="ar">${ARCH_INFO[p.arch].name}</div>
+          <div class="dmg" style="color:${col}">${p.eliminated ? '—' : Math.floor(p.damage) + '%'}</div>
+          <div class="meta"><span>${pips}</span><span>${p.kills} KO</span><span>${status}</span></div>
+        </div>`;
+      })
+      .join('');
+  }
+  const secs = Math.floor(s.frame / 60);
+  const timer = $('timer');
+  const sd = s.config.suddenDeathSeconds;
+  if (s.suddenDeath) {
+    timer.textContent = 'SUDDEN DEATH';
+    timer.classList.add('sd');
+  } else {
+    timer.classList.remove('sd');
+    const fmt = (t: number) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    timer.textContent = sd > 0 ? `${fmt(secs)}  ·  sudden death in ${fmt(Math.max(0, sd - secs))}` : fmt(secs);
+  }
+  if (s.players.length === 1) timer.textContent = 'PRACTICE  ·  ' + timer.textContent;
+  if (s.phase === 'ended' && !lastEnded) {
+    lastEnded = true;
+    showResults(s);
+  }
+}
+
+function nameOf(s: GameState, id: number) {
+  const p = s.players.find((q) => q.id === id);
+  return p ? `<span style="color:${TRIM_CSS[p.slot % 8]}">${esc(p.name)}</span>` : '?';
+}
+
+function feed(ev: GameEvent[], s: GameState) {
+  const out: string[] = [];
+  for (const e of ev) {
+    if (e.k === 'kill') out.push(`${nameOf(s, e.killer)} KO'd ${nameOf(s, e.victim)}${e.lifeGained ? ' <span class="muted">+1 life</span>' : ''}`);
+    if (e.k === 'selfdestruct') out.push(`${nameOf(s, e.victim)} fell off`);
+    if (e.k === 'eliminated') out.push(`${nameOf(s, e.id)} is <b>eliminated</b>`);
+    if (e.k === 'suddendeath') banner('SUDDEN DEATH', '#ff3355');
+    if (e.k === 'parry') out.push(`${nameOf(s, e.v)} <b>parried</b>`);
+  }
+  const f = $('feed');
+  for (const html of out) {
+    const d = document.createElement('div');
+    d.innerHTML = html;
+    f.appendChild(d);
+    setTimeout(() => d.remove(), 4000);
+  }
+  while (f.children.length > 6) f.firstChild!.remove();
+}
+
+function banner(text: string, color: string) {
+  const b = $('banner');
+  b.textContent = text;
+  b.style.color = color;
+  setTimeout(() => b.textContent === text && (b.textContent = ''), 2500);
+}
+
+function showResults(s: GameState) {
+  const w = s.players.find((p) => p.id === s.winner);
+  $('winner').innerHTML = w ? `${nameOf(s, w.id)} wins!` : 'Draw!';
+  const order = [...s.players].sort((a, b) => (a.placement || 99) - (b.placement || 99));
+  $('standings').innerHTML = order.map((p) => `<li>${nameOf(s, p.id)} <span class="muted">· ${ARCH_INFO[p.arch].name} · ${p.kills} KO</span></li>`).join('');
+  $('results').classList.remove('hidden');
+}
+
+// ---------------------------------------------------------------- controls panel
+
+function renderBindings() {
+  $('bind-table').innerHTML = ACTIONS.map(
+    (a) => `<tr><td>${ACTION_LABELS[a]}</td><td>${keys.bindings[a].map((c, i) => `<span class="key" data-action="${a}" data-i="${i}">${keyName(c)}</span>`).join('')}<span class="key" data-action="${a}" data-i="new">+</span></td></tr>`,
+  ).join('');
+  $('bind-table').querySelectorAll<HTMLElement>('.key').forEach((k) =>
+    k.addEventListener('click', () => {
+      k.classList.add('wait');
+      k.textContent = '…';
+      keys.rebinding = { action: k.dataset.action as (typeof ACTIONS)[number], done: renderBindings };
+    }),
+  );
+  $<HTMLInputElement>('tapjump').checked = keys.tapJump;
+}
+
+function openControls() {
+  renderBindings();
+  $('controls').classList.remove('hidden');
+  keys.enabled = false;
+}
+function closeControls() {
+  $('controls').classList.add('hidden');
+  keys.enabled = !$('game-screen').classList.contains('hidden');
+}
+$('open-controls').addEventListener('click', openControls);
+$('open-controls-2').addEventListener('click', openControls);
+$('close-controls').addEventListener('click', closeControls);
+$('reset-binds').addEventListener('click', () => {
+  keys.reset();
+  renderBindings();
+});
+$<HTMLInputElement>('tapjump').addEventListener('change', (e) => keys.setTapJump((e.target as HTMLInputElement).checked));
+keys.onKey = (code) => {
+  if (code === 'KeyH' && !keys.isBound('KeyH')) {
+    if ($('controls').classList.contains('hidden')) openControls();
+    else closeControls();
+  }
+};
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && !$('controls').classList.contains('hidden') && !keys.rebinding) closeControls();
+});
+
+void lobbyPlayers;

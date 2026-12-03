@@ -1,0 +1,9 @@
+# Optional: one-click deploy to Render (free web service, supports WebSockets).
+services:
+  - type: web
+    name: arena-fighter
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm run serve
+    healthCheckPath: /health

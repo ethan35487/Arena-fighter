@@ -1,0 +1,993 @@
+// Deterministic fixed-tick game simulation shared by the server (authoritative)
+// and the client (prediction). No Math.random, no wall-clock time: the next state
+// depends only on the current state and the input masks for this frame.
+
+import { B } from './input';
+import { DEFAULT_CONFIG, GameConfig } from './config';
+import { STAGE, PLAYER_H, PLAYER_HW, Platform } from './stage';
+import { Dir, Move, Tier, moveByName, pickMove, SPECIAL_HITS } from './moves';
+
+export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
+export const ARCHETYPES: Arch[] = ['duelist', 'brawler', 'skirmisher', 'warden'];
+
+export type Mode =
+  | 'idle' | 'air' | 'jumpsquat' | 'attack' | 'dash' | 'landing'
+  | 'hitstun' | 'shield' | 'shieldstun' | 'shieldbreak' | 'stunned'
+  | 'dead' | 'out';
+
+export interface Player {
+  id: number;
+  slot: number;
+  name: string;
+  arch: Arch;
+  bot: boolean;
+  tapJump: boolean;
+  x: number; y: number; vx: number; vy: number;
+  facing: 1 | -1;
+  grounded: boolean;
+  dropTimer: number;
+  downHeld: number;
+  jumps: number;
+  airDashes: number;
+  usedUpSpecial: boolean;
+  usedSideSpecial: boolean;
+  fastFall: boolean;
+  mode: Mode;
+  timer: number;
+  jumpFromUp: boolean;
+  pendingAirJump: number;
+  // current attack
+  move: string | null;
+  moveFrame: number;
+  mvStartup: number;
+  mvActive: number;
+  mvTotal: number;
+  hitIds: number[];
+  moveHit: boolean;
+  // dash
+  dashCd: number;
+  dashX: number;
+  dashY: number;
+  // combat
+  damage: number;
+  lives: number;
+  kills: number;
+  streak: number;
+  lastHitBy: number;
+  lastHitFrame: number;
+  invuln: number;
+  respawnInvuln: boolean;
+  hitstop: number;
+  shieldHp: number;
+  shieldPressFrame: number;
+  weapon: 'sword' | null;
+  /** Duelist Blade Dance stacks (consecutive combo hits). */
+  combo: number;
+  comboTimer: number;
+  // input
+  btn: number;
+  prev: number;
+  buffer: number;
+  bufferTimer: number;
+  respawnTimer: number;
+  eliminated: boolean;
+  placement: number;
+  /** Frames left on a short flash for UI feedback (armour absorb, parry). */
+  flash: number;
+}
+
+export interface Item {
+  id: number;
+  kind: 'sword';
+  x: number; y: number; vx: number; vy: number;
+  grounded: boolean;
+  /** Player id while it is flying as a thrown projectile, otherwise -1. */
+  thrownBy: number;
+  flyTimer: number;
+}
+
+export type GameEvent =
+  | { k: 'hit'; a: number; v: number; dmg: number; x: number; y: number; kb: number }
+  | { k: 'block'; a: number; v: number; x: number; y: number }
+  | { k: 'parry'; a: number; v: number; x: number; y: number }
+  | { k: 'armor'; a: number; v: number; x: number; y: number }
+  | { k: 'shieldbreak'; v: number; x: number; y: number }
+  | { k: 'kill'; killer: number; victim: number; x: number; y: number; lifeGained: boolean }
+  | { k: 'selfdestruct'; victim: number; x: number; y: number }
+  | { k: 'eliminated'; id: number }
+  | { k: 'pickup'; id: number }
+  | { k: 'suddendeath' }
+  | { k: 'end'; winner: number };
+
+export interface GameState {
+  frame: number;
+  phase: 'playing' | 'ended';
+  winner: number;
+  players: Player[];
+  items: Item[];
+  nextItemId: number;
+  itemSpawnTimer: number;
+  itemSpawnIdx: number;
+  suddenDeath: boolean;
+  blast: { l: number; r: number; t: number; b: number };
+  leader: number;
+  config: GameConfig;
+  events: GameEvent[];
+}
+
+export interface PlayerSetup {
+  id: number;
+  name: string;
+  arch: Arch;
+  bot?: boolean;
+  tapJump?: boolean;
+}
+
+// ---------------------------------------------------------------- tuning
+
+const GRAVITY = 0.9;
+const MAX_FALL = 14;
+const FAST_FALL = 21;
+const MAX_FALL_HITSTUN = 30;
+const RUN_SPEED = 7;
+const AIR_SPEED = 6.5;
+const AIR_ACCEL = 0.6;
+const JUMP_V = -17;
+const SHORT_HOP_V = -12;
+const DOUBLE_JUMP_V = -15.5;
+const JUMPSQUAT = 4;
+const AIR_JUMP_DELAY = 3; // W in the air waits this long so W+attack can become an up-aerial
+const DASH_FRAMES = 11;
+const DASH_SPEED_GROUND = 14;
+const DASH_SPEED_AIR = 12.5;
+const DASH_COOLDOWN = 36;
+const DODGE_IFRAMES: [number, number] = [2, 8];
+const SHIELD_MAX = 100;
+const SHIELD_DRAIN = 0.22;
+const SHIELD_REGEN = 0.35;
+const PARRY_WINDOW = 6;
+const WARDEN_PARRY_WINDOW = 10;
+const PARRY_STUN = 36;
+const SHIELDBREAK_STUN = 150;
+const CANCEL_WINDOW = 6;
+const DUELIST_CANCEL_WINDOW = 12;
+const BRAWLER_ARMOR = 8;
+const COMBO_RESET = 60;
+const HITSTUN_MAX = 60;
+const DI_DEGREES = 15;
+const SWORD_THROW_SPEED = 20;
+
+// ---------------------------------------------------------------- setup
+
+export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_CONFIG): GameState {
+  const n = setups.length;
+  const main = STAGE.platforms[0];
+  const players = setups.map((s, i): Player => {
+    const x = n === 1 ? 800 : main.x1 + 100 + (i * (main.x2 - main.x1 - 200)) / (n - 1);
+    return {
+      id: s.id, slot: i, name: s.name, arch: s.arch, bot: !!s.bot, tapJump: s.tapJump !== false,
+      x, y: main.y, vx: 0, vy: 0, facing: x < 800 ? 1 : -1,
+      grounded: true, dropTimer: 0, downHeld: 0, jumps: 1, airDashes: airDashesFor(s.arch),
+      usedUpSpecial: false, usedSideSpecial: false, fastFall: false,
+      mode: 'idle', timer: 0, jumpFromUp: false, pendingAirJump: 0,
+      move: null, moveFrame: 0, mvStartup: 0, mvActive: 0, mvTotal: 0, hitIds: [], moveHit: false,
+      dashCd: 0, dashX: 0, dashY: 0,
+      damage: 0, lives: config.startingLives, kills: 0, streak: 0, lastHitBy: -1, lastHitFrame: -9999,
+      invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: SHIELD_MAX, shieldPressFrame: -9999,
+      weapon: null, combo: 0, comboTimer: 0,
+      btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
+    };
+  });
+  return {
+    frame: 0, phase: 'playing', winner: -1, players, items: [], nextItemId: 1,
+    itemSpawnTimer: 120, itemSpawnIdx: 0, suddenDeath: false,
+    blast: { ...STAGE.blast }, leader: -1, config: { ...config }, events: [],
+  };
+}
+
+function airDashesFor(arch: Arch) {
+  return arch === 'skirmisher' ? 2 : 1; // Skirmisher base trait: extra air-dash
+}
+
+export function cloneState(s: GameState): GameState {
+  return structuredClone(s);
+}
+
+// ---------------------------------------------------------------- main step
+
+/** Advance one frame. `inputs` maps player id to that player's button mask; missing ids keep their last mask. */
+export function step(s: GameState, inputs: Record<number, number>): void {
+  s.frame++;
+  s.events = [];
+  if (s.phase === 'ended') return;
+
+  for (const p of s.players) {
+    p.prev = p.btn;
+    const next = inputs[p.id];
+    if (next !== undefined) p.btn = next;
+    const pressed = p.btn & ~p.prev;
+    const bufferable = B.JUMP | B.LIGHT | B.HEAVY | B.SPECIAL | B.SHIELD | B.DASH | B.PICKUP | (p.tapJump ? B.UP : 0);
+    if (pressed & bufferable) {
+      p.buffer |= pressed & bufferable;
+      p.bufferTimer = s.config.inputBufferFrames;
+    }
+    if (pressed & B.SHIELD) p.shieldPressFrame = s.frame;
+  }
+
+  for (const p of s.players) {
+    if (p.mode === 'out') continue;
+    if (p.mode === 'dead') {
+      if (--p.respawnTimer <= 0) respawn(s, p);
+      continue;
+    }
+    if (p.hitstop > 0) {
+      p.hitstop--;
+      continue;
+    }
+    tickTimers(p);
+    updatePlayer(s, p);
+  }
+
+  resolveHits(s);
+  updateItems(s);
+  checkBlastZones(s);
+  updateMatch(s);
+}
+
+function tickTimers(p: Player) {
+  if (p.invuln > 0 && --p.invuln === 0) p.respawnInvuln = false;
+  if (p.dashCd > 0) p.dashCd--;
+  if (p.dropTimer > 0) p.dropTimer--;
+  if (p.flash > 0) p.flash--;
+  if (p.comboTimer > 0 && --p.comboTimer === 0) p.combo = 0;
+  if (p.bufferTimer > 0 && --p.bufferTimer === 0) p.buffer = 0;
+  if (p.mode !== 'shield' && p.mode !== 'shieldbreak') p.shieldHp = Math.min(SHIELD_MAX, p.shieldHp + SHIELD_REGEN);
+}
+
+function consume(p: Player, bits: number): boolean {
+  if (p.buffer & bits) {
+    p.buffer &= ~bits;
+    return true;
+  }
+  return false;
+}
+
+function held(p: Player, bit: number) {
+  return (p.btn & bit) !== 0;
+}
+
+function dirX(p: Player) {
+  return (held(p, B.RIGHT) ? 1 : 0) - (held(p, B.LEFT) ? 1 : 0);
+}
+
+function stickDir(p: Player): Dir {
+  if (held(p, B.UP)) return 'up';
+  if (held(p, B.DOWN)) return 'down';
+  if (dirX(p) !== 0) return 'side';
+  return 'neutral';
+}
+
+// ---------------------------------------------------------------- per-player update
+
+function updatePlayer(s: GameState, p: Player) {
+  switch (p.mode) {
+    case 'idle':
+    case 'air':
+      actionable(s, p);
+      break;
+    case 'jumpsquat':
+      p.timer++;
+      p.vx *= 0.8;
+      // W+attack pressed together: the jump is cancelled into a grounded up-attack.
+      if (p.jumpFromUp && tryAttack(s, p, false)) break;
+      if (p.timer >= JUMPSQUAT) {
+        const stillHeld = held(p, p.jumpFromUp ? B.UP : B.JUMP);
+        p.vy = stillHeld ? JUMP_V : SHORT_HOP_V;
+        p.grounded = false;
+        p.mode = 'air';
+        p.timer = 0;
+        const d = dirX(p);
+        if (d) p.vx = d * RUN_SPEED * 0.9;
+      }
+      integrate(s, p);
+      break;
+    case 'dash':
+      p.timer++;
+      if (p.timer >= DODGE_IFRAMES[0] && p.timer <= DODGE_IFRAMES[1] && !p.respawnInvuln) p.invuln = Math.max(p.invuln, 1);
+      if (p.grounded && p.dashY === 0) {
+        p.vx = p.dashX * DASH_SPEED_GROUND;
+      } else {
+        p.vx = p.dashX * DASH_SPEED_AIR;
+        p.vy = p.dashY * DASH_SPEED_AIR;
+      }
+      integrate(s, p, false);
+      if (p.timer >= DASH_FRAMES) {
+        p.vx *= 0.5;
+        p.vy *= 0.4;
+        p.mode = p.grounded ? 'idle' : 'air';
+        p.timer = 0;
+        p.dashCd = DASH_COOLDOWN;
+      }
+      break;
+    case 'attack':
+      updateAttack(s, p);
+      break;
+    case 'shield':
+      if (!held(p, B.SHIELD)) {
+        setMode(p, 'landing', 5);
+        break;
+      }
+      p.shieldHp -= SHIELD_DRAIN;
+      if (p.shieldHp <= 0) {
+        shieldBreak(s, p);
+        break;
+      }
+      if (consume(p, B.DASH)) {
+        startDash(p);
+        break;
+      }
+      if (consume(p, B.JUMP | (p.tapJump ? B.UP : 0))) {
+        p.jumpFromUp = false;
+        setMode(p, 'jumpsquat', 0);
+        break;
+      }
+      p.vx *= 0.7;
+      integrate(s, p);
+      break;
+    case 'hitstun':
+    case 'shieldstun':
+    case 'shieldbreak':
+    case 'stunned':
+    case 'landing':
+      p.timer--;
+      if (p.mode === 'hitstun' && !p.grounded) p.vx *= 0.985;
+      else p.vx *= p.grounded ? 0.82 : 0.95;
+      integrate(s, p, true, p.mode === 'hitstun' ? MAX_FALL_HITSTUN : MAX_FALL);
+      if (p.timer <= 0) {
+        if (p.mode === 'shieldbreak') p.shieldHp = 40;
+        p.mode = p.grounded ? 'idle' : 'air';
+        p.move = null;
+      }
+      break;
+  }
+}
+
+function setMode(p: Player, mode: Mode, timer: number) {
+  p.mode = mode;
+  p.timer = timer;
+  if (mode !== 'attack') p.move = null;
+}
+
+function actionable(s: GameState, p: Player) {
+  const d = dirX(p);
+
+  // Pending W-jump in the air: an attack pressed in the window turns it into an up-aerial.
+  if (p.pendingAirJump > 0) {
+    if (tryAttack(s, p, true)) {
+      p.pendingAirJump = 0;
+      return;
+    }
+    if (--p.pendingAirJump === 0 && p.jumps > 0 && !p.grounded) doubleJump(p);
+  }
+
+  if (tryAttack(s, p, !p.grounded)) return;
+
+  if (p.buffer & B.PICKUP) {
+    if (p.weapon) {
+      consume(p, B.PICKUP);
+      startMove(s, p, moveByName('throw'));
+      return;
+    }
+    const it = s.items.find((i) => i.thrownBy < 0 && Math.abs(i.x - p.x) < PLAYER_HW + 34 && i.y > p.y - PLAYER_H - 20 && i.y < p.y + 24);
+    if (it) {
+      consume(p, B.PICKUP);
+      p.weapon = it.kind;
+      s.items = s.items.filter((i) => i !== it);
+      s.events.push({ k: 'pickup', id: p.id });
+    }
+  }
+
+  if (p.grounded && p.buffer & B.SHIELD && held(p, B.SHIELD)) {
+    consume(p, B.SHIELD);
+    setMode(p, 'shield', 0);
+    p.vx *= 0.5;
+    integrate(s, p);
+    return;
+  }
+
+  if (p.buffer & B.DASH && p.dashCd === 0 && (p.grounded || p.airDashes > 0)) {
+    consume(p, B.DASH);
+    startDash(p);
+    return;
+  }
+
+  if (p.grounded) {
+    if (consume(p, B.JUMP)) {
+      p.jumpFromUp = false;
+      setMode(p, 'jumpsquat', 0);
+      return;
+    }
+    if (p.tapJump && consume(p, B.UP)) {
+      p.jumpFromUp = true;
+      setMode(p, 'jumpsquat', 0);
+      return;
+    }
+  } else if (p.jumps > 0) {
+    if (consume(p, B.JUMP)) doubleJump(p);
+    else if (p.tapJump && p.pendingAirJump === 0 && consume(p, B.UP)) p.pendingAirJump = AIR_JUMP_DELAY;
+  }
+
+  if (p.grounded) {
+    p.mode = 'idle';
+    const crouch = held(p, B.DOWN);
+    if (crouch) {
+      p.downHeld++;
+      const plat = platformUnder(p);
+      if (plat && plat.soft && p.downHeld >= 4) {
+        p.dropTimer = 12;
+        p.grounded = false;
+        p.y += 1;
+      }
+    } else p.downHeld = 0;
+    if (d !== 0 && !crouch) {
+      p.facing = d as 1 | -1;
+      p.vx += Math.sign(d * RUN_SPEED - p.vx) * Math.min(1.6, Math.abs(d * RUN_SPEED - p.vx));
+    } else {
+      p.vx *= 0.7;
+      if (Math.abs(p.vx) < 0.2) p.vx = 0;
+    }
+  } else {
+    p.mode = 'air';
+    p.downHeld = 0;
+    if (d !== 0) {
+      if (Math.abs(p.vx) > AIR_SPEED) p.vx *= 0.96;
+      else p.vx = Math.max(-AIR_SPEED, Math.min(AIR_SPEED, p.vx + d * AIR_ACCEL));
+    } else p.vx *= 0.97;
+    if (held(p, B.DOWN) && !(p.prev & B.DOWN) && p.vy > -2) p.fastFall = true;
+  }
+  integrate(s, p);
+}
+
+function doubleJump(p: Player) {
+  p.jumps--;
+  p.vy = DOUBLE_JUMP_V;
+  p.fastFall = false;
+  const d = dirX(p);
+  if (d) {
+    p.vx = d * AIR_SPEED;
+    p.facing = d as 1 | -1;
+  }
+}
+
+function startDash(p: Player) {
+  let dx = dirX(p);
+  let dy = (held(p, B.DOWN) ? 1 : 0) - (held(p, B.UP) ? 1 : 0);
+  if (p.grounded) dy = 0; // ground dash is horizontal
+  if (dx === 0 && dy === 0) dx = p.facing;
+  if (!p.grounded) p.airDashes--;
+  const len = Math.hypot(dx, dy);
+  p.dashX = dx / len;
+  p.dashY = dy / len;
+  if (dx !== 0) p.facing = Math.sign(dx) as 1 | -1;
+  p.fastFall = false;
+  p.hitIds = [];
+  setMode(p, 'dash', 0);
+}
+
+function tryAttack(s: GameState, p: Player, aerial: boolean): boolean {
+  let tier: Tier | 0 = 0;
+  if (p.buffer & B.SPECIAL) tier = 3;
+  else if (p.buffer & B.HEAVY) tier = 2;
+  else if (p.buffer & B.LIGHT) tier = 1;
+  if (!tier) return false;
+  const dir = stickDir(p);
+  if (tier === 3) {
+    if (dir === 'up' && p.usedUpSpecial) return false;
+    if (dir !== 'up' && aerial && p.usedSideSpecial) return false;
+  }
+  consume(p, tier === 3 ? B.SPECIAL : tier === 2 ? B.HEAVY : B.LIGHT);
+  const d = dirX(p);
+  if (d !== 0 && !aerial) p.facing = d as 1 | -1;
+  if (tier === 3 && d !== 0) p.facing = d as 1 | -1;
+  const mv = pickMove(tier, dir, aerial, p.weapon === 'sword');
+  startMove(s, p, mv);
+  return true;
+}
+
+/** Archetype and weapon twists that change a move's timing when it starts. */
+function startMove(s: GameState, p: Player, mv: Move) {
+  let startup = mv.startup;
+  let recovery = mv.recovery;
+  // Duelist + Sword, Blade Dance: each hit in the current combo makes the next attack faster.
+  if (p.arch === 'duelist' && p.weapon === 'sword' && p.combo > 0) {
+    const bonus = Math.min(3, p.combo);
+    startup = Math.max(1, startup - bonus);
+    recovery = Math.max(2, recovery - bonus * 2);
+  }
+  // Brawler + Sword, Greatsword Grip: heavy swings are slower.
+  if (p.arch === 'brawler' && p.weapon === 'sword' && mv.tier === 2) startup += 4;
+  p.mode = 'attack';
+  p.move = mv.name;
+  p.moveFrame = 0;
+  p.mvStartup = startup;
+  p.mvActive = mv.active;
+  p.mvTotal = startup + mv.active + recovery;
+  p.hitIds = [];
+  p.moveHit = false;
+  p.timer = 0;
+  if (p.respawnInvuln) {
+    p.invuln = 0; // respawn invincibility ends early if you attack
+    p.respawnInvuln = false;
+  }
+  if (mv.name === 'upSpecial') p.usedUpSpecial = true;
+  if (mv.name === 'sideSpecial' && !p.grounded) p.usedSideSpecial = true;
+}
+
+function moveArmor(p: Player, mv: Move): number {
+  if (p.arch !== 'brawler' || mv.tier !== 2) return mv.armor ?? 0;
+  if (p.weapon === 'sword') return 999; // Greatsword Grip: fully armoured heavy swings
+  return BRAWLER_ARMOR; // Brawler base trait: super armour on heavy attacks
+}
+
+function moveShieldDmg(p: Player, mv: Move): number {
+  if (p.arch === 'brawler' && p.weapon === 'sword' && mv.tier === 2) return 999; // breaks shields
+  return mv.shieldDmg ?? mv.dmg * 1.4;
+}
+
+function updateAttack(s: GameState, p: Player) {
+  const mv = moveByName(p.move!);
+  p.moveFrame++;
+  const f = p.moveFrame;
+
+  // Cancels: on hit, a higher-tier attack can interrupt the rest of this move.
+  const window = p.arch === 'duelist' ? DUELIST_CANCEL_WINDOW : CANCEL_WINDOW;
+  if (p.moveHit && f > p.mvStartup && f <= p.mvStartup + p.mvActive + window && mv.name !== 'throw') {
+    const next: Tier | 0 = p.buffer & B.SPECIAL ? 3 : p.buffer & B.HEAVY ? 2 : p.buffer & B.LIGHT ? 1 : 0;
+    const allowed = next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3);
+    if (next && allowed && tryAttack(s, p, !p.grounded)) {
+      updateAttack(s, p);
+      return;
+    }
+  }
+
+  // Move-specific motion.
+  const base = mv.name.replace('sword_', '');
+  if (base === 'upSpecial' && f === mv.startup) {
+    p.vy = -19;
+    p.vx = dirX(p) * 4;
+    p.grounded = false;
+    p.fastFall = false;
+  }
+  if (base === 'sideSpecial' && f === p.mvStartup) {
+    p.vx = p.facing * 13;
+    if (!p.grounded) p.vy = Math.min(p.vy, -3);
+  }
+  if (base === 'throw' && f === p.mvStartup && p.weapon) {
+    const up = held(p, B.UP);
+    s.items.push({
+      id: s.nextItemId++, kind: p.weapon, x: p.x + p.facing * 24, y: p.y - 40,
+      vx: up ? p.facing * 6 : p.facing * SWORD_THROW_SPEED, vy: up ? -18 : -2,
+      grounded: false, thrownBy: p.id, flyTimer: 45,
+    });
+    p.weapon = null;
+  }
+
+  if (mv.aerial && !p.grounded) {
+    const d = dirX(p);
+    if (d) p.vx = Math.max(-AIR_SPEED, Math.min(AIR_SPEED, p.vx + d * AIR_ACCEL * 0.6));
+  } else if (p.grounded && base !== 'sideSpecial') {
+    p.vx *= 0.8;
+  }
+
+  const wasGrounded = p.grounded;
+  integrate(s, p, true, MAX_FALL, base === 'upSpecial' && f < mv.startup + mv.active ? 0.5 : 1);
+  if (!wasGrounded && p.grounded && mv.aerial && f > 1) {
+    setMode(p, 'landing', mv.landLag ?? 4);
+    return;
+  }
+  if (f >= p.mvTotal) {
+    setMode(p, p.grounded ? 'idle' : 'air', 0);
+  }
+}
+
+function shieldBreak(s: GameState, p: Player) {
+  setMode(p, 'shieldbreak', SHIELDBREAK_STUN);
+  p.shieldHp = 0;
+  p.vy = -9;
+  p.grounded = false;
+  s.events.push({ k: 'shieldbreak', v: p.id, x: p.x, y: p.y - PLAYER_H / 2 });
+}
+
+// ---------------------------------------------------------------- physics
+
+function platformUnder(p: Player): Platform | undefined {
+  return STAGE.platforms.find((pl) => p.x + PLAYER_HW > pl.x1 && p.x - PLAYER_HW < pl.x2 && Math.abs(p.y - pl.y) < 0.5);
+}
+
+function integrate(s: GameState, p: Player, gravity = true, maxFall = MAX_FALL, gravityScale = 1) {
+  const prevY = p.y;
+  if (gravity) {
+    const cap = p.fastFall && p.mode !== 'hitstun' ? FAST_FALL : maxFall;
+    p.vy = Math.min(cap, p.vy + GRAVITY * gravityScale * (p.fastFall ? 1.6 : 1));
+    if (p.fastFall && p.vy < cap && p.vy > 0) p.vy = cap;
+  }
+  p.x += p.vx;
+  p.y += p.vy;
+  const wasGrounded = p.grounded;
+  p.grounded = false;
+  for (const pl of STAGE.platforms) {
+    if (p.x + PLAYER_HW <= pl.x1 || p.x - PLAYER_HW >= pl.x2) continue;
+    const crossedTop = p.vy >= 0 && prevY <= pl.y + 0.01 && p.y >= pl.y;
+    if (crossedTop && !(pl.soft && p.dropTimer > 0)) {
+      land(p, pl, wasGrounded);
+      continue;
+    }
+    if (!pl.soft && p.y > pl.y && p.y - PLAYER_H < pl.y + pl.h) {
+      if (prevY - PLAYER_H >= pl.y + pl.h - 0.01) {
+        p.y = pl.y + pl.h + PLAYER_H; // bumped head on the underside
+        p.vy = Math.max(0, -p.vy * 0.3);
+      } else {
+        p.x = p.x < (pl.x1 + pl.x2) / 2 ? pl.x1 - PLAYER_HW : pl.x2 + PLAYER_HW;
+        p.vx = p.mode === 'hitstun' ? -p.vx * 0.4 : 0;
+      }
+    }
+  }
+}
+
+function land(p: Player, pl: Platform, wasGrounded: boolean) {
+  // A hard spike onto solid ground bounces instead of sticking.
+  if (p.mode === 'hitstun' && p.vy > 12 && !pl.soft) {
+    p.y = pl.y;
+    p.vy = -p.vy * 0.45;
+    return;
+  }
+  p.y = pl.y;
+  p.vy = 0;
+  p.grounded = true;
+  p.fastFall = false;
+  p.jumps = 1;
+  p.airDashes = airDashesFor(p.arch);
+  p.usedUpSpecial = false;
+  p.usedSideSpecial = false;
+  p.pendingAirJump = 0;
+  if (!wasGrounded && p.mode === 'air') p.mode = 'idle';
+}
+
+// ---------------------------------------------------------------- hits
+
+interface Rect { x1: number; y1: number; x2: number; y2: number }
+
+function hurtbox(p: Player): Rect {
+  return { x1: p.x - PLAYER_HW, y1: p.y - PLAYER_H, x2: p.x + PLAYER_HW, y2: p.y };
+}
+
+export function hitboxRect(p: Player, mv: Move): Rect {
+  const cx = p.x + (mv.centred ? 0 : mv.hb.x * p.facing);
+  const cy = p.y + mv.hb.y;
+  return { x1: cx - mv.hb.w / 2, y1: cy - mv.hb.h / 2, x2: cx + mv.hb.w / 2, y2: cy + mv.hb.h / 2 };
+}
+
+function overlap(a: Rect, b: Rect) {
+  return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+}
+
+/** The move whose hitbox is live this frame, if any. Used by the renderer too. */
+export function activeHit(p: Player): Move | null {
+  if (p.mode === 'attack' && p.move) {
+    const f = p.moveFrame;
+    if (f > p.mvStartup && f <= p.mvStartup + p.mvActive) return moveByName(p.move);
+  }
+  if (p.mode === 'dash' && p.arch === 'skirmisher' && p.weapon === 'sword' && p.timer >= 1 && p.timer <= 9) {
+    return SPECIAL_HITS.dashSlash; // Dash-Slash
+  }
+  return null;
+}
+
+interface PendingHit { att: Player; vic: Player; mv: Move; dir: number }
+
+function resolveHits(s: GameState) {
+  const pending: PendingHit[] = [];
+  for (const att of s.players) {
+    if (att.hitstop > 0 || att.mode === 'dead' || att.mode === 'out') continue;
+    const mv = activeHit(att);
+    if (!mv || mv.dmg === 0) continue;
+    const box = hitboxRect(att, mv);
+    for (const vic of s.players) {
+      if (vic === att || vic.mode === 'dead' || vic.mode === 'out' || att.hitIds.includes(vic.id)) continue;
+      if (!overlap(box, hurtbox(vic))) continue;
+      const dir = mv.centred ? (vic.x >= att.x ? 1 : -1) : att.facing;
+      pending.push({ att, vic, mv, dir });
+    }
+  }
+  for (const h of pending) {
+    h.att.hitIds.push(h.vic.id);
+    applyHit(s, h.att, h.vic, h.mv, h.dir, h.att.id);
+  }
+}
+
+/** Returns what happened so callers (thrown weapons) can react. */
+function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: number, creditId: number): 'miss' | 'block' | 'parry' | 'armor' | 'hit' {
+  if (vic.invuln > 0) return 'miss';
+  const cx = (vic.x + (att ? att.x : vic.x)) / 2;
+  const cy = vic.y - PLAYER_H / 2;
+
+  if (vic.mode === 'shield' || vic.mode === 'shieldstun') {
+    const window = vic.arch === 'warden' ? WARDEN_PARRY_WINDOW : PARRY_WINDOW;
+    if (vic.mode === 'shield' && s.frame - vic.shieldPressFrame <= window) {
+      parry(s, vic, att, cx, cy);
+      return 'parry';
+    }
+    vic.shieldHp -= att ? moveShieldDmg(att, mv) : mv.dmg * 1.4;
+    if (att) {
+      att.hitstop = 3;
+      if (att.arch === 'duelist') att.moveHit = true; // Duelist can cancel on block
+    }
+    vic.hitstop = 3;
+    if (vic.shieldHp <= 0) shieldBreak(s, vic);
+    else {
+      setMode(vic, 'shieldstun', Math.floor(mv.dmg * 0.7) + 3);
+      vic.vx = dir * 3;
+    }
+    s.events.push({ k: 'block', a: att ? att.id : creditId, v: vic.id, x: cx, y: cy });
+    return 'block';
+  }
+
+  vic.damage = Math.min(999, vic.damage + mv.dmg);
+  vic.lastHitBy = creditId;
+  vic.lastHitFrame = s.frame;
+
+  if (vic.mode === 'attack' && vic.move && vic.moveFrame <= vic.mvStartup + vic.mvActive) {
+    const armor = moveArmor(vic, moveByName(vic.move));
+    if (armor >= mv.dmg) {
+      vic.flash = 8;
+      vic.hitstop = 4;
+      if (att) att.hitstop = 4;
+      s.events.push({ k: 'armor', a: creditId, v: vic.id, x: cx, y: cy });
+      return 'armor';
+    }
+  }
+
+  const kb = mv.base + vic.damage * mv.growth;
+  const rad = (mv.angle * Math.PI) / 180;
+  let lx = Math.cos(rad) * dir;
+  let ly = Math.sin(rad); // y-up
+  // Directional influence: holding a direction bends the launch angle a little.
+  const hx = dirX(vic);
+  const hy = (held(vic, B.UP) ? 1 : 0) - (held(vic, B.DOWN) ? 1 : 0);
+  if (hx || hy) {
+    const hl = Math.hypot(hx, hy);
+    const cross = (lx * hy - ly * hx) / hl;
+    const rot = (DI_DEGREES * Math.PI / 180) * cross;
+    const nx = lx * Math.cos(rot) - ly * Math.sin(rot);
+    const ny = lx * Math.sin(rot) + ly * Math.cos(rot);
+    lx = nx;
+    ly = ny;
+  }
+  vic.vx = lx * kb;
+  vic.vy = -ly * kb;
+  if (vic.grounded && vic.vy < 0) vic.grounded = false;
+  setMode(vic, 'hitstun', Math.min(HITSTUN_MAX, Math.floor(kb * 1.6) + 4));
+  vic.fastFall = false;
+  vic.pendingAirJump = 0;
+  vic.usedUpSpecial = false; // getting hit gives your recovery back
+  vic.usedSideSpecial = false;
+  vic.jumps = 1;
+  vic.combo = 0;
+  vic.comboTimer = 0;
+  const stop = Math.min(12, 3 + Math.floor(mv.dmg / 3));
+  vic.hitstop = stop;
+  if (att) {
+    att.hitstop = stop;
+    att.moveHit = true;
+    att.combo++;
+    att.comboTimer = COMBO_RESET;
+  }
+  s.events.push({ k: 'hit', a: creditId, v: vic.id, dmg: mv.dmg, x: cx, y: cy, kb });
+  return 'hit';
+}
+
+function parry(s: GameState, vic: Player, att: Player | null, x: number, y: number) {
+  s.events.push({ k: 'parry', a: att ? att.id : -1, v: vic.id, x, y });
+  vic.flash = 10;
+  vic.invuln = Math.max(vic.invuln, 4);
+  setMode(vic, vic.grounded ? 'idle' : 'air', 0);
+  if (!att) return;
+  if (vic.arch === 'warden' && vic.weapon === 'sword') {
+    // Counter-Edge: parrying with the sword triggers a guaranteed punish.
+    vic.facing = att.x >= vic.x ? 1 : -1;
+    att.invuln = 0;
+    setMode(att, 'idle', 0);
+    applyHit(s, vic, att, SPECIAL_HITS.counterEdge, vic.facing, vic.id);
+    vic.mode = 'attack';
+    vic.move = 'counterEdge';
+    vic.moveFrame = 1;
+    vic.mvStartup = 0;
+    vic.mvActive = 1;
+    vic.mvTotal = 13;
+    vic.hitIds = [att.id];
+    return;
+  }
+  setMode(att, 'stunned', PARRY_STUN);
+  att.vx = 0;
+}
+
+// ---------------------------------------------------------------- items
+
+function updateItems(s: GameState) {
+  const held = s.players.filter((p) => p.weapon === 'sword').length;
+  const alive = s.players.filter((p) => !p.eliminated).length;
+  const cap = Math.max(1, Math.floor(alive / 2));
+  if (held + s.items.length < cap) {
+    if (--s.itemSpawnTimer <= 0) {
+      const sp = STAGE.weaponSpawns[s.itemSpawnIdx++ % STAGE.weaponSpawns.length];
+      s.items.push({ id: s.nextItemId++, kind: 'sword', x: sp.x, y: sp.y, vx: 0, vy: 0, grounded: false, thrownBy: -1, flyTimer: 0 });
+      s.itemSpawnTimer = 360;
+    }
+  }
+
+  for (const it of s.items) {
+    const prevY = it.y;
+    if (it.thrownBy >= 0) {
+      it.vy += 0.25;
+      if (--it.flyTimer <= 0) it.thrownBy = -1;
+    } else {
+      it.vy = Math.min(14, it.vy + 0.6);
+      if (it.grounded) it.vx *= 0.8;
+    }
+    it.x += it.vx;
+    it.y += it.vy;
+    it.grounded = false;
+    for (const pl of STAGE.platforms) {
+      if (it.x < pl.x1 || it.x > pl.x2) continue;
+      if (it.vy >= 0 && prevY <= pl.y && it.y >= pl.y) {
+        it.y = pl.y;
+        it.vy = 0;
+        it.grounded = true;
+        it.thrownBy = -1;
+      }
+    }
+    if (it.thrownBy >= 0) {
+      const box: Rect = { x1: it.x - 24, y1: it.y - 12, x2: it.x + 24, y2: it.y + 12 };
+      for (const vic of s.players) {
+        if (vic.id === it.thrownBy || vic.mode === 'dead' || vic.mode === 'out') continue;
+        if (!overlap(box, hurtbox(vic))) continue;
+        const thrower = s.players.find((p) => p.id === it.thrownBy) ?? null;
+        const r = applyHit(s, null, vic, SPECIAL_HITS.thrownSword, Math.sign(it.vx) || 1, it.thrownBy);
+        if (r === 'miss') continue;
+        if (r === 'parry' && thrower) {
+          it.vx = -it.vx; // parried projectiles fly back
+          it.thrownBy = vic.id;
+          it.flyTimer = 45;
+        } else {
+          it.vx *= -0.2;
+          it.vy = -6;
+          it.thrownBy = -1;
+        }
+        break;
+      }
+    }
+  }
+  s.items = s.items.filter((it) => it.y < s.blast.b && it.x > s.blast.l && it.x < s.blast.r);
+}
+
+// ---------------------------------------------------------------- deaths and match flow
+
+function checkBlastZones(s: GameState) {
+  const bz = s.blast;
+  for (const p of s.players) {
+    if (p.mode === 'dead' || p.mode === 'out') continue;
+    const out = p.x < bz.l || p.x > bz.r || p.y - PLAYER_H > bz.b || p.y < bz.t;
+    if (out) kill(s, p);
+  }
+}
+
+function kill(s: GameState, p: Player) {
+  const x = Math.max(s.blast.l, Math.min(s.blast.r, p.x));
+  const y = Math.max(s.blast.t, Math.min(s.blast.b, p.y));
+  p.lives--;
+  p.streak = 0;
+  p.weapon = null;
+  p.combo = 0;
+  const killer = s.players.find((k) => k.id === p.lastHitBy && k !== p);
+  if (killer && s.frame - p.lastHitFrame <= s.config.killCreditFrames) {
+    killer.kills++;
+    killer.streak++;
+    // A kill restores one life, up to the cap. Lives stop recharging in sudden death.
+    // A kill at full lives is wasted (for now).
+    const gain = !s.suddenDeath && !killer.eliminated && killer.lives < s.config.maxLives;
+    if (gain) killer.lives++;
+    s.events.push({ k: 'kill', killer: killer.id, victim: p.id, x, y, lifeGained: gain });
+  } else {
+    s.events.push({ k: 'selfdestruct', victim: p.id, x, y }); // no credit
+  }
+  p.lastHitBy = -1;
+  p.vx = p.vy = 0;
+  p.move = null;
+  if (p.lives <= 0) {
+    p.eliminated = true;
+    p.mode = 'out';
+    p.placement = s.players.filter((o) => !o.eliminated).length + 1;
+    s.events.push({ k: 'eliminated', id: p.id });
+  } else {
+    p.mode = 'dead';
+    p.respawnTimer = s.config.respawnDelayFrames;
+  }
+}
+
+function respawn(s: GameState, p: Player) {
+  const sp = STAGE.respawn[(p.slot + s.frame) % STAGE.respawn.length];
+  p.x = sp.x;
+  p.y = sp.y;
+  p.vx = p.vy = 0;
+  p.damage = 0;
+  p.grounded = true;
+  p.jumps = 1;
+  p.airDashes = airDashesFor(p.arch);
+  p.usedUpSpecial = p.usedSideSpecial = false;
+  p.shieldHp = SHIELD_MAX;
+  p.invuln = s.config.respawnInvulnFrames;
+  p.respawnInvuln = true;
+  p.hitstop = 0;
+  setMode(p, 'idle', 0);
+}
+
+/** Removes a player who left mid-match. */
+export function forfeit(s: GameState, id: number) {
+  const p = s.players.find((q) => q.id === id);
+  if (!p || p.eliminated) return;
+  p.lives = 0;
+  p.eliminated = true;
+  p.mode = 'out';
+  p.weapon = null;
+  p.placement = s.players.filter((o) => !o.eliminated).length + 1;
+  s.events.push({ k: 'eliminated', id: p.id });
+  updateMatch(s);
+}
+
+function updateMatch(s: GameState) {
+  if (s.phase === 'ended') return;
+  const c = s.config;
+
+  // Leader glow: the single player ahead on the chosen stat. Ties mean nobody glows.
+  s.leader = -1;
+  if (c.leaderRule !== 'off') {
+    const alive = s.players.filter((p) => !p.eliminated);
+    const score = (p: Player) => (c.leaderRule === 'kills' ? p.kills : p.lives);
+    const best = Math.max(0, ...alive.map(score));
+    const top = alive.filter((p) => score(p) === best);
+    const meaningful = c.leaderRule === 'kills' ? best > 0 : alive.some((p) => score(p) < best);
+    if (top.length === 1 && meaningful) s.leader = top[0].id;
+  }
+
+  // Sudden death: lives stop recharging and the blast zones close in.
+  if (c.suddenDeathSeconds > 0) {
+    const start = c.suddenDeathSeconds * 60;
+    if (!s.suddenDeath && s.frame >= start) {
+      s.suddenDeath = true;
+      s.events.push({ k: 'suddendeath' });
+    }
+    if (s.suddenDeath) {
+      const t = Math.min(1, (s.frame - start) / Math.max(1, c.suddenDeathShrinkSeconds * 60));
+      const a = STAGE.blast;
+      const b = STAGE.blastMin;
+      s.blast = { l: a.l + (b.l - a.l) * t, r: a.r + (b.r - a.r) * t, t: a.t + (b.t - a.t) * t, b: a.b + (b.b - a.b) * t };
+    }
+  }
+
+  // Last player standing. A solo room is practice and never ends.
+  if (s.players.length < 2) return;
+  const alive = s.players.filter((p) => !p.eliminated);
+  if (alive.length <= 1) {
+    s.phase = 'ended';
+    if (alive.length === 1) s.winner = alive[0].id;
+    else {
+      // Everyone left died on the same frame: most kills wins, otherwise a draw.
+      const lastOut = s.players.filter((p) => p.placement === 1 || p.placement === 2);
+      const best = Math.max(...lastOut.map((p) => p.kills));
+      const top = lastOut.filter((p) => p.kills === best);
+      s.winner = top.length === 1 ? top[0].id : -1;
+    }
+    for (const p of s.players) if (p.id === s.winner) p.placement = 1;
+    s.events.push({ k: 'end', winner: s.winner });
+  }
+}

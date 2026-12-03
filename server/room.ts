@@ -1,0 +1,150 @@
+import type { WebSocket } from 'ws';
+import { createMatch, forfeit, step, Arch, ARCHETYPES, GameEvent, GameState } from '../src/shared/sim';
+import { DEFAULT_CONFIG, GameConfig, sanitizeConfig } from '../src/shared/config';
+import type { LobbyPlayer, ServerMsg } from '../src/shared/protocol';
+import { botInput, BotBrain } from './bot';
+
+const SNAPSHOT_EVERY = 2; // 30 snapshots per second; clients predict in between
+const MAX_QUEUE = 6;
+
+export interface Member {
+  id: number;
+  name: string;
+  arch: Arch;
+  tapJump: boolean;
+  bot: boolean;
+  ws: WebSocket | null;
+  queue: { s: number; b: number }[];
+  lastBtn: number;
+  ack: number;
+  brain: BotBrain;
+}
+
+export class Room {
+  members: Member[] = [];
+  hostId = -1;
+  phase: 'lobby' | 'playing' = 'lobby';
+  config: GameConfig = { ...DEFAULT_CONFIG };
+  state: GameState | null = null;
+  private pendingEvents: GameEvent[] = [];
+  private nextBotId = -1;
+
+  constructor(public code: string) {}
+
+  get humans() {
+    return this.members.filter((m) => !m.bot);
+  }
+
+  add(m: Member) {
+    this.members.push(m);
+    if (this.hostId < 0) this.hostId = m.id;
+    this.broadcastLobby();
+    if (this.phase === 'playing' && this.state && m.ws) this.send(m, { t: 'start', state: this.state });
+  }
+
+  remove(id: number) {
+    this.members = this.members.filter((m) => m.id !== id);
+    if (this.state) forfeit(this.state, id);
+    if (this.hostId === id) this.hostId = this.humans[0]?.id ?? -1;
+    if (this.humans.length === 0) this.members = []; // bots leave with the last human
+    this.broadcastLobby();
+  }
+
+  addBot() {
+    if (this.members.length >= this.config.maxPlayers || this.phase !== 'lobby') return;
+    const id = this.nextBotId--;
+    const n = this.members.filter((m) => m.bot).length + 1;
+    this.members.push({
+      id, name: `Bot ${n}`, arch: ARCHETYPES[(n - 1) % 4], tapJump: true, bot: true, ws: null,
+      queue: [], lastBtn: 0, ack: 0, brain: { last: 0, cooldown: 0 },
+    });
+    this.broadcastLobby();
+  }
+
+  removeBot() {
+    if (this.phase !== 'lobby') return;
+    const bots = this.members.filter((m) => m.bot);
+    const last = bots[bots.length - 1];
+    if (last) this.members = this.members.filter((m) => m !== last);
+    this.broadcastLobby();
+  }
+
+  start() {
+    if (this.members.length < 1) return;
+    const players = this.members.slice(0, this.config.maxPlayers);
+    this.state = createMatch(players.map((m) => ({ id: m.id, name: m.name, arch: m.arch, bot: m.bot, tapJump: m.tapJump })), this.config);
+    for (const m of this.members) {
+      m.queue = [];
+      m.lastBtn = 0;
+      m.brain = { last: 0, cooldown: 0 };
+    }
+    this.phase = 'playing';
+    this.pendingEvents = [];
+    this.broadcast({ t: 'start', state: this.state });
+    this.broadcastLobby();
+  }
+
+  toLobby() {
+    this.phase = 'lobby';
+    this.state = null;
+    this.broadcastLobby();
+  }
+
+  input(id: number, seq: number, b: number) {
+    const m = this.members.find((x) => x.id === id);
+    if (!m || !Number.isInteger(seq) || !Number.isInteger(b)) return;
+    m.queue.push({ s: seq, b: b & 0xffff });
+    if (m.queue.length > MAX_QUEUE) m.queue.splice(0, m.queue.length - 2); // client running fast or a lag spike: catch up
+  }
+
+  tick() {
+    const s = this.state;
+    if (this.phase !== 'playing' || !s) return;
+    const inputs: Record<number, number> = {};
+    for (const m of this.members) {
+      if (m.bot) {
+        const p = s.players.find((q) => q.id === m.id);
+        if (p) inputs[m.id] = botInput(s, p, m.brain);
+        continue;
+      }
+      const next = m.queue.shift();
+      if (next) {
+        m.lastBtn = next.b;
+        m.ack = next.s;
+      }
+      inputs[m.id] = m.lastBtn;
+    }
+    step(s, inputs);
+    this.pendingEvents.push(...s.events);
+    if (s.frame % SNAPSHOT_EVERY === 0 || s.phase === 'ended') {
+      const ev = this.pendingEvents;
+      this.pendingEvents = [];
+      // Serialise the shared parts once; only the input ack differs per player.
+      const shared = `,"ev":${JSON.stringify(ev)},"state":${JSON.stringify(s)}}`;
+      for (const m of this.members) {
+        if (m.ws && m.ws.readyState === 1) m.ws.send(`{"t":"snap","ack":${m.ack}${shared}`);
+      }
+    }
+  }
+
+  setConfig(c: Partial<GameConfig>) {
+    if (this.phase !== 'lobby') return;
+    this.config = sanitizeConfig({ ...this.config, ...c });
+    this.broadcastLobby();
+  }
+
+  broadcastLobby() {
+    const inMatch = new Set(this.state?.players.map((p) => p.id) ?? []);
+    const players: LobbyPlayer[] = this.members.map((m) => ({ id: m.id, name: m.name, arch: m.arch, bot: m.bot, inMatch: inMatch.has(m.id) }));
+    this.broadcast({ t: 'lobby', players, host: this.hostId, phase: this.phase, config: this.config });
+  }
+
+  broadcast(msg: ServerMsg) {
+    const data = JSON.stringify(msg);
+    for (const m of this.members) if (m.ws && m.ws.readyState === 1) m.ws.send(data);
+  }
+
+  send(m: Member, msg: ServerMsg) {
+    if (m.ws && m.ws.readyState === 1) m.ws.send(JSON.stringify(msg));
+  }
+}

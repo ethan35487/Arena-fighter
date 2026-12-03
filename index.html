@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Arena Fighter</title>
+  <link rel="stylesheet" href="/src/client/style.css" />
+</head>
+<body>
+  <!-- Title / join screen -->
+  <section id="menu" class="screen">
+    <div class="panel">
+      <h1>ARENA<span>//</span>FIGHTER</h1>
+      <p class="sub">2–8 players. Knock everyone off. Last one standing wins.</p>
+      <label class="field">Your name <input id="name" maxlength="16" placeholder="Name" /></label>
+      <div class="field">Archetype</div>
+      <div id="archs" class="archs"></div>
+      <div class="row">
+        <button id="create" class="primary">Create room</button>
+        <span class="or">or</span>
+        <input id="code" maxlength="4" placeholder="CODE" class="code-input" />
+        <button id="join">Join</button>
+      </div>
+      <p id="menu-error" class="error"></p>
+      <div class="row small">
+        <button id="open-controls" class="link">Controls and key bindings</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Room lobby -->
+  <section id="lobby" class="screen hidden">
+    <div class="panel wide">
+      <div class="lobby-head">
+        <div>
+          <div class="label">Room code</div>
+          <div id="room-code" class="room-code">----</div>
+        </div>
+        <div class="share">
+          <div class="label">Friends join at</div>
+          <div id="share-links"></div>
+        </div>
+      </div>
+      <div class="lobby-body">
+        <div>
+          <div class="label">Players <span id="count"></span></div>
+          <ul id="players" class="players"></ul>
+          <div id="host-bots" class="row small">
+            <button id="add-bot">+ Add practice bot</button>
+            <button id="remove-bot">− Remove bot</button>
+          </div>
+        </div>
+        <div>
+          <div class="label">Your archetype</div>
+          <div id="lobby-archs" class="archs compact"></div>
+          <div class="label">Match rules <span id="rules-note" class="muted"></span></div>
+          <div class="rules">
+            <label>Lives <select id="cfg-lives"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+            <label>Leader glow <select id="cfg-leader"><option value="kills">Most kills</option><option value="lives">Most lives</option><option value="off">Off</option></select></label>
+            <label>Sudden death <select id="cfg-sd"><option value="120">2 min</option><option value="180" selected>3 min</option><option value="300">5 min</option><option value="0">Never</option></select></label>
+          </div>
+        </div>
+      </div>
+      <div class="row">
+        <button id="start" class="primary">Start match</button>
+        <span id="wait-note" class="muted"></span>
+        <button id="open-controls-2" class="link">Controls</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Game -->
+  <section id="game-screen" class="screen hidden">
+    <div id="game"></div>
+    <div id="hud-top">
+      <div id="timer"></div>
+    </div>
+    <div id="feed"></div>
+    <div id="banner"></div>
+    <div id="hud"></div>
+    <div id="help-hint">H: controls</div>
+    <div id="results" class="hidden">
+      <div class="panel">
+        <h2 id="winner"></h2>
+        <ol id="standings"></ol>
+        <button id="back-lobby" class="primary">Back to lobby</button>
+        <p id="results-wait" class="muted">Waiting for the host to go back to the lobby…</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Controls -->
+  <section id="controls" class="overlay hidden">
+    <div class="panel wide">
+      <h2>Controls</h2>
+      <p class="muted">Click a key to rebind it, then press the new key (Esc cancels).</p>
+      <table id="bind-table"></table>
+      <label class="check"><input type="checkbox" id="tapjump" /> W (Up) also jumps. Press W+attack together for a grounded up-attack.</label>
+      <div class="tips">
+        <b>Tips.</b> Direction + attack picks the move: W+K up-heavy launches, S+J in the air is a down-air.
+        On hit, cancel <i>light → heavy → special</i>. Up+L is your recovery. Tap shield just before a hit to parry.
+        Hold a direction when you get hit to bend your launch angle. Holding S drops through thin platforms.
+        A kill gives you back a life (max 3). The leader glows gold.
+      </div>
+      <div class="row">
+        <button id="reset-binds">Reset to defaults</button>
+        <button id="close-controls" class="primary">Done</button>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="/src/client/main.ts"></script>
+</body>
+</html>
