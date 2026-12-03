@@ -21,7 +21,7 @@ export type ClientMsg =
   | { t: 'in'; s: number; b: number };
 
 export type ServerMsg =
-  | { t: 'joined'; code: string; you: number; lanUrls: string[] }
+  | { t: 'joined'; code: string; you: number; lanUrls: string[]; publicUrl: string | null }
   | { t: 'lobby'; players: LobbyPlayer[]; host: number; phase: 'lobby' | 'playing'; config: GameConfig }
   | { t: 'start'; state: GameState }
   | { t: 'snap'; state: GameState; ack: number; ev: GameEvent[] }

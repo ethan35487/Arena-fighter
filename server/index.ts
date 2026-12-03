@@ -15,6 +15,16 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 
+/** The address friends should use when the server runs online (Codespaces, Render, or set by hand). */
+function publicUrl(): string | null {
+  if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, '');
+  const cs = process.env.CODESPACE_NAME;
+  const domain = process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN;
+  if (cs && domain) return `https://${cs}-${PORT}.${domain}`;
+  if (process.env.RENDER_EXTERNAL_URL) return process.env.RENDER_EXTERNAL_URL;
+  return null;
+}
+
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -49,6 +59,7 @@ const server = http.createServer((req, res) => {
 
 function lanAddresses(): string[] {
   const out: string[] = [];
+  if (publicUrl()) return out; // container addresses are useless to friends
   for (const list of Object.values(os.networkInterfaces())) {
     for (const a of list || []) if (a.family === 'IPv4' && !a.internal) out.push(`http://${a.address}:${PORT}`);
   }
@@ -84,7 +95,7 @@ wss.on('connection', (ws: WebSocket) => {
       id, name: cleanName(msg.name), arch: cleanArch(msg.arch), tapJump: msg.tapJump !== false, bot: false, ws,
       queue: [], lastBtn: 0, ack: 0, brain: { last: 0, cooldown: 0 },
     };
-    send({ t: 'joined', code: r.code, you: id, lanUrls: lanAddresses() });
+    send({ t: 'joined', code: r.code, you: id, lanUrls: lanAddresses(), publicUrl: publicUrl() });
     r.add(m);
   };
 
@@ -165,9 +176,24 @@ setInterval(() => {
   }
 }, 4);
 
+// While people are connected, print a short status line once a minute. On Codespaces,
+// terminal output counts as activity, so this keeps the server awake during play and
+// lets it go to sleep once everyone has left.
+setInterval(() => {
+  let players = 0;
+  for (const r of rooms.values()) players += r.humans.length;
+  if (players > 0) console.log(`  [${new Date().toLocaleTimeString()}] ${rooms.size} room(s), ${players} player(s) connected`);
+}, 60_000);
+
 server.listen(PORT, HOST, () => {
   const urls = lanAddresses();
+  const pub = publicUrl();
   console.log('\n  Arena Fighter server is running.\n');
+  if (pub) {
+    console.log(`  Game link (send this to friends):   ${pub}`);
+    console.log('\n  Leave this tab open while you play.\n');
+    return;
+  }
   console.log(`  On this computer:   http://localhost:${PORT}`);
   if (urls.length) {
     console.log('  Friends on the same network open one of these:');

@@ -133,14 +133,14 @@ function renderLobby(players: LobbyPlayer[], config: GameConfig) {
   $('rules-note').textContent = isHost ? '' : '(host sets these)';
 }
 
-function renderShareLinks(lanUrls: string[]) {
-  // If you opened the game via localhost, friends need your LAN address instead.
+function renderShareLinks(lanUrls: string[], publicUrl: string | null) {
+  // If you opened the game via localhost, friends need your LAN or public address instead.
   const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
-  const bases = local && lanUrls.length ? lanUrls : [location.origin];
+  const bases = publicUrl ? [publicUrl] : local && lanUrls.length ? lanUrls : [location.origin];
   $('share-links').innerHTML = bases
     .map((b) => `${b}/?room=${roomCode}`)
     .map((u) => `<div class="share-link"><input readonly value="${esc(u)}" /><button data-copy="${esc(u)}">Copy</button></div>`)
-    .join('') + (local && !lanUrls.length ? '<div class="muted">No network address found. Are you on Wi-Fi or Ethernet?</div>' : '');
+    .join('') + (local && !lanUrls.length && !publicUrl ? '<div class="muted">No network address found. Are you on Wi-Fi or Ethernet?</div>' : '');
   $('share-links').querySelectorAll<HTMLButtonElement>('button[data-copy]').forEach((b) =>
     b.addEventListener('click', async () => {
       try {
@@ -176,7 +176,7 @@ net.onMsg = (m: ServerMsg) => {
       myId = m.you;
       roomCode = m.code;
       history.replaceState(null, '', `?room=${m.code}`);
-      renderShareLinks(m.lanUrls);
+      renderShareLinks(m.lanUrls, m.publicUrl);
       show('lobby');
       break;
     case 'lobby':

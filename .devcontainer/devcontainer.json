@@ -1,0 +1,17 @@
+{
+  // Lets anyone run the game server in the browser with GitHub Codespaces.
+  // Nothing needs installing on your own computer.
+  "name": "Arena Fighter",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "hostRequirements": { "cpus": 2 },
+  "features": { "ghcr.io/devcontainers/features/github-cli:1": {} },
+  // Port 3000 is detected when the server starts, then opened in a new browser tab.
+  "portsAttributes": {
+    "3000": { "label": "Game", "onAutoForward": "openBrowser" }
+  },
+  "postCreateCommand": "npm install",
+  "postAttachCommand": "bash .devcontainer/start.sh",
+  "customizations": {
+    "codespaces": { "openFiles": ["README.md"] }
+  }
+}

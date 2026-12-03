@@ -7,47 +7,55 @@ blast zones. Last player standing wins.
 This is the **first playable prototype**: placeholder Cyber-Neon art, one arena, four
 archetypes, and the Sword.
 
-## Play on the college network (LAN)
+## Play online, with nothing installed (recommended)
 
-You need [Node.js](https://nodejs.org) 18 or newer on the computer that hosts. Friends only need a browser.
+This runs the game on GitHub's computers, so it works from a school laptop. You only need
+a web browser and your GitHub account. Your friends don't need anything, not even a GitHub account.
 
-1. On the host computer, open a terminal in this folder and run:
-   ```
-   npm install
-   npm start
-   ```
-   (`npm install` is only needed the first time.)
-2. The terminal prints addresses like `http://192.168.1.23:3000`. Open
-   `http://localhost:3000` yourself, type your name, and click **Create room**.
-3. The lobby shows a 4-letter room code and a link. Friends on the same network open
-   that link (or the address and type the code), pick an archetype, and click **Join**.
-4. When everyone is in, the host clicks **Start match**. Add practice bots if you are short of players.
+1. Sign in to GitHub, then click this button:
 
-**If friends can't connect:**
-- When Windows asks whether to let Node.js through the firewall, tick **Private** *and*
-  **Public** networks. If you missed the prompt: Windows Security → Firewall → Allow an
-  app through firewall → Node.js. On a Mac: System Settings → Network → Firewall → Options.
-- Everyone must be on the same Wi-Fi. Many college networks isolate devices from each
-  other ("client isolation"). If pages time out even with the firewall open, use the online option below.
-- Use a different port with `PORT=8080 npm start` (Windows PowerShell: `$env:PORT=8080; npm start`).
+   [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/rzfrrl/arena-fighter)
 
-## Play online (public link)
+2. Click **Create codespace**. A code editor opens in your browser. Leave it alone for
+   about 2 minutes while it sets itself up (the first time takes the longest).
+3. The game opens in a new tab by itself. If it doesn't, look at the bottom of the editor
+   for the line `Game link (send this to friends): https://...` and click it.
+   (Or open the **PORTS** tab and click the globe icon next to port 3000.)
+4. Type your name, pick an archetype, and click **Create room**.
+5. The lobby shows a link with your room code in it. Send that link to your friends.
+   They open it, type a name, and click **Join**.
+6. When everyone is in, click **Start match**. Short on players? Click **Add practice bot**.
 
-### Quick tunnel (no account, free)
-Keep `npm start` running, then in a **second** terminal:
-```
-npm run tunnel
-```
-After a few seconds it prints a link like `https://something-random.trycloudflare.com`.
-Send that to your friends. It works from anywhere and changes every time you run it.
-The game still runs on your computer, so keep it on and online.
+**Good to know**
+- Keep the editor tab open while you play. When nobody is connected it goes to sleep
+  after about 30 minutes, which saves your free hours.
+- To play again another day, go to [github.com/codespaces](https://github.com/codespaces)
+  and open the same codespace. You get a new game link each time it starts.
+- Free GitHub accounts get 120 "core hours" a month, which is about 60 hours of play on
+  the default machine. No payment card is needed. When the free hours run out it simply stops until next month.
+- If friends see a GitHub sign-in page instead of the game: in the editor, open the
+  **PORTS** tab, right-click port 3000, and choose **Port Visibility → Public**.
 
-### Free hosting (always-on link)
-Put this repo on GitHub, then on [Render](https://render.com) choose **New → Blueprint**
-and pick the repo; `render.yaml` sets everything up. Free instances go to sleep when unused
-and take about a minute to wake on the first visit.
+## Other ways to host
 
-Latency matters more online than on the LAN. Pick a host close to the players.
+### On a computer that can install software
+If someone has a PC where they can install [Node.js](https://nodejs.org) (18 or newer),
+it can host for everyone on the same network:
+
+1. Download this repo (green **Code** button → **Download ZIP**) and unzip it.
+2. Open a terminal in that folder and run `npm install` once, then `npm start` each time.
+3. The terminal prints addresses like `http://192.168.1.23:3000`. Open `http://localhost:3000`
+   yourself and create a room. Friends on the same Wi-Fi open the link shown in the lobby.
+
+If friends can't connect: let Node.js through the firewall when Windows asks (tick
+**Private** and **Public**). College Wi-Fi often blocks devices from reaching each other.
+If so, keep `npm start` running and run `npm run tunnel` in a second terminal. It prints a
+public `https://...trycloudflare.com` link that works from anywhere.
+
+### Always-on link (Render)
+On [Render](https://render.com), choose **New → Blueprint** and pick this repo; `render.yaml`
+sets everything up. It's free, but Render may ask you to verify a payment card, and the
+game takes about a minute to wake up if nobody has played for 15 minutes.
 
 ## Controls (keyboard, all rebindable)
 
