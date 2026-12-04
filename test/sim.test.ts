@@ -252,7 +252,7 @@ test('Duelist + Sword Blade Dance speeds up the next attack', () => {
   a.weapon = 'sword';
   a.combo = 3;
   tap(s, 1, B.HEAVY);
-  assert.ok(a.mvStartup < 13, `startup ${a.mvStartup}`);
+  assert.ok(a.mvStartup < 20, `startup ${a.mvStartup} (combo-tree heavy is 20 without Blade Dance)`);
 });
 
 test('sudden death shrinks blast zones and stops life gain', () => {

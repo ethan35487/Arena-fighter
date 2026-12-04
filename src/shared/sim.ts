@@ -5,7 +5,8 @@
 import { B } from './input';
 import { DEFAULT_CONFIG, GameConfig } from './config';
 import { STAGE, PLAYER_H, PLAYER_HW, Platform } from './stage';
-import { Dir, Move, Tier, moveByName, pickMove, SPECIAL_HITS, DUELIST_LIGHT_FRAMES } from './moves';
+import { Dir, Move, Tier, moveByName, pickMove, SPECIAL_HITS } from './moves';
+import { duelistNode } from './duelistTree';
 import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
 import { emptyLoadout, Loadout, moveVariants } from './progression';
 import { trimSlots } from './cosmetics';
@@ -85,6 +86,8 @@ export interface Player {
   variants: Record<string, string>;
   /** Light attacks chained on hit so far (the Duelist's third one is the finisher). */
   chain: number;
+  /** Duelist combo tree: the move queued by a press inside the current move's combo window ('' = none). */
+  route: string;
 }
 
 export interface Item {
@@ -165,8 +168,9 @@ const DODGE_IFRAMES: [number, number] = [2, 8];
 const SHIELD_MAX = 100;
 const SHIELD_DRAIN = 0.22;
 const SHIELD_REGEN = 0.35;
-const PARRY_WINDOW = 8; // matches the rig's parry (active f2 to f10)
-const WARDEN_PARRY_WINDOW = 12; // Warden keeps its wider window
+const PARRY_WINDOW = 8;
+const DUELIST_PARRY_WINDOW = 12; // matches the rig's parry (active f2 to f14)
+const WARDEN_PARRY_WINDOW = 14; // Warden keeps the widest window
 const PARRY_STUN = 36;
 const DISARM_STUN = 18; // Duelist 'Disarm' riposte: their sword goes flying, but the stun is short
 const DUELIST_FINISHER_CHAIN = 2; // lights already chained before the finisher comes out
@@ -201,7 +205,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: shield, shieldPressFrame: -9999,
       weapon: null, combo: 0, comboTimer: 0,
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
-      loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0,
+      loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
     };
   });
   return {
@@ -537,15 +541,24 @@ function tryAttack(s: GameState, p: Player, aerial: boolean, fromCancel = false)
   const prevTier = fromCancel && p.move ? moveByName(p.move).tier : 0;
   const chain = tier === 1 && prevTier === 1 ? p.chain + 1 : 0;
   let mv = pickMove(tier, dir, aerial, p.weapon === 'sword');
-  if (p.arch === 'duelist' && tier === 1 && !aerial && chain >= DUELIST_FINISHER_CHAIN) {
-    const v = p.variants.finisher;
-    mv = slotMove(p, v === 'finisherRise' || v === 'finisherRecoil' ? v : 'finisher');
+  if (p.arch === 'duelist' && !aerial && tier === 1 && (dir === 'neutral' || dir === 'side')) {
+    // Combo tree: J always opens with l1; the rest of the string comes from routes (updateAttack).
+    mv = slotMove(p, 'jab');
+    p.chain = 0;
+  } else if (p.arch === 'duelist' && tier === 1 && !aerial && chain >= DUELIST_FINISHER_CHAIN) {
+    mv = finisherSlot(p);
     p.chain = -1; // the light after a finisher starts a fresh chain
   } else {
     p.chain = chain;
   }
   startMove(s, p, mv);
   return true;
+}
+
+/** The Duelist's finisher slot (Stepping Thrust, or the mastery sidegrade the player picked). */
+function finisherSlot(p: Player): Move {
+  const v = p.variants.finisher;
+  return slotMove(p, v === 'finisherRise' || v === 'finisherRecoil' ? v : 'finisher');
 }
 
 /** A sim-picked move, in its sword form if the player is holding one. */
@@ -558,12 +571,13 @@ function startMove(s: GameState, p: Player, mv: Move) {
   let startup = mv.startup;
   let active = mv.active;
   let recovery = mv.recovery;
-  // Duelist katana lights: slower, parryable windups that match the rig (a cancel trims the windup a little).
-  const df = p.arch === 'duelist' ? DUELIST_LIGHT_FRAMES[mv.name.replace('sword_', '')] : undefined;
-  if (df) {
-    [startup, active, recovery] = df.f;
-    if (p.mode === 'attack') startup -= df.link;
+  // Duelist: frame data from the combo tree, matching the rig (a route trims the windup a little).
+  const node = p.arch === 'duelist' ? duelistNode(mv.name) : undefined;
+  if (node) {
+    [startup, active, recovery] = node.f;
+    if (p.mode === 'attack') startup = Math.max(1, startup - node.link);
   }
+  p.route = '';
   // Duelist + Sword, Blade Dance: each hit in the current combo makes the next attack faster.
   if (p.arch === 'duelist' && p.weapon === 'sword' && p.combo > 0) {
     const bonus = Math.min(3, p.combo);
@@ -606,11 +620,32 @@ function updateAttack(s: GameState, p: Player) {
   p.moveFrame++;
   const f = p.moveFrame;
 
+  // Duelist combo tree: J/K inside the window queues the next move; it comes out at the cancel frame, hit or whiff.
+  const node = p.arch === 'duelist' && p.grounded ? duelistNode(mv.name) : undefined;
+  if (node?.win && node.routes) {
+    const shift = p.mvStartup - node.f[0]; // the window moves with the hitbox (route links, Blade Dance, perks)
+    const [open, cancel, close] = node.win.map((x) => x + shift);
+    if (!p.route && f >= open && f <= close + modsOf(p).cancelWindowAdd) {
+      if (node.routes.heavy && consume(p, B.HEAVY)) p.route = node.routes.heavy;
+      else if (node.routes.light && consume(p, B.LIGHT)) p.route = node.routes.light;
+    }
+    if (p.route && f >= cancel) {
+      const next = p.route === 'finisher' ? finisherSlot(p) : slotMove(p, p.route);
+      const d = dirX(p);
+      if (d !== 0) p.facing = d as 1 | -1;
+      startMove(s, p, next);
+      updateAttack(s, p);
+      return;
+    }
+  }
+
   // Cancels: on hit, a higher-tier attack can interrupt the rest of this move.
+  // Duelist combo-tree moves only cancel into specials this way; their strings use the routes above.
   const window = (p.arch === 'duelist' ? DUELIST_CANCEL_WINDOW : CANCEL_WINDOW) + modsOf(p).cancelWindowAdd;
   if (p.moveHit && f > p.mvStartup && f <= p.mvStartup + p.mvActive + window && mv.name !== 'throw') {
     const next: Tier | 0 = p.buffer & B.SPECIAL ? 3 : p.buffer & B.HEAVY ? 2 : p.buffer & B.LIGHT ? 1 : 0;
-    const allowed = next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3);
+    const inString = !!node && (!!node.routes || !!node.ends);
+    const allowed = inString ? next === 3 : next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3);
     if (next && allowed && tryAttack(s, p, !p.grounded, true)) {
       updateAttack(s, p);
       return;
@@ -628,6 +663,15 @@ function updateAttack(s: GameState, p: Player) {
   if ((base === 'finisher' || base === 'dashThrust') && f === p.mvStartup) p.vx = p.facing * (base === 'finisher' ? 7 : 12);
   if (base === 'finisherRecoil' && f === 1) p.vx = -p.facing * 8;
   if (base === 'ghostStep' && f > p.mvStartup && f <= p.mvStartup + p.mvActive) p.vx = p.facing * 13; // passes through them
+  // Duelist string moves that travel: Passing iai runs through, Sky-piercer and Rending leap hop.
+  if (p.arch === 'duelist' && p.grounded) {
+    if (base === 'hlh' && f === p.mvStartup) p.vx = p.facing * 11;
+    if ((base === 'lhl' && f === p.mvStartup - 2) || (base === 'hhh' && f === p.mvStartup - 8)) {
+      p.vy = base === 'lhl' ? -8 : -7;
+      p.vx = p.facing * 3;
+      p.grounded = false;
+    }
+  }
   if (base === 'sideSpecial' && f === p.mvStartup) {
     p.vx = p.facing * 13;
     if (!p.grounded) p.vy = Math.min(p.vy, -3);
@@ -784,7 +828,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   const cy = vic.y - PLAYER_H / 2;
 
   if (vic.mode === 'shield' || vic.mode === 'shieldstun') {
-    const window = Math.max(2, (vic.arch === 'warden' ? WARDEN_PARRY_WINDOW : PARRY_WINDOW) + modsOf(vic).parryWindowAdd);
+    const window = Math.max(2, (vic.arch === 'warden' ? WARDEN_PARRY_WINDOW : vic.arch === 'duelist' ? DUELIST_PARRY_WINDOW : PARRY_WINDOW) + modsOf(vic).parryWindowAdd);
     if (vic.mode === 'shield' && s.frame - vic.shieldPressFrame <= window) {
       parry(s, vic, att, cx, cy);
       return 'parry';
@@ -840,7 +884,9 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   vic.vx = lx * kb;
   vic.vy = -ly * kb;
   if (vic.grounded && vic.vy < 0) vic.grounded = false;
-  setMode(vic, 'hitstun', Math.min(HITSTUN_MAX, Math.floor(kb * 1.6) + 4));
+  // Duelist string moves hold the target for at least the rig's stun, so strings combo at low damage.
+  const minStun = att && att.arch === 'duelist' ? duelistNode(mv.name)?.stun ?? 0 : 0;
+  setMode(vic, 'hitstun', Math.min(HITSTUN_MAX, Math.max(minStun, Math.floor(kb * 1.6) + 4)));
   vic.fastFall = false;
   vic.pendingAirJump = 0;
   vic.usedUpSpecial = false; // getting hit gives your recovery back

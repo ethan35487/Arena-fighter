@@ -17,6 +17,7 @@ import { ClipDef, RigDef, mix } from '../rig/core';
 import { Locomotion, LocoTuning, follow } from '../rig/locomotion';
 import { loadRigTextures, PhaserRig } from '../rig/phaserRig';
 import { DUELIST_CLIPS, DUELIST_RIG } from '../fighters/duelist';
+import { duelistNode } from '../shared/duelistTree';
 
 /** Render scale: the rig's 196-unit body drawn a little taller than the 70 px hurtbox (helmet and stance). */
 export const RIG_SCALE = (PLAYER_H / DUELIST_RIG.hurtbox.h) * 1.1;
@@ -55,6 +56,9 @@ function rigFor(scene: Phaser.Scene, trim: number) {
 /** Which rig clip shows a sim move. Unknown names (new moves) fall back on tier and air/ground. */
 function clipForMove(name: string): string {
   const base = name.replace('sword_', '');
+  if (base === 'finisherRise') return 'l1h'; // Crescent Rise reads as a rising cut
+  const node = duelistNode(base); // combo-tree moves name their own clip
+  if (node && DUELIST_CLIPS[node.clip]) return node.clip;
   switch (base) {
     case 'jab':
     case 'throw':
@@ -97,7 +101,6 @@ function clipForMove(name: string): string {
   return mv.tier === 1 ? 'l1' : 'heavy';
 }
 
-const isGroundLight = (name: string) => /^(sword_)?(jab|sideLight)$/.test(name);
 
 class DuelistView {
   readonly rig: PhaserRig;
@@ -170,12 +173,10 @@ class DuelistView {
       case 'attack': {
         const name = p.move ?? 'jab';
         if (entered || name !== L0.move || p.moveFrame < L0.moveFrame) {
-          // A cancel out of the previous swing is a combo link: it follows the rig's routes
-          // (l1 -> l2, then the sim's finisher; heavy from a light takes that light's heavy branch).
-          const linked = L0.mode === 'attack';
-          let clip = clipForMove(name);
-          if (isGroundLight(name)) clip = p.chain === 1 ? 'l2' : 'l1';
-          else if (linked && /^(sword_)?sideHeavy$/.test(name)) clip = DUELIST_CLIPS[rp.clip]?.routes?.heavy ?? clip;
+          // Coming straight out of the previous swing is a combo-tree route: the clip enters at its
+          // linkStart, matching the frames the sim trims off the windup.
+          const linked = L0.mode === 'attack' && (duelistNode(name)?.link ?? 0) > 0;
+          const clip = clipForMove(name);
           const c = DUELIST_CLIPS[clip];
           this.play(clip, true, linked ? c.linkStart ?? 0 : 0);
         }

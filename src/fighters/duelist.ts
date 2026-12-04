@@ -167,6 +167,7 @@ export const DUELIST_RIG: RigDef = {
   },
   hitboxes: {
     blade: { bone: 'blade', poly: [[12, -7], [110, -7], [110, 7], [12, 7]] },
+    pommel: { bone: 'katana', poly: [[-30, -9], [-6, -9], [-6, 9], [-30, 9]] }, // H→L pommel strike
   },
   hurtbox: { x: -18, y: -196, w: 38, h: 196 },
   trail: { bone: 'blade', base: [24, 0], tip: [105, 0] },
@@ -337,6 +338,86 @@ const L2H: Key[] = [ // spinning shoulder-height sweep: arm wound behind the tur
   { t: F(44), still: true, pose: P({ world: { katana: -386 } }) },
 ];
 
+// ------------------------------------------------------------------ 3-deep combo tree (Ethan, 2026-12-04)
+// The order of J (light) and K (heavy), up to three presses, picks the move. Depth-3 moves end the string.
+// Tree moves are only ever entered from a link, so key 0 is the previous follow-through and the
+// startup is authored as the defender sees it from the cancel (no linkStart). Floors: light inputs
+// hit at f11 or later (linked L2 at f9), heavy inputs at f16 or later. L→H and L→L→H lost their
+// linkStart for the same reason: a linked heavy must still show a heavy-length tell.
+
+const HL: Key[] = [ // H→L pommel strike: hilt pulled to the chest with the blade turned back, pommel driven straight out at face height
+  { t: 0, still: true, pose: GUARD },
+  { t: F(8), still: true, pose: P({ root: { x: -3, y: 15 }, local: { torso: -4, head: 4, arm_f_upper: 30, arm_f_lower: 104, hand_f: 0, arm_b_upper: 30, arm_b_lower: 90 }, world: { katana: 8 }, yaw: YAW(180), ik: { leg_f: { x: 22, y: ANKLE }, leg_b: { x: -26, y: ANKLE } } }) },
+  { t: F(11), pose: P({ root: { x: 7, y: 15 }, local: { torso: -18, head: 14, arm_f_upper: 98, arm_f_lower: 12, hand_f: 0, arm_b_upper: -24, arm_b_lower: 40 }, world: { katana: 4 }, yaw: YAW(180), ik: { leg_f: { x: 38, y: ANKLE }, leg_b: { x: -24, y: ANKLE } } }) },
+  { t: F(15), still: true, pose: P({ root: { x: 9, y: 16 }, local: { torso: -20, head: 16, arm_f_upper: 104, arm_f_lower: 4, hand_f: 0, arm_b_upper: -34, arm_b_lower: 36 }, world: { katana: 2 }, yaw: YAW(180), ik: { leg_f: { x: 40, y: ANKLE }, leg_b: { x: -24, y: ANKLE } } }) },
+  { t: F(30), still: true, pose: GUARD },
+];
+
+const HLL: Key[] = [ // H→L→L low sweep: drop into a split crouch, blade wound behind the hip, cut flat along the floor
+  { t: 0, still: true, pose: GUARD },
+  { t: F(8), still: true, pose: P({ root: { x: -4, y: 36 }, local: { pelvis: -4, torso: -22, head: 20, arm_f_upper: -26, arm_f_lower: 30, hand_f: -6, arm_b_upper: 60, arm_b_lower: 60 }, world: { katana: -8 }, yaw: YAW(160), z: BEHIND, ik: { leg_f: { x: 34, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
+  { t: F(12), pose: P({ root: { x: 6, y: 46 }, local: { pelvis: -8, torso: -34, head: 30, arm_f_upper: 78, arm_f_lower: 6, hand_f: 0, arm_b_upper: -20, arm_b_lower: 50 }, world: { katana: -10 }, yaw: YAW(0), ik: { leg_f: { x: 44, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
+  { t: F(16), still: true, pose: P({ root: { x: 8, y: 46 }, local: { pelvis: -8, torso: -34, head: 30, arm_f_upper: 72, arm_f_lower: 96, hand_f: 10, arm_b_upper: -40, arm_b_lower: 40 }, world: { katana: -6 }, yaw: YAW(-150), ik: { leg_f: { x: 45, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
+  { t: F(30), still: true, pose: GUARD },
+];
+
+const HLH: Key[] = [ // H→L→H passing iai: blade reversed along the rear hip, then a long low run-through draw
+  { t: 0, still: true, pose: GUARD },
+  { t: F(10), pose: P({ root: { x: -6, y: 30 }, local: { pelvis: -6, torso: -30, head: 26, arm_f_upper: -26, arm_f_lower: 70, hand_f: 0, arm_b_upper: 44, arm_b_lower: 84 }, world: { katana: 4, foot_b: -10 }, yaw: YAW(180), ik: { leg_f: { x: 34, y: ANKLE }, leg_b: { x: -32, y: ANKLE } } }) },
+  { t: F(16), still: true, pose: P({ root: { x: -8, y: 32 }, local: { pelvis: -6, torso: -32, head: 28, arm_f_upper: -30, arm_f_lower: 72, hand_f: 0, arm_b_upper: 46, arm_b_lower: 86 }, world: { katana: 2, foot_b: -12 }, yaw: YAW(180), ik: { leg_f: { x: 34, y: ANKLE }, leg_b: { x: -32, y: ANKLE } } }) },
+  { t: F(19), pose: P({ root: { x: 10, y: 28 }, local: { pelvis: -8, torso: -36, head: 30, arm_f_upper: 82, arm_f_lower: 4, hand_f: 0, arm_b_upper: -40, arm_b_lower: 30 }, world: { katana: 0, foot_b: -20 }, yaw: YAW(0), ik: { leg_f: { x: 54, y: ANKLE }, leg_b: { x: -34, y: ANKLE - 2 } } }) },
+  { t: F(23), still: true, pose: P({ root: { x: 12, y: 26 }, local: { pelvis: -8, torso: -34, head: 28, arm_f_upper: 72, arm_f_lower: 96, hand_f: 10, arm_b_upper: -56, arm_b_lower: 26 }, world: { katana: 6, foot_b: -16 }, yaw: YAW(-160), ik: { leg_f: { x: 56, y: ANKLE }, leg_b: { x: -32, y: ANKLE } } }) },
+  { t: F(44), still: true, pose: GUARD },
+];
+
+const HH: Key[] = [ // H→H rising crescent: blade sunk low past the front foot, then carried up through the front and over the head
+  { t: 0, still: true, pose: GUARD },
+  { t: F(12), pose: P({ root: { x: 2, y: 18 }, local: { pelvis: -4, torso: -18, head: 16, arm_f_upper: 84, arm_f_lower: 14, hand_f: 0 }, world: { katana: -58 }, ik: { leg_f: { x: 40, y: ANKLE }, leg_b: { x: -24, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(18), still: true, pose: P({ root: { x: 0, y: 20 }, local: { pelvis: -4, torso: -20, head: 18, arm_f_upper: 82, arm_f_lower: 12, hand_f: 0 }, world: { katana: -62 }, ik: { leg_f: { x: 40, y: ANKLE }, leg_b: { x: -24, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(22), pose: P({ root: { x: 2, y: 8 }, local: { pelvis: 0, torso: -4, head: 4, arm_f_upper: 140, arm_f_lower: 10, hand_f: 0 }, world: { katana: 70 }, ik: { leg_f: { x: 36, y: ANKLE }, leg_b: { x: -24, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(27), still: true, pose: P({ root: { x: -2, y: 4 }, local: { pelvis: 4, torso: 12, head: -6, arm_f_upper: 172, arm_f_lower: 22, hand_f: 0 }, world: { katana: 168, foot_f: 10 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -24, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(46), still: true, pose: P({ world: { katana: 334 } }) }, // keeps turning: the blade falls behind and swings under into guard
+];
+
+const HHL: Key[] = [ // H→H→L turning cut: blade swings under to the front, then the body pivots and carries it round behind (hits both sides)
+  { t: 0, still: true, pose: GUARD },
+  { t: F(9), pose: P({ root: { x: 0, y: 18 }, local: { torso: -8, head: 6, arm_f_upper: 60, arm_f_lower: 28, hand_f: 0, arm_b_upper: 20, arm_b_lower: 60 }, world: { katana: 352 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -30, y: ANKLE } } }) },
+  { t: F(12), still: true, pose: P({ root: { x: 0, y: 19 }, local: { torso: -8, head: 6, arm_f_upper: 64, arm_f_lower: 24, hand_f: 0, arm_b_upper: 18, arm_b_lower: 60 }, world: { katana: 354 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -30, y: ANKLE } } }) },
+  { t: F(15.5), pose: P({ root: { x: -2, y: 20 }, local: { torso: -2, head: 2, arm_f_upper: 30, arm_f_lower: 50, hand_f: 0, arm_b_upper: 10, arm_b_lower: 50 }, world: { katana: 358 }, yaw: YAW(90), ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -32, y: ANKLE } } }) },
+  { t: F(19), still: true, pose: P({ root: { x: -4, y: 21 }, local: { torso: 4, head: -2, arm_f_upper: -40, arm_f_lower: 24, hand_f: 0, arm_b_upper: 50, arm_b_lower: 60 }, world: { katana: 362 }, yaw: YAW(176), z: BEHIND, ik: { leg_f: { x: 28, y: ANKLE }, leg_b: { x: -34, y: ANKLE } } }) },
+  { t: F(36), still: true, pose: P({ world: { katana: 334 } }) },
+];
+
+const HHH: Key[] = [ // H→H→H rending leap: blade wound over the shoulder behind the back, hop, chop straight down into the floor
+  { t: 0, still: true, pose: GUARD },
+  { t: F(13), pose: P({ root: { x: -8, y: 24 }, local: { pelvis: 6, torso: 14, head: -8, arm_f_upper: 176, arm_f_lower: 70, hand_f: 0 }, world: { katana: 204 }, ik: { leg_f: { x: 22, y: ANKLE }, leg_b: { x: -30, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(20), still: true, pose: P({ root: { x: -10, y: 27 }, local: { pelvis: 6, torso: 16, head: -10, arm_f_upper: 178, arm_f_lower: 74, hand_f: 0 }, world: { katana: 210 }, ik: { leg_f: { x: 22, y: ANKLE }, leg_b: { x: -30, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(23), pose: P({ root: { x: 2, y: -30 }, local: { pelvis: 0, torso: -6, head: 6, arm_f_upper: 158, arm_f_lower: 24, hand_f: 0 }, world: { katana: 120, foot_f: 20, foot_b: -24 }, ik: { leg_f: { x: 26, y: -50 }, leg_b: { x: -18, y: -36 }, arm_b: { ...GRIP } } }) },
+  { t: F(26), pose: P({ root: { x: 10, y: 12 }, local: { pelvis: -6, torso: -30, head: 24, arm_f_upper: 92, arm_f_lower: 4, hand_f: 0 }, world: { katana: 0 }, ik: { leg_f: { x: 48, y: ANKLE }, leg_b: { x: -20, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(31), still: true, pose: P({ root: { x: 12, y: 24 }, local: { pelvis: -8, torso: -36, head: 28, arm_f_upper: 60, arm_f_lower: 0, hand_f: 0 }, world: { katana: -42, foot_b: -6 }, ik: { leg_f: { x: 52, y: ANKLE }, leg_b: { x: -20, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(52), still: true, pose: GUARD },
+];
+
+const LHL: Key[] = [ // L→H→L sky-piercer: thrust chambered at the rear hip angled upward, hop and drive it up the diagonal
+  { t: 0, still: true, pose: GUARD },
+  { t: F(8), still: true, pose: P({ root: { x: -6, y: 24 }, local: { torso: -10, head: 10, arm_f_upper: -14, arm_f_lower: 96, hand_f: 0, arm_b_upper: 40, arm_b_lower: 60 }, world: { katana: 38 }, ik: { leg_f: { x: 24, y: ANKLE }, leg_b: { x: -26, y: ANKLE }, arm_b: { ...POMMEL } } }) },
+  { t: F(12), pose: P({ root: { x: 6, y: -24 }, local: { torso: -20, head: 18, arm_f_upper: 140, arm_f_lower: 4, hand_f: 0 }, world: { katana: 38, foot_f: 16, foot_b: -20 }, ik: { leg_f: { x: 24, y: -30 }, leg_b: { x: -14, y: -18 }, arm_b: { ...POMMEL } } }) },
+  { t: F(16), still: true, pose: P({ root: { x: 8, y: -32 }, local: { torso: -22, head: 20, arm_f_upper: 146, arm_f_lower: 0, hand_f: 0 }, world: { katana: 40, foot_f: 20, foot_b: -24 }, ik: { leg_f: { x: 24, y: -42 }, leg_b: { x: -12, y: -28 }, arm_b: { ...POMMEL } } }) },
+  { t: F(24), still: true, pose: P({ root: { x: 6, y: 22 }, local: { torso: -16, head: 14, arm_f_upper: 40, arm_f_lower: 30, hand_f: 0 }, world: { katana: 10 }, ik: { leg_f: { x: 28, y: ANKLE }, leg_b: { x: -26, y: ANKLE } } }) },
+  { t: F(36), still: true, pose: GUARD },
+];
+
+const LHH: Key[] = [ // L→H→H meteor wheel: rise onto the toes with the blade overhead, then one full forward circle that slams down past the front foot
+  { t: 0, still: true, pose: GUARD },
+  { t: F(10), pose: P({ root: { x: -4, y: -10 }, local: { pelvis: 4, torso: 6, head: -4, arm_f_upper: 160, arm_f_lower: 40, hand_f: 0 }, world: { katana: 160, foot_f: 20, foot_b: 24 }, ik: { leg_f: { x: 20, y: ANKLE - 12 }, leg_b: { x: -20, y: ANKLE - 10 }, arm_b: { ...GRIP } } }) },
+  { t: F(16), still: true, pose: P({ root: { x: -6, y: -14 }, local: { pelvis: 5, torso: 8, head: -6, arm_f_upper: 166, arm_f_lower: 46, hand_f: 0 }, world: { katana: 172, foot_f: 24, foot_b: 28 }, ik: { leg_f: { x: 20, y: ANKLE - 14 }, leg_b: { x: -20, y: ANKLE - 12 }, arm_b: { ...GRIP } } }) },
+  { t: F(20), pose: P({ root: { x: 4, y: 12 }, local: { pelvis: -4, torso: -20, head: 16, arm_f_upper: 100, arm_f_lower: 6, hand_f: 0 }, world: { katana: 20 }, ik: { leg_f: { x: 40, y: ANKLE }, leg_b: { x: -22, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(22.5), pose: P({ root: { x: 5, y: 6 }, local: { pelvis: -6, torso: -26, head: 22, arm_f_upper: 122, arm_f_lower: 0, hand_f: 0 }, world: { katana: -92 }, ik: { leg_f: { x: 44, y: ANKLE }, leg_b: { x: -23, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(25), still: true, pose: P({ root: { x: 6, y: 28 }, local: { pelvis: -8, torso: -38, head: 30, arm_f_upper: 24, arm_f_lower: 0, hand_f: 0 }, world: { katana: -176 }, ik: { leg_f: { x: 46, y: ANKLE }, leg_b: { x: -24, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(35), pose: P({ root: { x: 2, y: 16 }, local: { torso: -14, head: 12, arm_f_upper: 96, arm_f_lower: 20, hand_f: 0 }, world: { katana: -96 }, ik: { arm_b: { ...GRIP } } }) }, // lift the hands so the blade clears the floor
+  { t: F(46), still: true, pose: GUARD },
+];
+
 // ------------------------------------------------------------------ movement attacks
 const DASH_POSE = P({ root: { x: 4, y: 22 }, local: { pelvis: -6, torso: -30, head: 24, arm_f_upper: -40, arm_f_lower: 30, hand_f: 0, arm_b_upper: 40, arm_b_lower: 70 }, world: { katana: -170, foot_b: -28 }, ik: { leg_f: { x: 36, y: ANKLE }, leg_b: { x: -30, y: ANKLE - 3 } } });
 const DASH: Key[] = [ // legacy: the live dash uses DASH_KEYS from duelistMovement.ts
@@ -397,8 +478,8 @@ const PARRY: Key[] = [ // tap: outward flick of the blade
   { t: 0, still: true, pose: GUARD },
   { t: F(2), pose: P({ root: { x: -2, y: 13 }, local: { torso: -6, arm_f_upper: 55, arm_f_lower: 60, hand_f: 0 }, world: { katana: 55 } }) },
   { t: F(5), still: true, pose: P({ root: { x: -1, y: 14 }, local: { torso: -4, head: 6, arm_f_upper: 78, arm_f_lower: 70, hand_f: 10 }, world: { katana: 88 }, ik: { arm_b: { ...GRIP } } }) },
-  { t: F(10), still: true, pose: P({ root: { x: -1, y: 14 }, local: { torso: -4, head: 6, arm_f_upper: 74, arm_f_lower: 66, hand_f: 8 }, world: { katana: 84 }, ik: { arm_b: { ...GRIP } } }) },
-  { t: F(22), still: true, pose: GUARD }, // whiff recovery: the punish window
+  { t: F(14), still: true, pose: P({ root: { x: -1, y: 14 }, local: { torso: -4, head: 6, arm_f_upper: 74, arm_f_lower: 66, hand_f: 8 }, world: { katana: 84 }, ik: { arm_b: { ...GRIP } } }) },
+  { t: F(26), still: true, pose: GUARD }, // whiff recovery: the punish window
 ];
 
 const DEFLECT: Key[] = [ // parry success: sweep their blade up and away, riposte ready
@@ -454,26 +535,52 @@ export const DUELIST_CLIPS: Record<string, ClipDef> = {
   l2: { duration: F(25), loop: false, keys: L2, hot: hotAround(6, 13), hitbox: blade(7, 11), routes: { light: 'l3', heavy: 'l2h' }, linkStart: F(1), move: { window: [F(5), F(12)], dist: 8 },
     events: { WindupEnd: F(5), ComboWindowOpen: F(8), ComboCancel: F(11.5), ComboWindowClose: F(21) },
     hit: { kb: 180, stop: 0.05, stun: 0.3, guardDmg: 1 } },
-  l3: { duration: F(32), loop: false, keys: L3, hot: hotAround(9, 15), hitbox: blade(9, 14), routes: { light: 'l1', heavy: 'heavy' }, linkStart: F(1), move: { window: [F(8), F(13)], dist: 16 },
+  l3: { duration: F(32), loop: false, keys: L3, hot: hotAround(9, 15), hitbox: blade(9, 14), linkStart: F(1), move: { window: [F(8), F(13)], dist: 16 },
     events: { WindupEnd: F(8), ComboWindowOpen: F(10), ComboCancel: F(13.5), ComboWindowClose: F(26) },
     hit: { kb: 340, stop: 0.08, stun: 0.42, guardDmg: 2 } },
 
-  heavy: { duration: F(43), loop: false, keys: HEAVY, hot: hotAround(19, 27), hitbox: blade(20, 25), routes: { light: 'l2', heavy: 'l2h' }, linkStart: F(6), move: { window: [F(18), F(25)], dist: 14 },
+  heavy: { duration: F(43), loop: false, keys: HEAVY, hot: hotAround(19, 27), hitbox: blade(20, 25), routes: { light: 'hl', heavy: 'hh' }, linkStart: F(6), move: { window: [F(18), F(25)], dist: 14 },
     events: { WindupEnd: F(18), ComboWindowOpen: F(21), ComboCancel: F(25), ComboWindowClose: F(36) },
     hit: { kb: 380, stop: 0.11, stun: 0.5, breaksGuard: true, guardDmg: 3 } },
-  l1h: { duration: F(40), loop: false, keys: L1H, hot: hotAround(16, 22), hitbox: blade(16, 21), routes: { light: 'l2', heavy: 'heavy' }, linkStart: F(4), move: { window: [F(15), F(20)], dist: 10 },
+  l1h: { duration: F(40), loop: false, keys: L1H, hot: hotAround(16, 22), hitbox: blade(16, 21), routes: { light: 'lhl', heavy: 'lhh' }, move: { window: [F(15), F(20)], dist: 10 },
     events: { WindupEnd: F(15), ComboWindowOpen: F(17), ComboCancel: F(20.5), ComboWindowClose: F(32) },
     hit: { kb: 120, up: 560, stop: 0.1, stun: 0.6, guardDmg: 3 } },
-  l2h: { duration: F(44), loop: false, keys: L2H, hot: hotAround(18, 27), hitbox: blade(19, 25), routes: { light: 'l1', heavy: 'l1h' }, linkStart: F(5), move: { window: [F(17), F(25)], dist: 18 },
+  l2h: { duration: F(44), loop: false, keys: L2H, hot: hotAround(18, 27), hitbox: blade(19, 25), move: { window: [F(17), F(25)], dist: 18 },
     events: { WindupEnd: F(17), ComboWindowOpen: F(20), ComboCancel: F(24.5), ComboWindowClose: F(38) },
     hit: { kb: 420, stop: 0.12, stun: 0.55, guardDmg: 3 } },
+
+  // 3-deep tree. Depth-2 moves route on; depth-3 moves end the string (no routes).
+  hl: { duration: F(30), loop: false, keys: HL, hot: hotAround(10, 15), hitbox: { id: 'pommel', window: [F(11), F(14)] }, routes: { light: 'hll', heavy: 'hlh' }, move: { window: [F(8), F(14)], dist: 10 },
+    events: { WindupEnd: F(8), ComboWindowOpen: F(11), ComboCancel: F(14), ComboWindowClose: F(24) },
+    hit: { kb: 140, stop: 0.05, stun: 0.32, guardDmg: 2 } },
+  hh: { duration: F(46), loop: false, keys: HH, hot: hotAround(19, 27), hitbox: blade(20, 26), routes: { light: 'hhl', heavy: 'hhh' }, move: { window: [F(18), F(26)], dist: -6 },
+    events: { WindupEnd: F(18), ComboWindowOpen: F(21), ComboCancel: F(26), ComboWindowClose: F(38) },
+    hit: { kb: 240, up: 140, stop: 0.09, stun: 0.5, guardDmg: 3 } },
+  lhl: { duration: F(36), loop: false, keys: LHL, hot: hotAround(10, 17), hitbox: blade(11, 16), move: { window: [F(8), F(16)], dist: 12 },
+    events: { WindupEnd: F(8) },
+    hit: { kb: 90, up: 460, stop: 0.07, stun: 0.5, guardDmg: 1 } },
+  lhh: { duration: F(46), loop: false, keys: LHH, hot: hotAround(18, 26), hitbox: blade(19, 25), move: { window: [F(16), F(24)], dist: 12 },
+    events: { WindupEnd: F(16) },
+    hit: { kb: 120, up: -520, stop: 0.12, stun: 0.55, guardDmg: 3 } },
+  hll: { duration: F(30), loop: false, keys: HLL, hot: hotAround(10, 16), hitbox: blade(11, 15), move: { window: [F(8), F(15)], dist: 10 },
+    events: { WindupEnd: F(8) },
+    hit: { kb: 150, up: 300, stop: 0.06, stun: 0.4, guardDmg: 1 } },
+  hlh: { duration: F(44), loop: false, keys: HLH, hot: hotAround(17, 24), hitbox: blade(18, 23), move: { window: [F(16), F(23)], dist: 56 },
+    events: { WindupEnd: F(16) },
+    hit: { kb: 260, stop: 0.1, stun: 0.5, guardDmg: 2 } },
+  hhl: { duration: F(36), loop: false, keys: HHL, hot: hotAround(12, 20), hitbox: blade(13, 19),
+    events: { WindupEnd: F(12) },
+    hit: { kb: 300, stop: 0.08, stun: 0.42, guardDmg: 2 } },
+  hhh: { duration: F(52), loop: false, keys: HHH, hot: hotAround(23, 31), hitbox: blade(24, 30), move: { window: [F(20), F(28)], dist: 30 },
+    events: { WindupEnd: F(20) },
+    hit: { kb: 480, up: 260, stop: 0.14, stun: 0.6, guardDmg: 4 } },
 
   dash: { duration: F(14), loop: false, keys: DASH_KEYS, routes: { light: 'dashLight', heavy: 'dashHeavy' },
     events: { ComboWindowOpen: 0, ComboCancel: F(3), ComboWindowClose: F(14) } },
   dashLight: { duration: F(24), loop: false, keys: DASH_L, hot: hotAround(4, 11), hitbox: blade(5, 9), routes: { light: 'l2', heavy: 'l1h' }, move: { window: [F(3), F(9)], dist: 10 },
     events: { WindupEnd: F(3), ComboWindowOpen: F(6), ComboCancel: F(9), ComboWindowClose: F(20) },
     hit: { kb: 200, stop: 0.05, stun: 0.3, guardDmg: 1 } },
-  dashHeavy: { duration: F(40), loop: false, keys: DASH_H, hot: hotAround(14, 21), hitbox: blade(14, 20), routes: { light: 'l1', heavy: 'l2h' }, move: { window: [F(13), F(19)], dist: 42 },
+  dashHeavy: { duration: F(40), loop: false, keys: DASH_H, hot: hotAround(14, 21), hitbox: blade(14, 20), routes: { light: 'hl', heavy: 'hh' }, move: { window: [F(13), F(19)], dist: 42 },
     events: { WindupEnd: F(13), ComboWindowOpen: F(15), ComboCancel: F(18.5), ComboWindowClose: F(32) },
     hit: { kb: 360, stop: 0.1, stun: 0.45, guardDmg: 3 } },
   jumpLight: { duration: F(22), loop: false, keys: JUMP_L, hot: hotAround(5, 12), hitbox: blade(5, 10),
@@ -487,7 +594,7 @@ export const DUELIST_CLIPS: Record<string, ClipDef> = {
     hit: { kb: 260, up: 220, stop: 0.09, stun: 0.4, guardDmg: 2 } },
 
   blockstun: { duration: F(12), loop: false, keys: BLOCKSTUN },
-  parry: { duration: F(22), loop: false, keys: PARRY, events: { WindupEnd: F(2), ParryStart: F(2), ParryEnd: F(10) } },
+  parry: { duration: F(26), loop: false, keys: PARRY, events: { WindupEnd: F(2), ParryStart: F(2), ParryEnd: F(14) } },
   deflect: { duration: F(18), loop: false, keys: DEFLECT, routes: { light: 'l1', heavy: 'heavy' },
     events: { ComboWindowOpen: 0, ComboCancel: F(8), ComboWindowClose: F(18) } },
   parried: { duration: F(42), loop: false, keys: PARRIED, move: { window: [0, F(10)], dist: -22 }, events: { StaggerEnd: F(24) } },
@@ -531,3 +638,26 @@ export const DUELIST_FRAMES = Object.fromEntries(
       return [k, { startup: f(a), active: f(b) - f(a), recovery: f(c.duration) - f(b), total: f(c.duration) }];
     }),
 );
+
+/**
+ * The 3-deep combo tree: the order of J (L) and K (H) presses picks the move.
+ * Each node names its clip, what it is for, and what it costs. Depth-3 moves end the string.
+ * Dash light enters the tree as L, dash heavy as H; a parry riposte starts a fresh string.
+ */
+export interface ComboNode { input: string; clip: string; name: string; role: string; cost: string }
+export const DUELIST_TREE: ComboNode[] = [
+  { input: 'L', clip: 'l1', name: 'Draw cut', role: 'Fast starter: waist-high horizontal from behind the hip', cost: 'Short reach, light damage' },
+  { input: 'LL', clip: 'l2', name: 'Kesa', role: 'Pressure link: descending diagonal', cost: 'Commits you to the string' },
+  { input: 'LLL', clip: 'l3', name: 'Stepping thrust', role: 'Reach finisher: pushes them out, safe on block by spacing', cost: 'Low damage, no follow-up' },
+  { input: 'LLH', clip: 'l2h', name: 'Wheel cleave', role: 'Knockback finisher: shoulder-height spin', cost: 'Very unsafe on block or whiff (44f)' },
+  { input: 'LH', clip: 'l1h', name: 'Rising launcher', role: 'Launcher: lifts them for the LH branch', cost: 'Slow for a link, blocked = punished' },
+  { input: 'LHL', clip: 'lhl', name: 'Sky-piercer', role: 'Juggle extender: hop thrust up the diagonal, re-launches', cost: 'Little damage, mostly whiffs on a grounded foe' },
+  { input: 'LHH', clip: 'lhh', name: 'Meteor wheel', role: 'Spike: full forward circle slams them to the floor (or off a platform)', cost: 'Long recovery (21f), biggest punish in the L branch' },
+  { input: 'H', clip: 'heavy', name: 'Overhead chop', role: 'Guard break from neutral (white star tell)', cost: 'Long windup, parry bait' },
+  { input: 'HL', clip: 'hl', name: 'Pommel strike', role: 'Guard pressure: quick hilt jab frame-traps after the chop', cost: 'Tiny range, tiny knockback' },
+  { input: 'HLL', clip: 'hll', name: 'Low sweep', role: 'Safe-on-block ender: shin-height cut pops them off their feet', cost: 'Low damage, short reach' },
+  { input: 'HLH', clip: 'hlh', name: 'Passing iai', role: 'Gap closer / escape: long low run-through draw (56 px)', cost: 'Very unsafe on block, long recovery (21f)' },
+  { input: 'HH', clip: 'hh', name: 'Rising crescent', role: 'Anti-air + guard damage: carries the blade up and over the head', cost: 'Slow, leans you back' },
+  { input: 'HHL', clip: 'hhl', name: 'Turning cut', role: 'Crowd clear: pivots and hits in front, then behind', cost: 'Medium damage, 17f recovery' },
+  { input: 'HHH', clip: 'hhh', name: 'Rending leap', role: 'Max-damage finisher: hop and chop into the floor', cost: 'Longest tell (f24), 22f recovery, never breaks guard' },
+];

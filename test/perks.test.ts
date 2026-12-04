@@ -73,7 +73,7 @@ test('Anchor Core takes less knockback, Overclock deals more damage', () => {
     const [a, b] = s.players;
     a.x = b.x - 60; a.facing = 1; b.damage = 50;
     step(s, { 1: B.HEAVY | B.RIGHT });
-    run(s, 20, () => ({ 1: B.RIGHT }));
+    run(s, 30, () => ({ 1: B.RIGHT })); // the Duelist heavy winds up for 20 frames
     const ev = { dmg: b.damage - 50, speed: Math.hypot(b.vx, b.vy) };
     return ev;
   };
