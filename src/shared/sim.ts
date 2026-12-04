@@ -6,6 +6,7 @@ import { B } from './input';
 import { DEFAULT_CONFIG, GameConfig } from './config';
 import { STAGE, PLAYER_H, PLAYER_HW, Platform } from './stage';
 import { Dir, Move, Tier, moveByName, pickMove, SPECIAL_HITS } from './moves';
+import { emptyLoadout, Loadout, moveVariants } from './progression';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
 export const ARCHETYPES: Arch[] = ['duelist', 'brawler', 'skirmisher', 'warden'];
@@ -74,6 +75,12 @@ export interface Player {
   placement: number;
   /** Frames left on a short flash for UI feedback (armour absorb, parry). */
   flash: number;
+  /** Chosen move variants, perks and cosmetics (see progression.ts). */
+  loadout: Loadout;
+  /** Slot -> variant name, resolved from the loadout once at match start. */
+  variants: Record<string, string>;
+  /** Light attacks chained on hit so far (the Duelist's third one is the finisher). */
+  chain: number;
 }
 
 export interface Item {
@@ -121,6 +128,7 @@ export interface PlayerSetup {
   arch: Arch;
   bot?: boolean;
   tapJump?: boolean;
+  loadout?: Loadout;
 }
 
 // ---------------------------------------------------------------- tuning
@@ -148,6 +156,8 @@ const SHIELD_REGEN = 0.35;
 const PARRY_WINDOW = 6;
 const WARDEN_PARRY_WINDOW = 10;
 const PARRY_STUN = 36;
+const DISARM_STUN = 18; // Duelist 'Disarm' riposte: their sword goes flying, but the stun is short
+const DUELIST_FINISHER_CHAIN = 2; // lights already chained before the finisher comes out
 const SHIELDBREAK_STUN = 150;
 const CANCEL_WINDOW = 6;
 const DUELIST_CANCEL_WINDOW = 12;
@@ -176,6 +186,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: SHIELD_MAX, shieldPressFrame: -9999,
       weapon: null, combo: 0, comboTimer: 0,
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
+      loadout: s.loadout ?? emptyLoadout(), variants: moveVariants(s.arch, s.loadout), chain: 0,
     };
   });
   return {
@@ -293,6 +304,15 @@ function updatePlayer(s: GameState, p: Player) {
       break;
     case 'dash':
       p.timer++;
+      // Duelist dash attack: heavy during a ground dash (Lunging Thrust, or Ghost Step if equipped).
+      if (p.arch === 'duelist' && p.grounded && p.dashY === 0 && p.timer >= 3 && p.buffer & B.HEAVY) {
+        consume(p, B.HEAVY);
+        p.facing = (p.dashX >= 0 ? 1 : -1);
+        p.dashCd = DASH_COOLDOWN;
+        p.chain = 0;
+        startMove(s, p, slotMove(p, p.variants.dashAttack === 'ghostStep' ? 'ghostStep' : 'dashThrust'));
+        break;
+      }
       if (p.timer >= DODGE_IFRAMES[0] && p.timer <= DODGE_IFRAMES[1] && !p.respawnInvuln) p.invuln = Math.max(p.invuln, 1);
       if (p.grounded && p.dashY === 0) {
         p.vx = p.dashX * DASH_SPEED_GROUND;
@@ -474,7 +494,7 @@ function startDash(p: Player) {
   setMode(p, 'dash', 0);
 }
 
-function tryAttack(s: GameState, p: Player, aerial: boolean): boolean {
+function tryAttack(s: GameState, p: Player, aerial: boolean, fromCancel = false): boolean {
   let tier: Tier | 0 = 0;
   if (p.buffer & B.SPECIAL) tier = 3;
   else if (p.buffer & B.HEAVY) tier = 2;
@@ -489,9 +509,24 @@ function tryAttack(s: GameState, p: Player, aerial: boolean): boolean {
   const d = dirX(p);
   if (d !== 0 && !aerial) p.facing = d as 1 | -1;
   if (tier === 3 && d !== 0) p.facing = d as 1 | -1;
-  const mv = pickMove(tier, dir, aerial, p.weapon === 'sword');
+  // Lights chained on hit count up; the Duelist's third grounded light is its finisher slot.
+  const prevTier = fromCancel && p.move ? moveByName(p.move).tier : 0;
+  const chain = tier === 1 && prevTier === 1 ? p.chain + 1 : 0;
+  let mv = pickMove(tier, dir, aerial, p.weapon === 'sword');
+  if (p.arch === 'duelist' && tier === 1 && !aerial && chain >= DUELIST_FINISHER_CHAIN) {
+    const v = p.variants.finisher;
+    mv = slotMove(p, v === 'finisherRise' || v === 'finisherRecoil' ? v : 'finisher');
+    p.chain = -1; // the light after a finisher starts a fresh chain
+  } else {
+    p.chain = chain;
+  }
   startMove(s, p, mv);
   return true;
+}
+
+/** A sim-picked move, in its sword form if the player is holding one. */
+function slotMove(p: Player, name: string): Move {
+  return moveByName(p.weapon === 'sword' ? 'sword_' + name : name);
 }
 
 /** Archetype and weapon twists that change a move's timing when it starts. */
@@ -544,7 +579,7 @@ function updateAttack(s: GameState, p: Player) {
   if (p.moveHit && f > p.mvStartup && f <= p.mvStartup + p.mvActive + window && mv.name !== 'throw') {
     const next: Tier | 0 = p.buffer & B.SPECIAL ? 3 : p.buffer & B.HEAVY ? 2 : p.buffer & B.LIGHT ? 1 : 0;
     const allowed = next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3);
-    if (next && allowed && tryAttack(s, p, !p.grounded)) {
+    if (next && allowed && tryAttack(s, p, !p.grounded, true)) {
       updateAttack(s, p);
       return;
     }
@@ -558,6 +593,9 @@ function updateAttack(s: GameState, p: Player) {
     p.grounded = false;
     p.fastFall = false;
   }
+  if ((base === 'finisher' || base === 'dashThrust') && f === p.mvStartup) p.vx = p.facing * (base === 'finisher' ? 7 : 12);
+  if (base === 'finisherRecoil' && f === 1) p.vx = -p.facing * 8;
+  if (base === 'ghostStep' && f > p.mvStartup && f <= p.mvStartup + p.mvActive) p.vx = p.facing * 13; // passes through them
   if (base === 'sideSpecial' && f === p.mvStartup) {
     p.vx = p.facing * 13;
     if (!p.grounded) p.vy = Math.min(p.vy, -3);
@@ -575,7 +613,7 @@ function updateAttack(s: GameState, p: Player) {
   if (mv.aerial && !p.grounded) {
     const d = dirX(p);
     if (d) p.vx = Math.max(-AIR_SPEED, Math.min(AIR_SPEED, p.vx + d * AIR_ACCEL * 0.6));
-  } else if (p.grounded && base !== 'sideSpecial') {
+  } else if (p.grounded && base !== 'sideSpecial' && !(base === 'ghostStep' && f <= p.mvStartup + p.mvActive)) {
     p.vx *= 0.8;
   }
 
@@ -807,7 +845,15 @@ function parry(s: GameState, vic: Player, att: Player | null, x: number, y: numb
     vic.hitIds = [att.id];
     return;
   }
-  setMode(att, 'stunned', PARRY_STUN);
+  let stun = PARRY_STUN;
+  if (vic.arch === 'duelist' && vic.variants.riposte === 'disarm' && att.weapon) {
+    // Disarm: their sword flies away from you; trade most of the punish window for it.
+    const away = att.x >= vic.x ? 1 : -1;
+    s.items.push({ id: s.nextItemId++, kind: att.weapon, x: att.x, y: att.y - 50, vx: away * 7, vy: -12, grounded: false, thrownBy: -1, flyTimer: 0 });
+    att.weapon = null;
+    stun = DISARM_STUN;
+  }
+  setMode(att, 'stunned', stun);
   att.vx = 0;
 }
 

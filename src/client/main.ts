@@ -8,6 +8,11 @@ import { Net } from './net';
 import { Keyboard, ACTION_LABELS, keyName } from './keys';
 import { Predictor } from './predict';
 import { ArenaScene, TRIM_CSS } from './render';
+import { loadProfile, saveProfile, exportCode, importCode } from './profile';
+import {
+  applyMatch, fighterLevel, getLoadout, isUnlocked, levelForXp, lockedMovesRemoved, matchXp, MAX_LEVEL,
+  MOVE_SLOTS, moveUnlocksFor, MOVE_UNLOCKS, Profile, xpForLevel,
+} from '../shared/progression';
 
 const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string; twist: string }> = {
   duelist: { name: 'Duelist', style: 'Fast, technical combos', trait: 'Longer cancel windows; can chain light into light and cancel on block.', twist: 'Sword: Blade Dance. Each hit in a combo makes your next attack faster.' },
@@ -41,6 +46,12 @@ let predictor: Predictor | null = null;
 let scene: ArenaScene | null = null;
 let game: Phaser.Game | null = null;
 let lastEnded = false;
+let profile: Profile = loadProfile();
+/** Every event of the current match, for XP at the end. */
+let matchEvents: GameEvent[] = [];
+
+/** The loadout to send for the current fighter, with anything still locked dropped. */
+const myLoadout = () => lockedMovesRemoved(profile, myArch, getLoadout(profile, myArch));
 
 // ---------------------------------------------------------------- screens
 
@@ -52,7 +63,7 @@ function show(id: 'menu' | 'lobby' | 'game-screen') {
 function renderArchs(el: HTMLElement, compact: boolean) {
   el.innerHTML = ARCHETYPES.map((a) => {
     const i = ARCH_INFO[a];
-    return `<button class="arch ${a === myArch ? 'on' : ''}" data-arch="${a}"><b>${i.name}</b><small>${i.style}. ${i.trait}</small><small class="twist">${i.twist}</small></button>`;
+    return `<button class="arch ${a === myArch ? 'on' : ''}" data-arch="${a}"><b>${i.name} <span class="lv">Lv ${fighterLevel(profile, a)}</span></b><small>${i.style}. ${i.trait}</small><small class="twist">${i.twist}</small></button>`;
   }).join('');
   el.querySelectorAll<HTMLButtonElement>('.arch').forEach((b) =>
     b.addEventListener('click', () => {
@@ -60,7 +71,8 @@ function renderArchs(el: HTMLElement, compact: boolean) {
       store('arena-fighter.arch', myArch);
       renderArchs($('archs'), false);
       renderArchs($('lobby-archs'), true);
-      if (roomCode) net.send({ t: 'arch', arch: myArch });
+      renderMastery();
+      if (roomCode) net.send({ t: 'arch', arch: myArch, loadout: myLoadout() });
     }),
   );
   void compact;
@@ -96,8 +108,10 @@ async function go(kind: 'create' | 'join') {
     $('menu-error').textContent = (e as Error).message;
     return;
   }
-  if (kind === 'create') net.send({ t: 'create', name, arch: myArch, tapJump: keys.tapJump });
-  else net.send({ t: 'join', code, name, arch: myArch, tapJump: keys.tapJump });
+  profile = { ...profile, name };
+  saveProfile(profile);
+  if (kind === 'create') net.send({ t: 'create', name, arch: myArch, tapJump: keys.tapJump, loadout: myLoadout() });
+  else net.send({ t: 'join', code, name, arch: myArch, tapJump: keys.tapJump, loadout: myLoadout() });
 }
 
 $('create').addEventListener('click', () => go('create'));
@@ -195,6 +209,7 @@ net.onMsg = (m: ServerMsg) => {
       if (!predictor) startGame(m.state);
       predictor!.onSnapshot(m.state, m.ack);
       if (m.ev.length) {
+        matchEvents.push(...m.ev);
         scene?.playEvents(m.ev, m.state);
         feed(m.ev, m.state);
       }
@@ -208,6 +223,7 @@ function startGame(state: GameState) {
   predictor = new Predictor(myId);
   predictor.reset(state);
   lastEnded = false;
+  matchEvents = [];
   $('results').classList.add('hidden');
   $('feed').innerHTML = '';
   $('banner').textContent = '';
@@ -340,6 +356,7 @@ function showResults(s: GameState) {
   $('winner').innerHTML = w ? `${nameOf(s, w.id)} wins!` : 'Draw!';
   const order = [...s.players].sort((a, b) => (a.placement || 99) - (b.placement || 99));
   $('standings').innerHTML = order.map((p) => `<li>${nameOf(s, p.id)} <span class="muted">· ${ARCH_INFO[p.arch].name} · ${p.kills} KO</span></li>`).join('');
+  $('xp-result').innerHTML = awardXp(s);
   $('results').classList.remove('hidden');
 }
 
@@ -387,3 +404,87 @@ window.addEventListener('keydown', (e) => {
 });
 
 void lobbyPlayers;
+
+// ---------------------------------------------------------------- mastery
+
+/** Adds this match's XP to the profile and returns the results-screen summary. */
+function awardXp(s: GameState): string {
+  const me = s.players.find((p) => p.id === myId);
+  if (!me || s.players.length < 2) return ''; // spectators and solo practice earn nothing
+  const isBot = (id: number) => !!s.players.find((p) => p.id === id)?.bot;
+  const won = s.winner === myId;
+  const xp = matchXp(matchEvents, myId, { won, placement: me.placement, players: s.players.length }, isBot);
+  const before = fighterLevel(profile, me.arch);
+  profile = applyMatch(profile, me.arch, xp.total, won);
+  saveProfile(profile);
+  const after = fighterLevel(profile, me.arch);
+  const fresh = MOVE_UNLOCKS.filter((u) => u.fighter === me.arch && u.level > before && u.level <= after);
+  const parts = [['match', xp.played], ['damage', xp.damage], ['KOs', xp.kos], ['parries', xp.parries], ['placing', xp.placing]]
+    .filter(([, v]) => v)
+    .map(([k, v]) => `${k} ${v}`)
+    .join(' · ');
+  renderArchs($('archs'), false);
+  renderArchs($('lobby-archs'), true);
+  renderMastery();
+  return `<div class="xp-gain">+${xp.total} ${ARCH_INFO[me.arch].name} XP <span class="muted">(${parts})</span></div>` +
+    (after > before ? `<div class="lvl-up">Level ${after}!${fresh.map((u) => ` Unlocked <b>${esc(u.name)}</b>.`).join('')}</div>` : '');
+}
+
+function renderMastery() {
+  const xp = profile.fighters[myArch]?.xp ?? 0;
+  const lv = levelForXp(xp);
+  const lo = xpForLevel(lv);
+  const hi = xpForLevel(lv + 1);
+  const pct = lv >= MAX_LEVEL ? 100 : Math.round(((xp - lo) / (hi - lo)) * 100);
+  $('mastery-head').innerHTML = `${ARCH_INFO[myArch].name} <b>Lv ${lv}</b> <span class="muted">${lv >= MAX_LEVEL ? 'max level' : `${(xp - lo).toLocaleString()} / ${(hi - lo).toLocaleString()} XP`}</span>`;
+  $('mastery-fill').style.width = pct + '%';
+
+  const slots = MOVE_SLOTS[myArch] ?? [];
+  const loadout = getLoadout(profile, myArch);
+  $('move-slots').innerHTML = slots.length
+    ? slots.map((sl) => {
+      const opts = moveUnlocksFor(myArch).filter((u) => u.slot === sl.slot);
+      const options = [`<option value="">${esc(sl.defaultName)} (default)</option>`]
+        .concat(opts.map((u) => `<option value="${u.id}" ${isUnlocked(profile, u) ? '' : 'disabled'} ${loadout.moves[sl.slot] === u.id ? 'selected' : ''}>${esc(u.name)}${isUnlocked(profile, u) ? '' : ` (Lv ${u.level})`}</option>`))
+        .join('');
+      const chosen = opts.find((u) => u.id === loadout.moves[sl.slot] && isUnlocked(profile, u));
+      return `<label class="slot"><span>${esc(sl.name)} <small class="muted">${esc(sl.input)}</small></span>
+        <select data-slot="${sl.slot}">${options}</select>
+        <small class="muted">${esc(chosen ? chosen.desc : sl.defaultDesc)}</small></label>`;
+    }).join('')
+    : '<div class="muted">Move unlocks for this fighter are coming later.</div>';
+  $('move-slots').querySelectorAll<HTMLSelectElement>('select').forEach((sel) =>
+    sel.addEventListener('change', () => {
+      const l = getLoadout(profile, myArch);
+      if (sel.value) l.moves[sel.dataset.slot!] = sel.value;
+      else delete l.moves[sel.dataset.slot!];
+      profile = { ...profile, loadouts: { ...profile.loadouts, [myArch]: l } };
+      saveProfile(profile);
+      renderMastery();
+      if (roomCode) net.send({ t: 'loadout', loadout: myLoadout() });
+    }),
+  );
+}
+
+$('save-export').addEventListener('click', () => {
+  const box = $<HTMLTextAreaElement>('save-code');
+  box.value = exportCode(profile);
+  box.select();
+  $('save-note').textContent = 'Copy this code somewhere safe (Ctrl+C). Paste it on another laptop to bring your progress.';
+});
+$('save-import').addEventListener('click', () => {
+  const p = importCode($<HTMLTextAreaElement>('save-code').value);
+  if (!p) {
+    $('save-note').textContent = 'That is not a save code.';
+    return;
+  }
+  profile = p;
+  saveProfile(profile);
+  if (p.name) nameInput.value = p.name;
+  renderArchs($('archs'), false);
+  renderArchs($('lobby-archs'), true);
+  renderMastery();
+  if (roomCode) net.send({ t: 'loadout', loadout: myLoadout() });
+  $('save-note').textContent = 'Progress loaded.';
+});
+renderMastery();
