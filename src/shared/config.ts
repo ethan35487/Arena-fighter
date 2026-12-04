@@ -18,6 +18,8 @@ export interface GameConfig {
   respawnInvulnFrames: number;
   /** How many frames an early button press is remembered. */
   inputBufferFrames: number;
+  /** Loadout perks on or off for this room (host rule). */
+  perks: boolean;
 }
 
 export const DEFAULT_CONFIG: GameConfig = {
@@ -31,6 +33,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   respawnDelayFrames: 90,
   respawnInvulnFrames: 120,
   inputBufferFrames: 5,
+  perks: true,
 };
 
 export const TICK_RATE = 60;
@@ -43,5 +46,6 @@ export function sanitizeConfig(input: Partial<GameConfig>): GameConfig {
   if (input.leaderRule === 'kills' || input.leaderRule === 'lives' || input.leaderRule === 'off') c.leaderRule = input.leaderRule;
   const sd = Number(input.suddenDeathSeconds);
   if (Number.isFinite(sd)) c.suddenDeathSeconds = Math.max(0, Math.min(900, Math.round(sd)));
+  if (typeof input.perks === 'boolean') c.perks = input.perks;
   return c;
 }

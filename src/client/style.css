@@ -107,3 +107,19 @@ button.link { background: none; border: none; color: var(--neon); padding: 4px 0
 #xp-result { margin: 12px 0; }
 .xp-gain { color: var(--neon); }
 .lvl-up { color: #fff; margin-top: 4px; text-shadow: 0 0 10px var(--neon); }
+
+/* Loadout perks */
+.perk-slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.perk-slot, .perk-card { text-align: left; padding: 8px 10px; border-radius: 8px; background: #0a0e18; border: 1px solid var(--edge); display: flex; flex-direction: column; gap: 2px; }
+.perk-slot b, .perk-card b { color: #fff; font-size: 13px; }
+.perk-slot small, .perk-card small { font-size: 11px; line-height: 1.3; }
+.perk-slot.empty { border-style: dashed; color: var(--muted); }
+.perk-slot:disabled { cursor: default; opacity: .8; }
+.perk-tag { font-size: 10px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); }
+.plus { color: var(--neon); }
+.minus { color: var(--danger); }
+.perk-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 8px; max-height: 280px; overflow: auto; }
+.perk-card.on { border-color: var(--neon); box-shadow: 0 0 0 1px var(--neon), 0 0 14px rgba(0, 240, 255, .2); }
+.perk-card.locked { opacity: .4; cursor: default; }
+.perk-state { color: var(--gold); }
+.players .perks { display: block; color: #9fb4e0; font-size: 11px; }
