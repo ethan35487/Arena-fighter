@@ -94,6 +94,20 @@ button.link { background: none; border: none; color: var(--neon); padding: 4px 0
 .check input { margin-top: 3px; }
 .tips { margin-top: 12px; color: #a9b6d4; font-size: 13px; background: #0a0e18; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--edge); }
 
+/* mastery */
+.arch .lv { float: right; font-size: 11px; font-weight: 600; color: var(--neon); letter-spacing: 1px; }
+#mastery-head { font-size: 14px; margin-bottom: 6px; }
+.xpbar { height: 6px; background: #0a0e18; border: 1px solid var(--edge); border-radius: 3px; overflow: hidden; }
+#mastery-fill { height: 100%; width: 0; background: var(--neon); box-shadow: 0 0 10px var(--neon); transition: width .4s; }
+.slots { display: grid; gap: 8px; margin-top: 10px; }
+.slot { display: grid; gap: 3px; font-size: 13px; }
+.slot select { width: 100%; }
+.save { margin-top: 10px; font-size: 12px; }
+.save textarea { width: 100%; margin-top: 6px; background: #0a0e18; color: #fff; border: 1px solid var(--edge); border-radius: 6px; font: 11px monospace; padding: 6px; resize: vertical; }
+#xp-result { margin: 12px 0; }
+.xp-gain { color: var(--neon); }
+.lvl-up { color: #fff; margin-top: 4px; text-shadow: 0 0 10px var(--neon); }
+
 /* Loadout perks */
 .perk-slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .perk-slot, .perk-card { text-align: left; padding: 8px 10px; border-radius: 8px; background: #0a0e18; border: 1px solid var(--edge); display: flex; flex-direction: column; gap: 2px; }
