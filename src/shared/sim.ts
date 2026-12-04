@@ -125,22 +125,30 @@ export interface PlayerSetup {
 
 // ---------------------------------------------------------------- tuning
 
-const GRAVITY = 0.9;
-const MAX_FALL = 14;
-const FAST_FALL = 21;
+// Movement numbers come from the Duelist movement rig (preview-src/movement.ts MOVE, px/s there,
+// px/frame here). They are not shrunk to the 70 px fighter: the stage's platforms and blast
+// zones are laid out for these distances, so speeds stay 1:1 and the timing (frames to top
+// speed, jump arc, dash length) matches what the animations were made for.
+const GRAVITY = 0.75; // 2700 px/s^2
+const HITSTUN_GRAVITY = 0.9; // knockback arcs keep the prototype's tuning
+const MAX_FALL = 17; // 1020 px/s
+const FAST_FALL = 26; // 1560 px/s
 const MAX_FALL_HITSTUN = 30;
-const RUN_SPEED = 7;
-const AIR_SPEED = 6.5;
+const RUN_SPEED = 7; // 420 px/s
+const RUN_ACCEL = 0.267; // fraction of the gap to top speed closed per frame (~0.12 s to full run)
+const RUN_STOP = 0.79; // speed kept per frame with no input (gives the brake skid time to read)
+const AIR_SPEED = 6.3; // 380 px/s
 const AIR_ACCEL = 0.6;
-const JUMP_V = -17;
-const SHORT_HOP_V = -12;
-const DOUBLE_JUMP_V = -15.5;
-const JUMPSQUAT = 4;
+const JUMP_V = -16; // 960 px/s
+const SHORT_HOP_V = -11;
+const HOP_CUT = 0.5; // letting go of jump while rising cuts the climb: tap = short hop
+const DOUBLE_JUMP_V = -14.67; // 880 px/s
+const JUMPSQUAT = 3;
 const AIR_JUMP_DELAY = 3; // W in the air waits this long so W+attack can become an up-aerial
 const DASH_FRAMES = 11;
-const DASH_SPEED_GROUND = 14;
-const DASH_SPEED_AIR = 12.5;
-const DASH_COOLDOWN = 36;
+const DASH_SPEED_GROUND = 15; // 900 px/s
+const DASH_SPEED_AIR = 13; // 780 px/s
+const DASH_COOLDOWN = 20;
 const DODGE_IFRAMES: [number, number] = [2, 8];
 const SHIELD_MAX = 100;
 const SHIELD_DRAIN = 0.22;
@@ -360,6 +368,7 @@ function setMode(p: Player, mode: Mode, timer: number) {
 
 function actionable(s: GameState, p: Player) {
   const d = dirX(p);
+  hopCut(p);
 
   // Pending W-jump in the air: an attack pressed in the window turns it into an up-aerial.
   if (p.pendingAirJump > 0) {
@@ -431,9 +440,9 @@ function actionable(s: GameState, p: Player) {
     } else p.downHeld = 0;
     if (d !== 0 && !crouch) {
       p.facing = d as 1 | -1;
-      p.vx += Math.sign(d * RUN_SPEED - p.vx) * Math.min(1.6, Math.abs(d * RUN_SPEED - p.vx));
+      p.vx += (d * RUN_SPEED - p.vx) * RUN_ACCEL;
     } else {
-      p.vx *= 0.7;
+      p.vx *= RUN_STOP;
       if (Math.abs(p.vx) < 0.2) p.vx = 0;
     }
   } else {
@@ -446,6 +455,13 @@ function actionable(s: GameState, p: Player) {
     if (held(p, B.DOWN) && !(p.prev & B.DOWN) && p.vy > -2) p.fastFall = true;
   }
   integrate(s, p);
+}
+
+/** Releasing the jump key while still rising from a ground jump halves the climb (variable jump height). */
+function hopCut(p: Player) {
+  if (p.grounded || p.vy >= 0 || p.jumps < 1) return;
+  const key = p.jumpFromUp ? B.UP : B.JUMP;
+  if (p.prev & key && !(p.btn & key)) p.vy *= HOP_CUT;
 }
 
 function doubleJump(p: Player) {
@@ -608,7 +624,8 @@ function integrate(s: GameState, p: Player, gravity = true, maxFall = MAX_FALL, 
   const prevY = p.y;
   if (gravity) {
     const cap = p.fastFall && p.mode !== 'hitstun' ? FAST_FALL : maxFall;
-    p.vy = Math.min(cap, p.vy + GRAVITY * gravityScale * (p.fastFall ? 1.6 : 1));
+    const g = p.mode === 'hitstun' ? HITSTUN_GRAVITY : GRAVITY;
+    p.vy = Math.min(cap, p.vy + g * gravityScale * (p.fastFall ? 1.6 : 1));
     if (p.fastFall && p.vy < cap && p.vy > 0) p.vy = cap;
   }
   p.x += p.vx;

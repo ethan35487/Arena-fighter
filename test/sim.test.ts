@@ -255,4 +255,45 @@ test('sudden death shrinks blast zones and stops life gain', () => {
   assert.ok(s.blast.r < 1500);
 });
 
+test('movement uses the Duelist rig timing: run-up, variable jump height, platform reach', () => {
+  const peak = (hold: number) => {
+    const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+    run(s, 5);
+    const a = P(s, 1);
+    const y0 = a.y;
+    let top = 0;
+    for (let f = 0; f < 60; f++) {
+      step(s, { 1: f < hold ? B.JUMP : 0 });
+      top = Math.max(top, y0 - a.y);
+    }
+    return top;
+  };
+  const full = peak(40);
+  const hop = peak(1);
+  assert.ok(full > 150 && full < 170, `full jump ${full}`);
+  assert.ok(hop < full * 0.6, `tap should short hop (${hop} vs ${full})`);
+
+  const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+  run(s, 5);
+  const a = P(s, 1);
+  run(s, 4, () => ({ 1: B.RIGHT }));
+  assert.ok(a.vx > 3.5 && a.vx < 6.5, `still accelerating after 4 frames (${a.vx})`);
+  run(s, 12, () => ({ 1: B.RIGHT }));
+  assert.ok(a.vx > 6.9, `at top speed after ~0.25 s (${a.vx})`);
+  run(s, 5, () => ({ 1: 0 }));
+  assert.ok(a.vx > 1 && a.vx < 3.5, `stop slides a little for the brake skid (${a.vx})`);
+
+  // a full jump plus a double jump clears the 170 px step up to a side platform
+  const b = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+  run(b, 5);
+  const c = P(b, 1);
+  const y0 = c.y;
+  let top = 0;
+  for (let f = 0; f < 70; f++) {
+    step(b, { 1: f < 20 || f >= 22 ? B.JUMP : 0 });
+    top = Math.max(top, y0 - c.y);
+  }
+  assert.ok(top > 260, `jump + double jump height ${top}`);
+});
+
 console.log(`\n${passed} sim tests passed`);
