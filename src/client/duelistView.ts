@@ -27,9 +27,6 @@ const GAME_TUNING: LocoTuning = { runSpeed: 420, stride: [16, 50], stance: [0.5,
 
 const F = 1 / 60;
 const SIM_DASH_FRAMES = 11; // sim.ts DASH_FRAMES
-const LIGHT_CHAIN: Record<string, string> = { l1: 'l2', l2: 'l3', l3: 'l1' };
-/** Frames after a light ends during which the next light continues the l1 -> l2 -> l3 string. */
-const CHAIN_GAP = 20;
 
 const rigs = new Map<string, { rig: RigDef; ready: boolean }>();
 
@@ -71,6 +68,15 @@ function clipForMove(name: string): string {
       return 'l1h';
     case 'sideHeavy':
       return 'heavy';
+    case 'finisher': // Stepping Thrust
+    case 'finisherRecoil': // Recoil Cut
+      return 'l3';
+    case 'finisherRise': // Crescent Rise
+      return 'l1h';
+    case 'dashThrust':
+      return 'dashHeavy';
+    case 'ghostStep':
+      return 'dashLight';
     case 'downHeavy':
       return 'l2h';
     case 'sideSpecial':
@@ -100,7 +106,6 @@ class DuelistView {
   private clipStart = 0; // clip time the current timed clip started at
   private reactTotal = 1; // sim frames of the current reaction (stun, shield break)
   private reactLeft = 0;
-  private chain = { clip: '', endFrame: -999 };
   private deflectFrames = 0;
   private tilt = { x: 0, v: 0 };
   private bladeAlpha = -1;
@@ -165,14 +170,14 @@ class DuelistView {
       case 'attack': {
         const name = p.move ?? 'jab';
         if (entered || name !== L0.move || p.moveFrame < L0.moveFrame) {
+          // A cancel out of the previous swing is a combo link: it follows the rig's routes
+          // (l1 -> l2, then the sim's finisher; heavy from a light takes that light's heavy branch).
+          const linked = L0.mode === 'attack';
           let clip = clipForMove(name);
-          const prev = this.chain;
-          const linked = s.frame - prev.endFrame <= CHAIN_GAP && prev.clip in LIGHT_CHAIN;
-          if (linked && isGroundLight(name)) clip = LIGHT_CHAIN[prev.clip];
-          else if (linked && /^(sword_)?sideHeavy$/.test(name)) clip = DUELIST_CLIPS[prev.clip].routes?.heavy ?? clip;
+          if (isGroundLight(name)) clip = p.chain === 1 ? 'l2' : 'l1';
+          else if (linked && /^(sword_)?sideHeavy$/.test(name)) clip = DUELIST_CLIPS[rp.clip]?.routes?.heavy ?? clip;
           const c = DUELIST_CLIPS[clip];
           this.play(clip, true, linked ? c.linkStart ?? 0 : 0);
-          this.chain = { clip, endFrame: Number.POSITIVE_INFINITY };
         }
         const c = DUELIST_CLIPS[rp.clip];
         clipDt = Math.max(0, this.attackTime(p, c) - rp.time);
@@ -216,7 +221,6 @@ class DuelistView {
           if (!frozen) this.deflectFrames--;
         } else if (rp.clip !== 'move') rp.play('move');
     }
-    if (L0.mode === 'attack' && p.mode !== 'attack') this.chain.endFrame = s.frame;
 
     // ---- pose
     follow(this.tilt, tiltTarget, 40, Math.max(dtReal, 1e-4));
