@@ -7,6 +7,10 @@ blast zones. Last player standing wins.
 This is the **first playable prototype**: placeholder Cyber-Neon art, one arena, four
 archetypes, and the Sword.
 
+> **All rights reserved.** You're welcome to look at the code, but you may not use, copy,
+> modify, host, or monetise this game or any part of it without written permission from
+> Ethan ([ethan35487](https://github.com/ethan35487)). See [LICENSE](LICENSE).
+
 ## Play online, with nothing installed (recommended)
 
 This runs the game on GitHub's computers, so it works from a school laptop. You only need

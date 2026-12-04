@@ -1,0 +1,25 @@
+Copyright (c) 2026 Ethan (GitHub: ethan35487). All rights reserved.
+
+This repository is public so that people can see it. That does not make it free to use.
+
+No permission is granted to use, copy, modify, merge, publish, distribute, host,
+sublicense, sell, or otherwise exploit this software or any part of it (including its
+code, game design, artwork, names and other assets), for any purpose, commercial or
+non-commercial, without prior written permission from the copyright holder.
+
+In particular, no one may monetise this game or anything derived from it (for example
+by selling it, charging for access, running ads, or accepting donations for it) without
+that written permission.
+
+To ask for permission, contact the copyright holder through GitHub (ethan35487).
+
+The only exception is what GitHub's Terms of Service already allow for public
+repositories: viewing the code on GitHub and forking it on GitHub. A fork is still
+covered by this notice and may not be used for anything else without permission.
+
+Third-party libraries this project depends on (such as Phaser and ws) are not part of
+this notice and remain under their own licences.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED. IN NO
+EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING
+FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
