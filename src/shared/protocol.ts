@@ -10,6 +10,8 @@ export interface LobbyPlayer {
   inMatch: boolean;
   /** Equipped perk ids, shown next to the name so every build is visible. */
   perks: string[];
+  /** Trim colour index the player will have in the match (same rule as createMatch). */
+  trim: number;
 }
 
 export type ClientMsg =

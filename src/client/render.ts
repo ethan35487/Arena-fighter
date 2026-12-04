@@ -8,8 +8,9 @@ import { moveByName } from '../shared/moves';
 import { STAGE, VIEW_H, VIEW_W, PLAYER_H } from '../shared/stage';
 import { DuelistViews } from './duelistView';
 
-export const TRIMS = [0x00f0ff, 0xff2bd6, 0x7dff3a, 0xff8a00, 0xffe600, 0x9d5cff, 0xff3355, 0x3d7bff];
-export const TRIM_CSS = TRIMS.map((c) => '#' + c.toString(16).padStart(6, '0'));
+// Trim colours live in the shared cosmetics list; the sim gives each player a unique one (Player.trim).
+export { TRIM_HEX as TRIMS, TRIM_CSS } from '../shared/cosmetics';
+import { TRIM_HEX as TRIMS, TRIM_CSS } from '../shared/cosmetics';
 const CHASSIS = 0x121624;
 const CHASSIS_EDGE = 0x1e2438;
 const WHITE = 0xffffff;
@@ -52,7 +53,7 @@ export class ArenaScene extends Phaser.Scene {
   /** Feed authoritative events (hits, kills) for effects. */
   playEvents(ev: GameEvent[], s: GameState) {
     for (const e of ev) {
-      const trimOf = (id: number) => TRIMS[(s.players.find((p) => p.id === id)?.slot ?? 0) % TRIMS.length];
+      const trimOf = (id: number) => TRIMS[(s.players.find((p) => p.id === id)?.trim ?? 0) % TRIMS.length];
       switch (e.k) {
         case 'hit': {
           this.addFx('spark', e.x, e.y, WHITE, 10 + e.kb, 14);
@@ -113,7 +114,7 @@ export class ArenaScene extends Phaser.Scene {
         this.trails.delete(p.id);
         continue;
       }
-      const trim = TRIMS[p.slot % TRIMS.length];
+      const trim = TRIMS[p.trim % TRIMS.length];
       if (s.leader === p.id) drawLeaderGlow(g, p, s.frame);
       if (p.arch === 'duelist' && this.duelists.draw(p, s, trim, deltaMs / 1000)) drawOverlays(this.fxg, p, trim, false);
       else drawFighter(g, p, trim, s.frame, this.trail(p));
@@ -136,7 +137,7 @@ export class ArenaScene extends Phaser.Scene {
   private label(p: Player) {
     let l = this.labels.get(p.id);
     if (!l) {
-      l = this.add.text(0, 0, p.name, { fontFamily: 'Rajdhani, system-ui, sans-serif', fontSize: '18px', color: TRIM_CSS[p.slot % 8], fontStyle: '600' });
+      l = this.add.text(0, 0, p.name, { fontFamily: 'Rajdhani, system-ui, sans-serif', fontSize: '18px', color: TRIM_CSS[p.trim % 8], fontStyle: '600' });
       l.setOrigin(0.5, 1);
       l.setStroke('#05060a', 4);
       this.labels.set(p.id, l);

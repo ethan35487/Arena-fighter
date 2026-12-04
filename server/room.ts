@@ -5,6 +5,7 @@ import type { LobbyPlayer, ServerMsg } from '../src/shared/protocol';
 import { emptyLoadout, Loadout, sanitizeLoadout } from '../src/shared/progression';
 import { botInput, BotBrain } from './bot';
 import { sanitizePerks } from '../src/shared/perks';
+import { trimSlots } from '../src/shared/cosmetics';
 
 const SNAPSHOT_EVERY = 2; // 30 snapshots per second; clients predict in between
 const MAX_QUEUE = 6;
@@ -146,7 +147,8 @@ export class Room {
 
   broadcastLobby() {
     const inMatch = new Set(this.state?.players.map((p) => p.id) ?? []);
-    const players: LobbyPlayer[] = this.members.map((m) => ({ id: m.id, name: m.name, arch: m.arch, bot: m.bot, inMatch: inMatch.has(m.id), perks: this.config.perks ? sanitizePerks(m.loadout.perks, m.arch) : [] }));
+    const trims = trimSlots(this.members.slice(0, this.config.maxPlayers).map((m) => m.loadout.cosmetics.trim));
+    const players: LobbyPlayer[] = this.members.map((m, i) => ({ id: m.id, name: m.name, arch: m.arch, bot: m.bot, inMatch: inMatch.has(m.id), perks: this.config.perks ? sanitizePerks(m.loadout.perks, m.arch) : [], trim: trims[i] ?? i % 8 }));
     this.broadcast({ t: 'lobby', players, host: this.hostId, phase: this.phase, config: this.config });
   }
 

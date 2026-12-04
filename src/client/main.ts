@@ -13,8 +13,9 @@ import { PERK_UNLOCKS, sanitizePerks } from '../shared/perks';
 import { perkShortNames, renderPerkPicker } from './perkPicker';
 import {
   applyMatch, fighterLevel, getLoadout, isUnlocked, levelForXp, lockedMovesRemoved, matchXp, MAX_LEVEL,
-  MOVE_SLOTS, moveUnlocksFor, MOVE_UNLOCKS, Profile, xpForLevel,
+  Loadout, MOVE_SLOTS, moveUnlocksFor, MOVE_UNLOCKS, Profile, xpForLevel,
 } from '../shared/progression';
+import { CosmeticSlot, DEFAULT_LOADOUT, SLOTS, TRIMS, cosmeticsFor, lockedCosmeticsRemoved } from '../shared/cosmetics';
 
 const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string; twist: string }> = {
   duelist: { name: 'Duelist', style: 'Fast, technical combos', trait: 'Longer cancel windows; can chain light into light and cancel on block.', twist: 'Sword: Blade Dance. Each hit in a combo makes your next attack faster.' },
@@ -55,7 +56,11 @@ let matchEvents: GameEvent[] = [];
 /** The loadout to send for the current fighter, with anything still locked dropped. */
 const myLoadout = () => {
   const l = lockedMovesRemoved(profile, myArch, getLoadout(profile, myArch));
-  return { ...l, perks: sanitizePerks(l.perks, myArch).filter((id) => isUnlocked(profile, PERK_UNLOCKS.find((u) => u.id === id)!)) };
+  return {
+    ...l,
+    perks: sanitizePerks(l.perks, myArch).filter((id) => isUnlocked(profile, PERK_UNLOCKS.find((u) => u.id === id)!)),
+    cosmetics: lockedCosmeticsRemoved(myArch, l.cosmetics, (u) => isUnlocked(profile, u)),
+  };
 };
 let perksEnabled = true;
 
@@ -139,7 +144,7 @@ function renderLobby(players: LobbyPlayer[], config: GameConfig) {
   $('room-code').textContent = roomCode;
   $('count').textContent = `(${players.length}/${config.maxPlayers})`;
   $('players').innerHTML = players
-    .map((p, i) => `<li><span class="swatch" style="background:${TRIM_CSS[i % 8]}"></span>${esc(p.name)}${p.id === myId ? ' <span class="muted">(you)</span>' : ''}<span class="tag">${ARCH_INFO[p.arch].name}${p.id === hostId ? ' · host' : ''}${p.bot ? ' · bot' : ''}</span>${p.perks.length ? `<span class="perks">${esc(perkShortNames(p.perks))}</span>` : ''}</li>`)
+    .map((p) => `<li><span class="swatch" style="background:${TRIM_CSS[p.trim % 8]}"></span>${esc(p.name)}${p.id === myId ? ' <span class="muted">(you)</span>' : ''}<span class="tag">${ARCH_INFO[p.arch].name}${p.id === hostId ? ' · host' : ''}${p.bot ? ' · bot' : ''}</span>${p.perks.length ? `<span class="perks">${esc(perkShortNames(p.perks))}</span>` : ''}</li>`)
     .join('');
   $('host-bots').classList.toggle('hidden', !isHost);
   const startBtn = $<HTMLButtonElement>('start');
@@ -299,7 +304,7 @@ function updateHud(s: GameState) {
   if (s.frame % 3 === 0 || s.phase === 'ended') {
     $('hud').innerHTML = s.players
       .map((p) => {
-        const trim = TRIM_CSS[p.slot % 8];
+        const trim = TRIM_CSS[p.trim % 8];
         const heat = Math.min(1, p.damage / 150);
         const col = `rgb(255,${Math.round(255 - heat * 200)},${Math.round(255 - heat * 220)})`;
         const pips = Array.from({ length: s.config.maxLives }, (_, i) => `<span class="pip" style="background:${i < p.lives ? trim : '#222a3d'}"></span>`).join('');
@@ -333,7 +338,7 @@ function updateHud(s: GameState) {
 
 function nameOf(s: GameState, id: number) {
   const p = s.players.find((q) => q.id === id);
-  return p ? `<span style="color:${TRIM_CSS[p.slot % 8]}">${esc(p.name)}</span>` : '?';
+  return p ? `<span style="color:${TRIM_CSS[p.trim % 8]}">${esc(p.name)}</span>` : '?';
 }
 
 function feed(ev: GameEvent[], s: GameState) {
@@ -465,6 +470,7 @@ function renderMastery() {
         <small class="muted">${esc(chosen ? chosen.desc : sl.defaultDesc)}</small></label>`;
     }).join('')
     : '<div class="muted">Move unlocks for this fighter are coming later.</div>';
+  renderCosmetics(loadout);
   $('move-slots').querySelectorAll<HTMLSelectElement>('select').forEach((sel) =>
     sel.addEventListener('change', () => {
       const l = getLoadout(profile, myArch);
@@ -473,6 +479,35 @@ function renderMastery() {
       profile = { ...profile, loadouts: { ...profile.loadouts, [myArch]: l } };
       saveProfile(profile);
       renderMastery();
+      if (roomCode) net.send({ t: 'loadout', loadout: myLoadout() });
+    }),
+  );
+}
+
+const COSMETIC_SLOT_NAMES: Record<CosmeticSlot, string> = { trim: 'Neon trim', chassis: 'Chassis', visor: 'Visor', smear: 'Sword smear', seams: 'Seams', flare: 'Stock-take flare' };
+
+function renderCosmetics(loadout: Loadout) {
+  const rows = SLOTS.map((slot) => {
+    if (slot === 'trim') {
+      const cur = loadout.cosmetics.trim ?? DEFAULT_LOADOUT.trim;
+      return `<label class="slot"><span>${COSMETIC_SLOT_NAMES.trim}</span><select data-cslot="trim">${TRIMS.map((t) => `<option value="${t.id}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
+        <small class="muted">Your first choice. If someone who joined earlier has it, you get the next free colour.</small></label>`;
+    }
+    const items = cosmeticsFor(myArch, slot);
+    if (items.length < 2) return '';
+    const cur = loadout.cosmetics[slot] ?? DEFAULT_LOADOUT[slot];
+    return `<label class="slot"><span>${COSMETIC_SLOT_NAMES[slot]}</span><select data-cslot="${slot}">${items.map((c) => {
+      const ok = isUnlocked(profile, c);
+      return `<option value="${c.id}" ${ok ? '' : 'disabled'} ${c.id === cur && ok ? 'selected' : ''}>${esc(c.name)}${ok ? '' : ` (${c.fighter === 'any' ? 'account ' : ''}Lv ${c.level})`}</option>`;
+    }).join('')}</select></label>`;
+  }).join('');
+  $('cosmetic-slots').innerHTML = rows;
+  $('cosmetic-slots').querySelectorAll<HTMLSelectElement>('select').forEach((sel) =>
+    sel.addEventListener('change', () => {
+      const l = getLoadout(profile, myArch);
+      l.cosmetics = { ...l.cosmetics, [sel.dataset.cslot!]: sel.value };
+      profile = { ...profile, loadouts: { ...profile.loadouts, [myArch]: l } };
+      saveProfile(profile);
       if (roomCode) net.send({ t: 'loadout', loadout: myLoadout() });
     }),
   );
