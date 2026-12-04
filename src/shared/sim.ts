@@ -5,7 +5,7 @@
 import { B } from './input';
 import { DEFAULT_CONFIG, GameConfig } from './config';
 import { STAGE, PLAYER_H, PLAYER_HW, Platform } from './stage';
-import { Dir, Move, Tier, moveByName, pickMove, SPECIAL_HITS } from './moves';
+import { Dir, Move, Tier, moveByName, pickMove, SPECIAL_HITS, DUELIST_LIGHT_FRAMES } from './moves';
 import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
 import { emptyLoadout, Loadout, moveVariants } from './progression';
 
@@ -162,8 +162,8 @@ const DODGE_IFRAMES: [number, number] = [2, 8];
 const SHIELD_MAX = 100;
 const SHIELD_DRAIN = 0.22;
 const SHIELD_REGEN = 0.35;
-const PARRY_WINDOW = 6;
-const WARDEN_PARRY_WINDOW = 10;
+const PARRY_WINDOW = 8; // matches the rig's parry (active f2 to f10)
+const WARDEN_PARRY_WINDOW = 12; // Warden keeps its wider window
 const PARRY_STUN = 36;
 const DISARM_STUN = 18; // Duelist 'Disarm' riposte: their sword goes flying, but the stun is short
 const DUELIST_FINISHER_CHAIN = 2; // lights already chained before the finisher comes out
@@ -552,7 +552,14 @@ function slotMove(p: Player, name: string): Move {
 /** Archetype and weapon twists that change a move's timing when it starts. */
 function startMove(s: GameState, p: Player, mv: Move) {
   let startup = mv.startup;
+  let active = mv.active;
   let recovery = mv.recovery;
+  // Duelist katana lights: slower, parryable windups that match the rig (a cancel trims the windup a little).
+  const df = p.arch === 'duelist' ? DUELIST_LIGHT_FRAMES[mv.name.replace('sword_', '')] : undefined;
+  if (df) {
+    [startup, active, recovery] = df.f;
+    if (p.mode === 'attack') startup -= df.link;
+  }
   // Duelist + Sword, Blade Dance: each hit in the current combo makes the next attack faster.
   if (p.arch === 'duelist' && p.weapon === 'sword' && p.combo > 0) {
     const bonus = Math.min(3, p.combo);
@@ -566,8 +573,8 @@ function startMove(s: GameState, p: Player, mv: Move) {
   p.move = mv.name;
   p.moveFrame = 0;
   p.mvStartup = startup;
-  p.mvActive = mv.active;
-  p.mvTotal = startup + mv.active + recovery;
+  p.mvActive = active;
+  p.mvTotal = startup + active + recovery;
   p.hitIds = [];
   p.moveHit = false;
   p.timer = 0;

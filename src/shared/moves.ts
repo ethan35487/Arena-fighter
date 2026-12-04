@@ -114,3 +114,21 @@ const ALL: Record<string, Move> = Object.fromEntries([...Object.values(UNARMED),
 export function moveByName(name: string): Move {
   return ALL[name];
 }
+
+/**
+ * Duelist katana light timings (startup / active / recovery, frames), matching the rig's clips so
+ * every light has a readable windup and can be parried on reaction (Ethan, 2026-12-04).
+ * `link` = frames trimmed off the windup when the light is cancelled into from a previous swing.
+ * Damage, knockback and hitboxes still come from the move itself.
+ */
+export const DUELIST_LIGHT_FRAMES: Record<string, { f: [number, number, number]; link: number }> = {
+  jab: { f: [11, 4, 13], link: 2 }, // l1
+  sideLight: { f: [11, 4, 14], link: 2 }, // l2
+  downLight: { f: [11, 4, 14], link: 2 }, // l2
+  finisher: { f: [12, 5, 18], link: 1 }, // l3
+  finisherRecoil: { f: [12, 5, 18], link: 1 }, // l3
+  airLight: { f: [8, 5, 12], link: 0 }, // jumpLight
+  upAirLight: { f: [8, 5, 12], link: 0 },
+  downAirLight: { f: [8, 5, 12], link: 0 },
+  ghostStep: { f: [8, 4, 15], link: 0 }, // dashLight
+};

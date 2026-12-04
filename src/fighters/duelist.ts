@@ -496,6 +496,31 @@ export const DUELIST_CLIPS: Record<string, ClipDef> = {
   hurt: { duration: F(18), loop: false, keys: HURT, move: { window: [0, F(6)], dist: -8 } },
 };
 
+/**
+ * Readability pass (Ethan, 2026-12-04): every attack must be parryable, so lights get extra windup.
+ * Frames are added before the hitbox only (the anticipation hold stretches); active and recovery keep their timing.
+ * Ground lights hit at f11-12, movement lights at f8. Heavies stay at f16-20. Tune here, not in the key arrays.
+ */
+export const WINDUP_EXTRA: Record<string, number> = { l1: 4, l2: 4, l3: 3, dashLight: 3, jumpLight: 3 };
+
+function slowWindup(c: ClipDef, extra: number): ClipDef {
+  const H = c.hitbox!.window[0];
+  const e = F(extra);
+  const m = (t: number) => (t <= H ? (t * (H + e)) / H : t + e);
+  const pair = (w: [number, number]): [number, number] => [m(w[0]), m(w[1])];
+  return {
+    ...c,
+    duration: m(c.duration),
+    keys: c.keys?.map((k) => ({ ...k, t: m(k.t) })),
+    events: c.events && Object.fromEntries(Object.entries(c.events).map(([k, v]) => [k, m(v)])),
+    hot: c.hot && pair(c.hot),
+    hitbox: { ...c.hitbox!, window: pair(c.hitbox!.window) },
+    move: c.move && { ...c.move, window: pair(c.move.window) },
+    linkStart: c.linkStart === undefined ? undefined : m(c.linkStart),
+  };
+}
+for (const [k, e] of Object.entries(WINDUP_EXTRA)) DUELIST_CLIPS[k] = slowWindup(DUELIST_CLIPS[k], e);
+
 /** Frame data at 60fps from the clip windows: anticipation / active / recovery. */
 export const DUELIST_FRAMES = Object.fromEntries(
   Object.entries(DUELIST_CLIPS)
