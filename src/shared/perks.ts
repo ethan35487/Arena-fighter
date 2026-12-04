@@ -19,7 +19,7 @@ export interface PerkDef {
   tag: PerkTag;
   plus: string;
   minus: string;
-  /** Account mastery level (sum of fighter levels) that unlocks it. 0 = starter perk. */
+  /** Account mastery level (sum of fighter levels, so 4 for a new player) that unlocks it. 0 = starter perk. */
   level: number;
   /** Fighters who can't equip it because their kit already does the same thing. */
   excludes?: Arch[];
@@ -78,42 +78,42 @@ export const PERKS: PerkDef[] = [
   },
   // Earned through account mastery.
   {
-    id: 'perk:hair-trigger', name: 'Hair Trigger', tag: 'guard', level: 2,
+    id: 'perk:hair-trigger', name: 'Hair Trigger', tag: 'guard', level: 5,
     plus: 'Parry window +3 frames', minus: 'Shield holds 30% less',
     mods: { parryWindowAdd: 3, shieldMul: 0.7 },
   },
   {
-    id: 'perk:featherframe', name: 'Featherframe', tag: 'weight', level: 3,
+    id: 'perk:featherframe', name: 'Featherframe', tag: 'weight', level: 6,
     plus: 'Air speed +12%, jumps +6%', minus: 'You take 10% more knockback',
     mods: { airSpeedMul: 1.12, jumpMul: 1.06, kbTakenMul: 1.1 },
   },
   {
-    id: 'perk:phase-step', name: 'Phase Step', tag: 'dash', level: 4,
+    id: 'perk:phase-step', name: 'Phase Step', tag: 'dash', level: 7,
     plus: 'Dodge invincibility +3 frames', minus: 'Dash cooldown +14 frames',
     mods: { dodgeIframeAdd: 3, dashCdAdd: 14 },
   },
   {
-    id: 'perk:bounty-hunter', name: 'Bounty Hunter', tag: 'target', level: 5,
+    id: 'perk:bounty-hunter', name: 'Bounty Hunter', tag: 'target', level: 8,
     plus: '+15% knockback against the leader', minus: '−5% knockback against everyone else',
     mods: { leaderKbMul: 1.15, otherKbMul: 0.95 },
   },
   {
-    id: 'perk:anchor-core', name: 'Anchor Core', tag: 'weight', level: 6,
+    id: 'perk:anchor-core', name: 'Anchor Core', tag: 'weight', level: 10,
     plus: 'You take 10% less knockback', minus: 'Air speed −10%, jumps −6%',
     mods: { kbTakenMul: 0.9, airSpeedMul: 0.9, jumpMul: 0.94 },
   },
   {
-    id: 'perk:scavenger', name: 'Scavenger', tag: 'weapon', level: 7,
+    id: 'perk:scavenger', name: 'Scavenger', tag: 'weapon', level: 12,
     plus: 'Thrown sword flies 25% faster, +3 damage', minus: 'Held-sword attacks deal 1 less damage',
     mods: { throwSpeedMul: 1.25, thrownDmgAdd: 3, swordDmgAdd: -1 },
   },
   {
-    id: 'perk:iron-frame', name: 'Iron Frame', tag: 'heavy', level: 8, excludes: ['brawler'],
+    id: 'perk:iron-frame', name: 'Iron Frame', tag: 'heavy', level: 14, excludes: ['brawler'],
     plus: 'Heavy attacks shrug off hits of 5 damage or less', minus: 'Heavy attacks start 2 frames slower',
     mods: { heavyArmor: 5, heavyStartupAdd: 2 },
   },
   {
-    id: 'perk:overclock', name: 'Overclock', tag: 'output', level: 10,
+    id: 'perk:overclock', name: 'Overclock', tag: 'output', level: 16,
     plus: 'You deal 10% more damage', minus: 'You take 10% more damage',
     mods: { dmgDealtMul: 1.1, dmgTakenMul: 1.1 },
   },

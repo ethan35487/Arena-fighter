@@ -9,6 +9,8 @@ import { Keyboard, ACTION_LABELS, keyName } from './keys';
 import { Predictor } from './predict';
 import { ArenaScene, TRIM_CSS } from './render';
 import { loadProfile, saveProfile, exportCode, importCode } from './profile';
+import { PERK_UNLOCKS, sanitizePerks } from '../shared/perks';
+import { perkShortNames, renderPerkPicker } from './perkPicker';
 import {
   applyMatch, fighterLevel, getLoadout, isUnlocked, levelForXp, lockedMovesRemoved, matchXp, MAX_LEVEL,
   MOVE_SLOTS, moveUnlocksFor, MOVE_UNLOCKS, Profile, xpForLevel,
@@ -51,7 +53,11 @@ let profile: Profile = loadProfile();
 let matchEvents: GameEvent[] = [];
 
 /** The loadout to send for the current fighter, with anything still locked dropped. */
-const myLoadout = () => lockedMovesRemoved(profile, myArch, getLoadout(profile, myArch));
+const myLoadout = () => {
+  const l = lockedMovesRemoved(profile, myArch, getLoadout(profile, myArch));
+  return { ...l, perks: sanitizePerks(l.perks, myArch).filter((id) => isUnlocked(profile, PERK_UNLOCKS.find((u) => u.id === id)!)) };
+};
+let perksEnabled = true;
 
 // ---------------------------------------------------------------- screens
 
@@ -125,15 +131,15 @@ $('remove-bot').addEventListener('click', () => net.send({ t: 'removeBot' }));
 $('start').addEventListener('click', () => net.send({ t: 'start' }));
 $('back-lobby').addEventListener('click', () => net.send({ t: 'toLobby' }));
 const sendConfig = () =>
-  net.send({ t: 'config', config: { startingLives: Number($<HTMLSelectElement>('cfg-lives').value), leaderRule: $<HTMLSelectElement>('cfg-leader').value as GameConfig['leaderRule'], suddenDeathSeconds: Number($<HTMLSelectElement>('cfg-sd').value) } });
-for (const id of ['cfg-lives', 'cfg-leader', 'cfg-sd']) $(id).addEventListener('change', sendConfig);
+  net.send({ t: 'config', config: { startingLives: Number($<HTMLSelectElement>('cfg-lives').value), leaderRule: $<HTMLSelectElement>('cfg-leader').value as GameConfig['leaderRule'], suddenDeathSeconds: Number($<HTMLSelectElement>('cfg-sd').value), perks: $<HTMLSelectElement>('cfg-perks').value === 'on' } });
+for (const id of ['cfg-lives', 'cfg-leader', 'cfg-sd', 'cfg-perks']) $(id).addEventListener('change', sendConfig);
 
 function renderLobby(players: LobbyPlayer[], config: GameConfig) {
   const isHost = hostId === myId;
   $('room-code').textContent = roomCode;
   $('count').textContent = `(${players.length}/${config.maxPlayers})`;
   $('players').innerHTML = players
-    .map((p, i) => `<li><span class="swatch" style="background:${TRIM_CSS[i % 8]}"></span>${esc(p.name)}${p.id === myId ? ' <span class="muted">(you)</span>' : ''}<span class="tag">${ARCH_INFO[p.arch].name}${p.id === hostId ? ' · host' : ''}${p.bot ? ' · bot' : ''}</span></li>`)
+    .map((p, i) => `<li><span class="swatch" style="background:${TRIM_CSS[i % 8]}"></span>${esc(p.name)}${p.id === myId ? ' <span class="muted">(you)</span>' : ''}<span class="tag">${ARCH_INFO[p.arch].name}${p.id === hostId ? ' · host' : ''}${p.bot ? ' · bot' : ''}</span>${p.perks.length ? `<span class="perks">${esc(perkShortNames(p.perks))}</span>` : ''}</li>`)
     .join('');
   $('host-bots').classList.toggle('hidden', !isHost);
   const startBtn = $<HTMLButtonElement>('start');
@@ -143,7 +149,12 @@ function renderLobby(players: LobbyPlayer[], config: GameConfig) {
   $<HTMLSelectElement>('cfg-lives').value = String(config.startingLives);
   $<HTMLSelectElement>('cfg-leader').value = config.leaderRule;
   $<HTMLSelectElement>('cfg-sd').value = String(config.suddenDeathSeconds);
-  for (const id of ['cfg-lives', 'cfg-leader', 'cfg-sd']) $<HTMLSelectElement>(id).disabled = !isHost;
+  $<HTMLSelectElement>('cfg-perks').value = config.perks ? 'on' : 'off';
+  if (perksEnabled !== config.perks) {
+    perksEnabled = config.perks;
+    renderPerks();
+  }
+  for (const id of ['cfg-lives', 'cfg-leader', 'cfg-sd', 'cfg-perks']) $<HTMLSelectElement>(id).disabled = !isHost;
   $('rules-note').textContent = isHost ? '' : '(host sets these)';
 }
 
@@ -431,6 +442,7 @@ function awardXp(s: GameState): string {
 }
 
 function renderMastery() {
+  renderPerks();
   const xp = profile.fighters[myArch]?.xp ?? 0;
   const lv = levelForXp(xp);
   const lo = xpForLevel(lv);
@@ -464,6 +476,23 @@ function renderMastery() {
       if (roomCode) net.send({ t: 'loadout', loadout: myLoadout() });
     }),
   );
+}
+
+function renderPerks() {
+  $('perks-note').textContent = perksEnabled ? '(3 max, one per type)' : '(the host turned perks off)';
+  renderPerkPicker({
+    el: $('perk-slots'),
+    arch: myArch,
+    perks: myLoadout().perks,
+    isUnlocked: (p) => isUnlocked(profile, PERK_UNLOCKS.find((u) => u.id === p.id)!),
+    editable: perksEnabled,
+    onChange: (perks) => {
+      const l = getLoadout(profile, myArch);
+      profile = { ...profile, loadouts: { ...profile.loadouts, [myArch]: { ...l, perks } } };
+      saveProfile(profile);
+      if (roomCode) net.send({ t: 'loadout', loadout: myLoadout() });
+    },
+  });
 }
 
 $('save-export').addEventListener('click', () => {
