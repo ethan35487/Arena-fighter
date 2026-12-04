@@ -8,6 +8,7 @@ import { STAGE, PLAYER_H, PLAYER_HW, Platform } from './stage';
 import { Dir, Move, Tier, moveByName, pickMove, SPECIAL_HITS } from './moves';
 import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
 import { emptyLoadout, Loadout, moveVariants } from './progression';
+import { trimSlots } from './cosmetics';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
 export const ARCHETYPES: Arch[] = ['duelist', 'brawler', 'skirmisher', 'warden'];
@@ -20,6 +21,8 @@ export type Mode =
 export interface Player {
   id: number;
   slot: number;
+  /** Index into cosmetics TRIMS: unique per match, from each player's trim preference (earlier slots win). */
+  trim: number;
   name: string;
   arch: Arch;
   bot: boolean;
@@ -173,12 +176,13 @@ const SWORD_THROW_SPEED = 20;
 export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_CONFIG): GameState {
   const n = setups.length;
   const main = STAGE.platforms[0];
+  const trims = trimSlots(setups.map((s) => s.loadout?.cosmetics?.trim));
   const players = setups.map((s, i): Player => {
     const perks = sanitizePerks(s.loadout?.perks ?? [], s.arch);
     const shield = SHIELD_MAX * perkMods(perks, s.arch).shieldMul;
     const x = n === 1 ? 800 : main.x1 + 100 + (i * (main.x2 - main.x1 - 200)) / (n - 1);
     return {
-      id: s.id, slot: i, name: s.name, arch: s.arch, bot: !!s.bot, tapJump: s.tapJump !== false,
+      id: s.id, slot: i, trim: trims[i], name: s.name, arch: s.arch, bot: !!s.bot, tapJump: s.tapJump !== false,
       x, y: main.y, vx: 0, vy: 0, facing: x < 800 ? 1 : -1,
       grounded: true, dropTimer: 0, downHeld: 0, jumps: 1, airDashes: airDashesFor(s.arch),
       usedUpSpecial: false, usedSideSpecial: false, fastFall: false,
