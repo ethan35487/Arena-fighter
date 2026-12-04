@@ -144,7 +144,7 @@ function renderLobby(players: LobbyPlayer[], config: GameConfig) {
   $('room-code').textContent = roomCode;
   $('count').textContent = `(${players.length}/${config.maxPlayers})`;
   $('players').innerHTML = players
-    .map((p, i) => `<li><span class="swatch" style="background:${TRIM_CSS[i % 8]}"></span>${esc(p.name)}${p.id === myId ? ' <span class="muted">(you)</span>' : ''}<span class="tag">${ARCH_INFO[p.arch].name}${p.id === hostId ? ' · host' : ''}${p.bot ? ' · bot' : ''}</span>${p.perks.length ? `<span class="perks">${esc(perkShortNames(p.perks))}</span>` : ''}</li>`)
+    .map((p) => `<li><span class="swatch" style="background:${TRIM_CSS[p.trim % 8]}"></span>${esc(p.name)}${p.id === myId ? ' <span class="muted">(you)</span>' : ''}<span class="tag">${ARCH_INFO[p.arch].name}${p.id === hostId ? ' · host' : ''}${p.bot ? ' · bot' : ''}</span>${p.perks.length ? `<span class="perks">${esc(perkShortNames(p.perks))}</span>` : ''}</li>`)
     .join('');
   $('host-bots').classList.toggle('hidden', !isHost);
   const startBtn = $<HTMLButtonElement>('start');

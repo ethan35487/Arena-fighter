@@ -6,6 +6,7 @@ import {
 } from '../src/shared/cosmetics';
 import { MOVE_UNLOCKS, sanitizeLoadout } from '../src/shared/progression';
 import { createMatch } from '../src/shared/sim';
+import { trimSlots } from '../src/shared/cosmetics';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -76,6 +77,14 @@ test('applyCosmetics swaps palette and seams, falls back on locked items, and ne
   const locked = applyCosmetics(rig, { smear: 'cosmetic:duelist.smear.glitch' }, (c) => c.level <= 3);
   assert.equal(locked.smear, 'arc');
   assert.equal(rig.palette.trim, '#FF2E63', 'base rig is not mutated');
+});
+
+test('lobby trim swatches match the colours used in the match', () => {
+  const prefs = ['cyan', 'cyan', 'yellow'];
+  const lobby = trimSlots(prefs);
+  const s = createMatch(prefs.map((t, i) => ({ id: i + 1, name: 'P' + i, arch: 'duelist' as const, loadout: { moves: {}, perks: [], cosmetics: { trim: t } } })));
+  assert.deepEqual(s.players.map((p) => p.trim), lobby);
+  assert.equal(new Set(lobby).size, 3);
 });
 
 console.log(`cosmetics: ${passed} passed`);

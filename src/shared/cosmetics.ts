@@ -225,3 +225,12 @@ export function lockedCosmeticsRemoved(arch: Arch, cosmetics: Record<string, str
   }
   return clean;
 }
+
+/**
+ * Trim index per player, in join order, from each player's preferred trim id.
+ * The sim (createMatch) and the lobby both use this, so the lobby swatch is the match colour.
+ */
+export function trimSlots(prefs: (string | undefined)[]): number[] {
+  const trims = assignTrims(prefs.map((t, i) => ({ id: String(i), prefs: t ? [t] : [] })));
+  return prefs.map((_, i) => trimIndex(trims[String(i)]));
+}
