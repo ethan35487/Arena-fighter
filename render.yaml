@@ -4,6 +4,7 @@ services:
     name: arena-fighter
     runtime: node
     plan: free
+    region: frankfurt # closest Render region to the UK, so less lag
     buildCommand: npm install && npm run build
     startCommand: npm run serve
     healthCheckPath: /health
