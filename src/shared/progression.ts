@@ -5,6 +5,7 @@
 // their own files as `Unlock` objects and check them with `isUnlocked`.
 
 import type { Arch, GameEvent } from './sim';
+import { cleanCosmetics } from './cosmetics';
 
 export type UnlockId = `move:${string}` | `perk:${string}` | `cosmetic:${string}`;
 
@@ -205,9 +206,7 @@ export function sanitizeLoadout(arch: Arch, input: unknown): Loadout {
     for (const u of moveUnlocksFor(arch)) if ((raw.moves as Record<string, unknown>)[u.slot] === u.id) l.moves[u.slot] = u.id;
   }
   if (Array.isArray(raw.perks)) l.perks = raw.perks.filter((x): x is string => typeof x === 'string' && x.length <= 64).slice(0, 3);
-  if (raw.cosmetics && typeof raw.cosmetics === 'object') {
-    for (const [k, v] of Object.entries(raw.cosmetics).slice(0, 12)) if (typeof v === 'string' && k.length <= 24 && v.length <= 64) l.cosmetics[k] = v;
-  }
+  l.cosmetics = cleanCosmetics(arch, raw.cosmetics);
   return l;
 }
 
