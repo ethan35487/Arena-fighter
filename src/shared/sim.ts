@@ -6,6 +6,7 @@ import { B } from './input';
 import { DEFAULT_CONFIG, GameConfig } from './config';
 import { STAGE, PLAYER_H, PLAYER_HW, Platform } from './stage';
 import { Dir, Move, Tier, moveByName, pickMove, SPECIAL_HITS } from './moves';
+import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
 import { emptyLoadout, Loadout, moveVariants } from './progression';
 import { assignTrims, trimIndex } from './cosmetics';
 
@@ -177,6 +178,8 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
   const main = STAGE.platforms[0];
   const trims = assignTrims(setups.map((s, i) => ({ id: String(i), prefs: s.loadout?.cosmetics?.trim ? [s.loadout.cosmetics.trim] : [] })));
   const players = setups.map((s, i): Player => {
+    const perks = sanitizePerks(s.loadout?.perks ?? [], s.arch);
+    const shield = SHIELD_MAX * perkMods(perks, s.arch).shieldMul;
     const x = n === 1 ? 800 : main.x1 + 100 + (i * (main.x2 - main.x1 - 200)) / (n - 1);
     return {
       id: s.id, slot: i, trim: trimIndex(trims[String(i)]), name: s.name, arch: s.arch, bot: !!s.bot, tapJump: s.tapJump !== false,
@@ -187,10 +190,10 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       move: null, moveFrame: 0, mvStartup: 0, mvActive: 0, mvTotal: 0, hitIds: [], moveHit: false,
       dashCd: 0, dashX: 0, dashY: 0,
       damage: 0, lives: config.startingLives, kills: 0, streak: 0, lastHitBy: -1, lastHitFrame: -9999,
-      invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: SHIELD_MAX, shieldPressFrame: -9999,
+      invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: shield, shieldPressFrame: -9999,
       weapon: null, combo: 0, comboTimer: 0,
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
-      loadout: s.loadout ?? emptyLoadout(), variants: moveVariants(s.arch, s.loadout), chain: 0,
+      loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0,
     };
   });
   return {
@@ -256,7 +259,7 @@ function tickTimers(p: Player) {
   if (p.flash > 0) p.flash--;
   if (p.comboTimer > 0 && --p.comboTimer === 0) p.combo = 0;
   if (p.bufferTimer > 0 && --p.bufferTimer === 0) p.buffer = 0;
-  if (p.mode !== 'shield' && p.mode !== 'shieldbreak') p.shieldHp = Math.min(SHIELD_MAX, p.shieldHp + SHIELD_REGEN);
+  if (p.mode !== 'shield' && p.mode !== 'shieldbreak') p.shieldHp = Math.min(shieldMax(p), p.shieldHp + SHIELD_REGEN);
 }
 
 function consume(p: Player, bits: number): boolean {
@@ -297,7 +300,7 @@ function updatePlayer(s: GameState, p: Player) {
       if (p.jumpFromUp && tryAttack(s, p, false)) break;
       if (p.timer >= JUMPSQUAT) {
         const stillHeld = held(p, p.jumpFromUp ? B.UP : B.JUMP);
-        p.vy = stillHeld ? JUMP_V : SHORT_HOP_V;
+        p.vy = (stillHeld ? JUMP_V : SHORT_HOP_V) * modsOf(p).jumpMul;
         p.grounded = false;
         p.mode = 'air';
         p.timer = 0;
@@ -312,17 +315,17 @@ function updatePlayer(s: GameState, p: Player) {
       if (p.arch === 'duelist' && p.grounded && p.dashY === 0 && p.timer >= 3 && p.buffer & B.HEAVY) {
         consume(p, B.HEAVY);
         p.facing = (p.dashX >= 0 ? 1 : -1);
-        p.dashCd = DASH_COOLDOWN;
+        p.dashCd = DASH_COOLDOWN + modsOf(p).dashCdAdd;
         p.chain = 0;
         startMove(s, p, slotMove(p, p.variants.dashAttack === 'ghostStep' ? 'ghostStep' : 'dashThrust'));
         break;
       }
-      if (p.timer >= DODGE_IFRAMES[0] && p.timer <= DODGE_IFRAMES[1] && !p.respawnInvuln) p.invuln = Math.max(p.invuln, 1);
+      if (p.timer >= DODGE_IFRAMES[0] && p.timer <= DODGE_IFRAMES[1] + modsOf(p).dodgeIframeAdd && !p.respawnInvuln) p.invuln = Math.max(p.invuln, 1);
       if (p.grounded && p.dashY === 0) {
-        p.vx = p.dashX * DASH_SPEED_GROUND;
+        p.vx = p.dashX * DASH_SPEED_GROUND * modsOf(p).dashSpeedMul;
       } else {
-        p.vx = p.dashX * DASH_SPEED_AIR;
-        p.vy = p.dashY * DASH_SPEED_AIR;
+        p.vx = p.dashX * DASH_SPEED_AIR * modsOf(p).dashSpeedMul;
+        p.vy = p.dashY * DASH_SPEED_AIR * modsOf(p).dashSpeedMul;
       }
       integrate(s, p, false);
       if (p.timer >= DASH_FRAMES) {
@@ -330,7 +333,7 @@ function updatePlayer(s: GameState, p: Player) {
         p.vy *= 0.4;
         p.mode = p.grounded ? 'idle' : 'air';
         p.timer = 0;
-        p.dashCd = DASH_COOLDOWN;
+        p.dashCd = DASH_COOLDOWN + modsOf(p).dashCdAdd;
       }
       break;
     case 'attack':
@@ -464,8 +467,9 @@ function actionable(s: GameState, p: Player) {
     p.mode = 'air';
     p.downHeld = 0;
     if (d !== 0) {
-      if (Math.abs(p.vx) > AIR_SPEED) p.vx *= 0.96;
-      else p.vx = Math.max(-AIR_SPEED, Math.min(AIR_SPEED, p.vx + d * AIR_ACCEL));
+      const air = AIR_SPEED * modsOf(p).airSpeedMul;
+      if (Math.abs(p.vx) > air) p.vx *= 0.96;
+      else p.vx = Math.max(-air, Math.min(air, p.vx + d * AIR_ACCEL));
     } else p.vx *= 0.97;
     if (held(p, B.DOWN) && !(p.prev & B.DOWN) && p.vy > -2) p.fastFall = true;
   }
@@ -474,11 +478,11 @@ function actionable(s: GameState, p: Player) {
 
 function doubleJump(p: Player) {
   p.jumps--;
-  p.vy = DOUBLE_JUMP_V;
+  p.vy = DOUBLE_JUMP_V * modsOf(p).jumpMul;
   p.fastFall = false;
   const d = dirX(p);
   if (d) {
-    p.vx = d * AIR_SPEED;
+    p.vx = d * AIR_SPEED * modsOf(p).airSpeedMul;
     p.facing = d as 1 | -1;
   }
 }
@@ -545,6 +549,7 @@ function startMove(s: GameState, p: Player, mv: Move) {
   }
   // Brawler + Sword, Greatsword Grip: heavy swings are slower.
   if (p.arch === 'brawler' && p.weapon === 'sword' && mv.tier === 2) startup += 4;
+  if (mv.tier === 2) startup += modsOf(p).heavyStartupAdd; // Iron Frame
   p.mode = 'attack';
   p.move = mv.name;
   p.moveFrame = 0;
@@ -563,7 +568,7 @@ function startMove(s: GameState, p: Player, mv: Move) {
 }
 
 function moveArmor(p: Player, mv: Move): number {
-  if (p.arch !== 'brawler' || mv.tier !== 2) return mv.armor ?? 0;
+  if (p.arch !== 'brawler' || mv.tier !== 2) return Math.max(mv.armor ?? 0, mv.tier === 2 ? modsOf(p).heavyArmor : 0);
   if (p.weapon === 'sword') return 999; // Greatsword Grip: fully armoured heavy swings
   return BRAWLER_ARMOR; // Brawler base trait: super armour on heavy attacks
 }
@@ -579,7 +584,7 @@ function updateAttack(s: GameState, p: Player) {
   const f = p.moveFrame;
 
   // Cancels: on hit, a higher-tier attack can interrupt the rest of this move.
-  const window = p.arch === 'duelist' ? DUELIST_CANCEL_WINDOW : CANCEL_WINDOW;
+  const window = (p.arch === 'duelist' ? DUELIST_CANCEL_WINDOW : CANCEL_WINDOW) + modsOf(p).cancelWindowAdd;
   if (p.moveHit && f > p.mvStartup && f <= p.mvStartup + p.mvActive + window && mv.name !== 'throw') {
     const next: Tier | 0 = p.buffer & B.SPECIAL ? 3 : p.buffer & B.HEAVY ? 2 : p.buffer & B.LIGHT ? 1 : 0;
     const allowed = next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3);
@@ -608,7 +613,7 @@ function updateAttack(s: GameState, p: Player) {
     const up = held(p, B.UP);
     s.items.push({
       id: s.nextItemId++, kind: p.weapon, x: p.x + p.facing * 24, y: p.y - 40,
-      vx: up ? p.facing * 6 : p.facing * SWORD_THROW_SPEED, vy: up ? -18 : -2,
+      vx: up ? p.facing * 6 : p.facing * SWORD_THROW_SPEED * modsOf(p).throwSpeedMul, vy: up ? -18 : -2,
       grounded: false, thrownBy: p.id, flyTimer: 45,
     });
     p.weapon = null;
@@ -616,7 +621,8 @@ function updateAttack(s: GameState, p: Player) {
 
   if (mv.aerial && !p.grounded) {
     const d = dirX(p);
-    if (d) p.vx = Math.max(-AIR_SPEED, Math.min(AIR_SPEED, p.vx + d * AIR_ACCEL * 0.6));
+    const air = AIR_SPEED * modsOf(p).airSpeedMul;
+    if (d) p.vx = Math.max(-air, Math.min(air, p.vx + d * AIR_ACCEL * 0.6));
   } else if (p.grounded && base !== 'sideSpecial' && !(base === 'ghostStep' && f <= p.mvStartup + p.mvActive)) {
     p.vx *= 0.8;
   }
@@ -754,7 +760,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   const cy = vic.y - PLAYER_H / 2;
 
   if (vic.mode === 'shield' || vic.mode === 'shieldstun') {
-    const window = vic.arch === 'warden' ? WARDEN_PARRY_WINDOW : PARRY_WINDOW;
+    const window = Math.max(2, (vic.arch === 'warden' ? WARDEN_PARRY_WINDOW : PARRY_WINDOW) + modsOf(vic).parryWindowAdd);
     if (vic.mode === 'shield' && s.frame - vic.shieldPressFrame <= window) {
       parry(s, vic, att, cx, cy);
       return 'parry';
@@ -774,7 +780,9 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     return 'block';
   }
 
-  vic.damage = Math.min(999, vic.damage + mv.dmg);
+  const src = att ?? s.players.find((q) => q.id === creditId) ?? null;
+  const dmg = perkDamage(src, vic, mv);
+  vic.damage = Math.min(999, vic.damage + dmg);
   vic.lastHitBy = creditId;
   vic.lastHitFrame = s.frame;
 
@@ -789,7 +797,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     }
   }
 
-  const kb = mv.base + vic.damage * mv.growth;
+  const kb = (mv.base + vic.damage * mv.growth) * modsOf(vic).kbTakenMul * (src ? (vic.id === s.leader ? modsOf(src).leaderKbMul : modsOf(src).otherKbMul) : 1);
   const rad = (mv.angle * Math.PI) / 180;
   let lx = Math.cos(rad) * dir;
   let ly = Math.sin(rad); // y-up
@@ -824,8 +832,36 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     att.combo++;
     att.comboTimer = COMBO_RESET;
   }
-  s.events.push({ k: 'hit', a: creditId, v: vic.id, dmg: mv.dmg, x: cx, y: cy, kb });
+  s.events.push({ k: 'hit', a: creditId, v: vic.id, dmg, x: cx, y: cy, kb });
   return 'hit';
+}
+
+/** Damage after loadout perks: flat changes first, then the attacker's and victim's multipliers. */
+function perkDamage(src: Player | null, vic: Player, mv: Move): number {
+  let d = mv.dmg;
+  if (src) {
+    const m = modsOf(src);
+    if (mv.tier === 1) d += m.lightDmgAdd;
+    if (mv.name.startsWith('sword_')) d += m.swordDmgAdd;
+    if (mv === SPECIAL_HITS.thrownSword) d += m.thrownDmgAdd;
+    d = Math.max(1, d) * m.dmgDealtMul;
+  }
+  return Math.max(1, d * modsOf(vic).dmgTakenMul);
+}
+
+// Perk ids travel in snapshots (in the loadout); their combined numbers are rebuilt locally and cached.
+const modsCache = new Map<string, PerkMods>();
+function modsOf(p: Player): PerkMods {
+  const perks = p.loadout.perks;
+  if (perks.length === 0) return NEUTRAL_MODS;
+  const key = p.arch + '|' + perks.join(',');
+  let m = modsCache.get(key);
+  if (!m) modsCache.set(key, (m = perkMods(perks, p.arch)));
+  return m;
+}
+
+function shieldMax(p: Player) {
+  return SHIELD_MAX * modsOf(p).shieldMul;
 }
 
 function parry(s: GameState, vic: Player, att: Player | null, x: number, y: number) {
@@ -974,7 +1010,7 @@ function respawn(s: GameState, p: Player) {
   p.jumps = 1;
   p.airDashes = airDashesFor(p.arch);
   p.usedUpSpecial = p.usedSideSpecial = false;
-  p.shieldHp = SHIELD_MAX;
+  p.shieldHp = shieldMax(p);
   p.invuln = s.config.respawnInvulnFrames;
   p.respawnInvuln = true;
   p.hitstop = 0;

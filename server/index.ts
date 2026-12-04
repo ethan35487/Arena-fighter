@@ -11,6 +11,14 @@ import { ARCHETYPES, Arch } from '../src/shared/sim';
 import { TICK_RATE } from '../src/shared/config';
 import type { ClientMsg, ServerMsg } from '../src/shared/protocol';
 import { Loadout, sanitizeLoadout } from '../src/shared/progression';
+import { sanitizePerks } from '../src/shared/perks';
+
+/** The mastery clamp, plus the perk rules (known ids, one per tag, fighter exclusions). */
+function cleanLoadout(arch: Arch, raw: unknown): Loadout {
+  const l = sanitizeLoadout(arch, raw);
+  l.perks = sanitizePerks(l.perks, arch);
+  return l;
+}
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -94,7 +102,7 @@ wss.on('connection', (ws: WebSocket) => {
     room = r;
     const m: Member = {
       id, name: cleanName(msg.name), arch: cleanArch(msg.arch), tapJump: msg.tapJump !== false, bot: false, ws,
-      loadout: sanitizeLoadout(cleanArch(msg.arch), msg.loadout),
+      loadout: cleanLoadout(cleanArch(msg.arch), msg.loadout),
       queue: [], lastBtn: 0, ack: 0, brain: { last: 0, cooldown: 0 },
     };
     send({ t: 'joined', code: r.code, you: id, lanUrls: lanAddresses(), publicUrl: publicUrl() });
@@ -134,12 +142,15 @@ wss.on('connection', (ws: WebSocket) => {
       case 'arch':
         if (me && room.phase === 'lobby') {
           me.arch = cleanArch(msg.arch);
-          me.loadout = sanitizeLoadout(me.arch, msg.loadout);
+          me.loadout = cleanLoadout(me.arch, msg.loadout);
           room.broadcastLobby();
         }
         break;
       case 'loadout':
-        if (me && room.phase === 'lobby') me.loadout = sanitizeLoadout(me.arch, msg.loadout);
+        if (me && room.phase === 'lobby') {
+          me.loadout = cleanLoadout(me.arch, msg.loadout);
+          room.broadcastLobby();
+        }
         break;
       case 'config':
         if (isHost) room.setConfig(msg.config);

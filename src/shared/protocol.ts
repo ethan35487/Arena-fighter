@@ -8,6 +8,8 @@ export interface LobbyPlayer {
   arch: Arch;
   bot: boolean;
   inMatch: boolean;
+  /** Equipped perk ids, shown next to the name so every build is visible. */
+  perks: string[];
 }
 
 export type ClientMsg =
