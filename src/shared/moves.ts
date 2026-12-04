@@ -54,6 +54,13 @@ const UNARMED: Record<string, Move> = {
   // Specials (tier 3). Up-special is the recovery move.
   upSpecial: m('upSpecial', 3, true, [3, 12, 16], 6, 6, 0.05, 80, { x: 0, y: -50, w: 54, h: 64 }, { landLag: 8 }),
   sideSpecial: m('sideSpecial', 3, true, [8, 6, 16], 8, 6, 0.1, 35, { x: 30, y: -40, w: 54, h: 42 }, { landLag: 8 }),
+  // Duelist slot moves: picked by the sim, not by pickMove. Defaults first, then the
+  // mastery sidegrades (see progression.ts). Different jobs, never strictly stronger.
+  finisher: m('finisher', 1, false, [6, 3, 15], 6, 7, 0.11, 28, { x: 46, y: -42, w: 62, h: 18 }), // Stepping Thrust
+  finisherRise: m('finisherRise', 1, false, [5, 4, 15], 6, 8, 0.08, 84, { x: 22, y: -62, w: 50, h: 60 }), // Crescent Rise
+  finisherRecoil: m('finisherRecoil', 1, false, [5, 3, 9], 4, 6, 0.07, 35, { x: 38, y: -40, w: 52, h: 22 }, { shieldDmg: 4 }), // Recoil Cut
+  dashThrust: m('dashThrust', 2, false, [10, 4, 20], 12, 8, 0.22, 32, { x: 52, y: -42, w: 72, h: 22 }), // Lunging Thrust
+  ghostStep: m('ghostStep', 2, false, [4, 8, 16], 8, 6, 0.12, 45, { x: 0, y: -36, w: 70, h: 60 }, { centred: true }), // Ghost Step
   // Throwing the held weapon. The weapon leaves the hand on the last startup frame.
   throw: m('throw', 1, true, [5, 0, 10], 0, 0, 0, 0, { x: 0, y: 0, w: 0, h: 0 }),
 };

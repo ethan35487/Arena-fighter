@@ -1,5 +1,6 @@
 import type { Arch, GameEvent, GameState } from './sim';
 import type { GameConfig } from './config';
+import type { Loadout } from './progression';
 
 export interface LobbyPlayer {
   id: number;
@@ -10,9 +11,11 @@ export interface LobbyPlayer {
 }
 
 export type ClientMsg =
-  | { t: 'create'; name: string; arch: Arch; tapJump: boolean }
-  | { t: 'join'; code: string; name: string; arch: Arch; tapJump: boolean }
-  | { t: 'arch'; arch: Arch }
+  | { t: 'create'; name: string; arch: Arch; tapJump: boolean; loadout?: Loadout }
+  | { t: 'join'; code: string; name: string; arch: Arch; tapJump: boolean; loadout?: Loadout }
+  | { t: 'arch'; arch: Arch; loadout?: Loadout }
+  /** The loadout for the player's current fighter (moves, perks, cosmetics). */
+  | { t: 'loadout'; loadout: Loadout }
   | { t: 'config'; config: Partial<GameConfig> }
   | { t: 'addBot' }
   | { t: 'removeBot' }
