@@ -13,12 +13,35 @@ archetypes, and the Sword.
 
 ## Play online, with nothing installed (recommended)
 
-This runs the game on GitHub's computers, so it works from a school laptop. You only need
+This puts the game on a free [Render](https://render.com) server with a permanent
+`https://arena-fighter-xxxx.onrender.com` link. You only need a web browser, and you never
+have to open github.com. Your friends just open the link.
+
+1. Open this link: **https://render.com/deploy?repo=https://github.com/ethan35487/arena-fighter**
+2. Sign up with your **email** (not "GitHub"), confirm the email, and come back to the link.
+3. Check that the region says **Frankfurt** and the plan says **Free**, then click
+   **Deploy Blueprint** (or **Apply**).
+4. Wait about 3 to 5 minutes for the first build. Open the **arena-fighter** service and
+   click the `.onrender.com` link at the top. That is the game.
+5. Type your name, pick an archetype, and click **Create room**. Send the lobby link to friends.
+
+**Good to know**
+- Free servers sleep after 15 minutes with nobody playing. The first visit after that takes
+  about a minute to wake up, then it's normal.
+- Because the repo isn't linked to a GitHub account on Render, new versions don't go live by
+  themselves. After an update, open the service and click **Manual Deploy → Deploy latest commit**.
+- If Render asks to verify a payment card, the free plan still costs nothing.
+
+## Other ways to host
+
+### GitHub Codespaces (needs github.com)
+
+This runs the game on GitHub's computers. It only works where github.com isn't blocked. You only need
 a web browser and your GitHub account. Your friends don't need anything, not even a GitHub account.
 
 1. Sign in to GitHub, then click this button:
 
-   [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/rzfrrl/arena-fighter)
+   [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/ethan35487/arena-fighter)
 
 2. Click **Create codespace**. A code editor opens in your browser. Leave it alone for
    about 2 minutes while it sets itself up (the first time takes the longest).
@@ -30,7 +53,7 @@ a web browser and your GitHub account. Your friends don't need anything, not eve
    They open it, type a name, and click **Join**.
 6. When everyone is in, click **Start match**. Short on players? Click **Add practice bot**.
 
-**Good to know**
+Good to know:
 - Keep the editor tab open while you play. When nobody is connected it goes to sleep
   after about 30 minutes, which saves your free hours.
 - To play again another day, go to [github.com/codespaces](https://github.com/codespaces)
@@ -40,7 +63,6 @@ a web browser and your GitHub account. Your friends don't need anything, not eve
 - If friends see a GitHub sign-in page instead of the game: in the editor, open the
   **PORTS** tab, right-click port 3000, and choose **Port Visibility → Public**.
 
-## Other ways to host
 
 ### On a computer that can install software
 If someone has a PC where they can install [Node.js](https://nodejs.org) (18 or newer),
@@ -55,11 +77,6 @@ If friends can't connect: let Node.js through the firewall when Windows asks (ti
 **Private** and **Public**). College Wi-Fi often blocks devices from reaching each other.
 If so, keep `npm start` running and run `npm run tunnel` in a second terminal. It prints a
 public `https://...trycloudflare.com` link that works from anywhere.
-
-### Always-on link (Render)
-On [Render](https://render.com), choose **New → Blueprint** and pick this repo; `render.yaml`
-sets everything up. It's free, but Render may ask you to verify a payment card, and the
-game takes about a minute to wake up if nobody has played for 15 minutes.
 
 ## Controls (keyboard, all rebindable)
 

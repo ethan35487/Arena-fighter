@@ -1,4 +1,4 @@
-# Optional: one-click deploy to Render (free web service, supports WebSockets).
+# Render Blueprint: free web service in Frankfurt (closest region to the UK). Supports WebSockets.
 services:
   - type: web
     name: arena-fighter
