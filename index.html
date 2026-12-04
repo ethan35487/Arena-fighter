@@ -53,11 +53,26 @@
         <div>
           <div class="label">Your archetype</div>
           <div id="lobby-archs" class="archs compact"></div>
+          <div id="mastery"><!-- filled by main.ts -->
+            <div class="label">Mastery</div>
+            <div id="mastery-head"></div>
+            <div class="xpbar"><div id="mastery-fill"></div></div>
+            <div id="move-slots" class="slots"></div>
+            <div class="label">Perks <span id="perks-note" class="muted"></span></div>
+            <div id="perk-slots"></div>
+            <details class="save">
+              <summary class="muted">Progress is saved in this browser only. Back it up</summary>
+              <textarea id="save-code" rows="2" spellcheck="false" placeholder="Paste a save code here to load it"></textarea>
+              <div class="row small"><button id="save-export">Show my save code</button><button id="save-import">Load code</button></div>
+              <small id="save-note" class="muted"></small>
+            </details>
+          </div>
           <div class="label">Match rules <span id="rules-note" class="muted"></span></div>
           <div class="rules">
             <label>Lives <select id="cfg-lives"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
             <label>Leader glow <select id="cfg-leader"><option value="kills">Most kills</option><option value="lives">Most lives</option><option value="off">Off</option></select></label>
             <label>Sudden death <select id="cfg-sd"><option value="120">2 min</option><option value="180" selected>3 min</option><option value="300">5 min</option><option value="0">Never</option></select></label>
+            <label>Perks <select id="cfg-perks"><option value="on">On</option><option value="off">Off</option></select></label>
           </div>
         </div>
       </div>
@@ -83,6 +98,7 @@
       <div class="panel">
         <h2 id="winner"></h2>
         <ol id="standings"></ol>
+        <div id="xp-result"></div>
         <button id="back-lobby" class="primary">Back to lobby</button>
         <p id="results-wait" class="muted">Waiting for the host to go back to the lobby…</p>
       </div>

@@ -10,6 +10,15 @@ import { Room, Member } from './room';
 import { ARCHETYPES, Arch } from '../src/shared/sim';
 import { TICK_RATE } from '../src/shared/config';
 import type { ClientMsg, ServerMsg } from '../src/shared/protocol';
+import { Loadout, sanitizeLoadout } from '../src/shared/progression';
+import { sanitizePerks } from '../src/shared/perks';
+
+/** The mastery clamp, plus the perk rules (known ids, one per tag, fighter exclusions). */
+function cleanLoadout(arch: Arch, raw: unknown): Loadout {
+  const l = sanitizeLoadout(arch, raw);
+  l.perks = sanitizePerks(l.perks, arch);
+  return l;
+}
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -89,10 +98,11 @@ wss.on('connection', (ws: WebSocket) => {
   const cleanName = (n: unknown) => String(n ?? '').replace(/[^\w \-.!?]/g, '').trim().slice(0, 16) || `Player ${id}`;
   const cleanArch = (a: unknown): Arch => (ARCHETYPES.includes(a as Arch) ? (a as Arch) : 'duelist');
 
-  const enter = (r: Room, msg: { name: string; arch: Arch; tapJump: boolean }) => {
+  const enter = (r: Room, msg: { name: string; arch: Arch; tapJump: boolean; loadout?: Loadout }) => {
     room = r;
     const m: Member = {
       id, name: cleanName(msg.name), arch: cleanArch(msg.arch), tapJump: msg.tapJump !== false, bot: false, ws,
+      loadout: cleanLoadout(cleanArch(msg.arch), msg.loadout),
       queue: [], lastBtn: 0, ack: 0, brain: { last: 0, cooldown: 0 },
     };
     send({ t: 'joined', code: r.code, you: id, lanUrls: lanAddresses(), publicUrl: publicUrl() });
@@ -132,6 +142,13 @@ wss.on('connection', (ws: WebSocket) => {
       case 'arch':
         if (me && room.phase === 'lobby') {
           me.arch = cleanArch(msg.arch);
+          me.loadout = cleanLoadout(me.arch, msg.loadout);
+          room.broadcastLobby();
+        }
+        break;
+      case 'loadout':
+        if (me && room.phase === 'lobby') {
+          me.loadout = cleanLoadout(me.arch, msg.loadout);
           room.broadcastLobby();
         }
         break;
