@@ -40,7 +40,6 @@ function store(key: string, v?: string): string {
 
 const net = new Net();
 const keys = new Keyboard();
-const GB_HINT_MATCHES = 3; // guard-break hint shows in this many first matches, then never again
 let myId = -1;
 let roomCode = '';
 let hostId = -1;
@@ -262,9 +261,6 @@ function startGame(state: GameState) {
     });
   }
   scene!.myId = myId;
-  // "Tap L to parry or dodge" over guard-break glyphs for a player's first few matches (counted in the profile).
-  scene!.gbHint = Object.values(profile.fighters).reduce((n, f) => n + (f?.matches ?? 0), 0) < GB_HINT_MATCHES;
-  scene!.shieldKey = keyName(keys.bindings.SHIELD[0] ?? 'KeyL');
 }
 
 function leaveGame() {
@@ -353,6 +349,7 @@ function feed(ev: GameEvent[], s: GameState) {
     if (e.k === 'eliminated') out.push(`${nameOf(s, e.id)} is <b>eliminated</b>`);
     if (e.k === 'suddendeath') banner('SUDDEN DEATH', '#ff3355');
     if (e.k === 'parry' && e.perfect) out.push(`${nameOf(s, e.v)} <b>perfect parry</b>`);
+    if (e.k === 'guardbreak') out.push(`${nameOf(s, e.a)} <b>broke</b> ${nameOf(s, e.v)}'s guard`);
   }
   const f = $('feed');
   for (const html of out) {

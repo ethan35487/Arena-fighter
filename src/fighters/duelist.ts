@@ -313,10 +313,8 @@ const L3: Key[] = [ // finisher: stepping thrust; the blade starts angled toward
 // ------------------------------------------------------------------ heavies
 const HEAVY: Key[] = [ // two-handed overhead chop
   { t: 0, still: true, pose: GUARD },
-  // Guard-break coil (Ethan, 2026-12-07): sinks low and wide, chest turned back, blade drawn far behind the head,
-  // so the silhouette alone says "this one breaks guard". Timing unchanged (still hold at f18, hitbox f20).
-  { t: F(14), pose: P({ root: { x: -14, y: 24 }, local: { pelvis: 9, torso: 12, head: -12, arm_f_upper: 152, arm_f_lower: 64, hand_f: 0 }, world: { katana: 172 }, ik: { leg_f: { x: 28, y: ANKLE }, leg_b: { x: -40, y: ANKLE }, arm_b: { ...GRIP } } }) },
-  { t: F(18), still: true, pose: P({ root: { x: -16, y: 27 }, local: { pelvis: 10, torso: 14, head: -14, arm_f_upper: 158, arm_f_lower: 68, hand_f: 0 }, world: { katana: 180 }, ik: { leg_f: { x: 28, y: ANKLE }, leg_b: { x: -40, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(14), pose: P({ root: { x: -6, y: 8 }, local: { pelvis: 4, torso: 1, head: 0, arm_f_upper: 138, arm_f_lower: 52, hand_f: 0 }, world: { katana: 150 }, ik: { leg_f: { x: 20, y: ANKLE }, leg_b: { x: -24, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(18), still: true, pose: P({ root: { x: -8, y: 7 }, local: { pelvis: 5, torso: 3, head: -2, arm_f_upper: 146, arm_f_lower: 56, hand_f: 0 }, world: { katana: 160 }, ik: { leg_f: { x: 20, y: ANKLE }, leg_b: { x: -24, y: ANKLE }, arm_b: { ...GRIP } } }) },
   { t: F(21.5), pose: P({ root: { x: 4, y: 18 }, local: { pelvis: -4, torso: -22, head: 18, arm_f_upper: 96, arm_f_lower: 8, hand_f: 0 }, world: { katana: 12 }, ik: { leg_f: { x: 44, y: ANKLE }, leg_b: { x: -21, y: ANKLE }, arm_b: { ...GRIP } } }) },
   { t: F(26.5), still: true, pose: P({ root: { x: 7, y: 24 }, local: { pelvis: -7, torso: -32, head: 25, arm_f_upper: 56, arm_f_lower: 0, hand_f: 0 }, world: { katana: -60, foot_b: -4 }, ik: { leg_f: { x: 48, y: ANKLE }, leg_b: { x: -20, y: ANKLE }, arm_b: { ...GRIP } } }) },
   { t: F(43), still: true, pose: GUARD },

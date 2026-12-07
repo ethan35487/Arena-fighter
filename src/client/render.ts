@@ -3,11 +3,10 @@
 // chassis, one neon trim colour, and bright white reserved for live hitboxes.
 // Swapping in real rigs later only means replacing drawFighter().
 import Phaser from 'phaser';
-import { activeHit, hitboxRect, GameEvent, GameState, Player } from '../shared/sim';
+import { activeHit, hitboxRect, GameEvent, GameState, Player, GUARD_PIPS } from '../shared/sim';
 import { moveByName } from '../shared/moves';
 import { STAGE, VIEW_H, VIEW_W, PLAYER_H } from '../shared/stage';
 import { DuelistViews } from './duelistView';
-import { tellOn, tellU } from './tells';
 
 // Trim colours live in the shared cosmetics list; the sim gives each player a unique one (Player.trim).
 export { TRIM_HEX as TRIMS, TRIM_CSS } from '../shared/cosmetics';
@@ -45,11 +44,6 @@ export class ArenaScene extends Phaser.Scene {
   private seed = 1;
   private fxLocal = false;
   private duelists!: DuelistViews;
-  /** Show "Tap L to parry or dodge" over opponents' guard-break glyphs (the first few matches only). */
-  gbHint = false;
-  /** Key name of the parry/guard binding, for the hint. */
-  shieldKey = 'L';
-  private hints = new Map<number, Phaser.GameObjects.Text>();
 
   constructor() {
     super('arena');
@@ -113,19 +107,18 @@ export class ArenaScene extends Phaser.Scene {
           this.addFx('ring', e.x, e.y, trimOf(e.v), 40, 10);
           break;
         case 'shieldbreak':
-          if (e.heavy) {
-            // guard-break Heavy: the guard shatters into white shards, then a glitch burst in the defender's trim.
-            // The screen kicks only if you're the breaker or the broken.
-            this.fxLocal = mine(e.v, e.a ?? -1);
-            this.addFx('shards', e.x, e.y, WHITE, 56, 22);
-            this.addFx('ring', e.x, e.y, trimOf(e.v), 40, 10);
-            this.addFx('glitch', e.x, e.y, trimOf(e.v), 50, 12);
-            if (this.fxLocal) this.cameras.main.shake(140, 0.012);
-            break;
-          }
           this.fxLocal = mine(e.v);
           this.addFx('shards', e.x, e.y, trimOf(e.v), 60, 30);
           if (this.fxLocal) this.cameras.main.shake(200, 0.01);
+          break;
+        case 'guardbreak':
+          // the guard meter filled: the guard shatters into white shards, then a glitch burst in the broken
+          // fighter's trim. The screen kicks only if you're the breaker or the broken.
+          this.fxLocal = mine(e.v, e.a);
+          this.addFx('shards', e.x, e.y, WHITE, 56, 22);
+          this.addFx('ring', e.x, e.y, trimOf(e.v), 40, 10);
+          this.addFx('glitch', e.x, e.y, trimOf(e.v), 50, 12);
+          if (this.fxLocal) this.cameras.main.shake(140, 0.012);
           break;
         case 'kill':
         case 'selfdestruct': {
@@ -197,34 +190,18 @@ export class ArenaScene extends Phaser.Scene {
       const trim = TRIMS[t.p.trim % TRIMS.length];
       if (t.y - y > 4) this.fxg.lineStyle(1, trim, 0.5).lineBetween(t.x, y + 1, t.x, t.y + 4);
       if (s.leader === t.p.id) drawLeaderChevrons(this.fxg, t.x, y - TAG_H + 2, trim, s.frame);
-      // guard-break glyph / cracked shield sit just above this fighter's tag (and its leader chevrons)
-      const gy = Math.max(18, y - TAG_H - (s.leader === t.p.id ? 30 : 16));
-      drawTells(this.fxg, t.p, trim, t.x, gy);
-      this.hint(t.p, t.x, gy);
+      // guard meter pips / broken-guard shield sit just above this fighter's tag (and its leader chevrons)
+      drawGuardMeter(this.fxg, t.p, trim, t.x, Math.max(14, y - TAG_H - (s.leader === t.p.id ? 26 : 10)));
     }
     for (const [id, l] of this.labels) if (!seen.has(id)) {
       l.destroy();
       this.labels.delete(id);
     }
-    for (const [id, h] of this.hints) if (!seen.has(id) || !tellOn(s.players.find((q) => q.id === id)!)) h.setVisible(false);
 
     this.duelists.endFrame(s);
 
     this.fx = this.fx.filter((f) => f.t++ < f.life);
     for (const f of this.fx) drawFx(this.fxg, f);
-  }
-
-  /** First-matches hint over an opponent's guard-break glyph: what beats it. */
-  private hint(p: Player, x: number, gy: number) {
-    if (!this.gbHint || p.id === this.myId || !tellOn(p)) return;
-    let h = this.hints.get(p.id);
-    if (!h) {
-      h = this.add.text(0, 0, '', { fontFamily: 'Rajdhani, system-ui, sans-serif', fontSize: '15px', color: '#ffffff', fontStyle: '600' });
-      h.setOrigin(0.5, 1).setStroke('#05060a', 4).setDepth(21);
-      this.hints.set(p.id, h);
-    }
-    h.setText(`Tap ${this.shieldKey} to parry or dodge`);
-    h.setPosition(Math.max(90, Math.min(VIEW_W - 90, x)), Math.max(18, gy - 20)).setVisible(true);
   }
 
   private label(p: Player) {
@@ -317,8 +294,6 @@ function rig(p: Player, frame: number): Pose {
   const width = p.arch === 'brawler' ? 15 : p.arch === 'skirmisher' ? 10 : 12;
   let crouch = 0;
   if (p.mode === 'jumpsquat' || p.mode === 'landing') crouch = 8;
-  const coil = tellU(p); // guard-break windup: sink low and draw the arm far back
-  crouch += 10 * coil;
   if (p.mode === 'idle' && p.btn & 8) crouch = 10;
   const hip = { x, y: y - 30 + crouch };
   const chest = { x: x + f * 2, y: y - 52 + crouch };
@@ -352,7 +327,7 @@ function rig(p: Player, frame: number): Pose {
       const len = Math.hypot(dx, dy) || 1;
       const reach = Math.min(len, 44);
       const strike = { x: shoulder.x + (dx / len) * reach, y: shoulder.y + (dy / len) * reach };
-      const wind = coil > 0 ? { x: shoulder.x - f * 24, y: shoulder.y - 12 } : { x: shoulder.x - f * 14, y: shoulder.y + 6 };
+      const wind = { x: shoulder.x - f * 14, y: shoulder.y + 6 };
       const fr = p.moveFrame;
       if (fr <= p.mvStartup) handF = lp(handF, wind, fr / Math.max(1, p.mvStartup));
       else if (fr <= p.mvStartup + p.mvActive) handF = strike;
@@ -389,12 +364,9 @@ function drawFighter(g: Phaser.GameObjects.Graphics, p: Player, trim: number, fr
   const f = p.facing;
   let alpha = 1;
   if (p.invuln > 0) alpha = frame % 6 < 3 ? 0.35 : 0.75;
-  const stunned = p.mode === 'hitstun' || p.mode === 'stunned';
-  // guard broken: the neon goes dark for the stagger, relighting briefly every 8 frames
-  const seam = p.mode === 'shieldbreak' ? (frame % 8 < 6 ? mixColor(trim, 0x000000, 0.72) : trim) : stunned && frame % 4 < 2 ? WHITE : trim;
-  // guard-break windup: the striking arm and blade charge from trim to white
-  const u = tellU(p);
-  const charged = u > 0 ? mixColor(seam, WHITE, 0.15 + 0.85 * u * u) : seam;
+  const stunned = p.mode === 'hitstun' || p.mode === 'stunned' || p.mode === 'shieldbreak';
+  // broken guard: the neon goes dark for the whole break, relighting briefly every 8 frames
+  const seam = p.guardBroken > 0 && frame % 8 < 6 ? mixColor(trim, 0x000000, 0.72) : stunned && frame % 4 < 2 ? WHITE : trim;
 
   // Back limbs first.
   limb(g, pose.hip, pose.kneeB, pose.footB, seam, alpha * 0.8);
@@ -434,7 +406,7 @@ function drawFighter(g: Phaser.GameObjects.Graphics, p: Player, trim: number, fr
 
   // Front limbs.
   limb(g, pose.hip, pose.kneeF, pose.footF, seam, alpha);
-  limb(g, pose.shoulder, pose.elbowF, pose.handF, charged, alpha);
+  limb(g, pose.shoulder, pose.elbowF, pose.handF, seam, alpha);
 
   // Hard-light smear behind the striking hand.
   if (trail.length > 1) {
@@ -448,7 +420,7 @@ function drawFighter(g: Phaser.GameObjects.Graphics, p: Player, trim: number, fr
     const dx = pose.handF.x - pose.shoulder.x;
     const dy = pose.handF.y - pose.shoulder.y;
     const ang = p.mode === 'attack' || p.mode === 'dash' ? Math.atan2(dy, dx) : f > 0 ? -1.0 : Math.PI + 1.0;
-    drawSword(g, pose.handF.x, pose.handF.y, ang, activeHit(p) ? WHITE : charged, 50, true);
+    drawSword(g, pose.handF.x, pose.handF.y, ang, activeHit(p) ? WHITE : trim, 50, true);
   }
   drawOverlays(g, p, trim, true);
 }
@@ -494,11 +466,9 @@ function drawSword(g: Phaser.GameObjects.Graphics, x: number, y: number, ang: nu
   if (!inHand) g.lineStyle(10, edge, 0.15).lineBetween(x1, y1, x2, y2);
 }
 
-// ---------------------------------------------------------------- guard-break tells
+// ---------------------------------------------------------------- guard meter
 
 const DARK = 0x0a0e14;
-
-
 
 function mixColor(a: number, b: number, t: number): number {
   const ch = (sh: number) => Math.round(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t) << sh;
@@ -506,42 +476,27 @@ function mixColor(a: number, b: number, t: number): number {
 }
 
 /**
- * Guard-break tells, drawn on the fighters (never the HUD):
- * - the unblockable glyph: a white hard-light diamond with a crack through it, outlined in the attacker's trim.
- *   It snaps in large and settles (4f), pulses once just past halfway, and shatters on the hit frame;
- * - a cracked shield in the defender's trim over a broken guard, for the stagger.
+ * Guard meter, drawn on the fighter (never the HUD): three small diamonds over the tag, shown only once one is
+ * filled (filled = white, the danger colour; empty = trim outline). While the guard is broken, a cracked shield
+ * in the fighter's trim takes their place, fading out over the last 8 frames.
  */
-function drawTells(g: Phaser.GameObjects.Graphics, p: Player, trim: number, x: number, y: number) {
-  if (tellOn(p)) {
-    const u = tellU(p);
-    const snap = Math.min(1, p.moveFrame / 4);
-    const pulse = u > 0.55 && u < 0.8 ? Math.sin(((u - 0.55) / 0.25) * Math.PI) : 0;
-    const k = 1.35 - 0.35 * snap + 0.18 * pulse;
-    const R = 15 * k, w = 11 * k;
-    const pts = [{ x, y: y - R }, { x: x + w, y }, { x, y: y + R }, { x: x - w, y }];
-    g.fillStyle(WHITE, snap).fillPoints(pts, true);
-    g.lineStyle(2.2, trim, snap).strokePoints(pts, true);
-    g.lineStyle(2.4 * k, DARK, snap).strokePoints([{ x: x + 3 * k, y: y - R + 2 * k }, { x: x - 2.5 * k, y: y - 3 * k }, { x: x + 3 * k, y: y + 2 * k }, { x: x - 2 * k, y: y + R - 2 * k }], false);
-    if (pulse > 0) g.lineStyle(2, trim, 0.8 * pulse).strokeCircle(x, y, 16 + 14 * ((u - 0.55) / 0.25));
-  } else if (p.mode === 'attack' && p.gbreak && p.moveFrame <= p.mvStartup + 8) {
-    // shatter: six white shards on fixed paths (deterministic, so every client sees the same burst)
-    const t = (p.moveFrame - p.mvStartup) / 8;
-    const out = 1 - (1 - t) * (1 - t);
-    g.fillStyle(WHITE, 1 - t);
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + 0.4;
-      const d = 4 + out * 28;
-      const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d * 0.8;
-      const sz = 5 * (1 - t * 0.6), r = a + t * 2;
-      g.fillTriangle(px + Math.cos(r) * sz, py + Math.sin(r) * sz, px + Math.cos(r + 2.3) * sz * 0.6, py + Math.sin(r + 2.3) * sz * 0.6, px + Math.cos(r + 3.9) * sz * 0.7, py + Math.sin(r + 3.9) * sz * 0.7);
-    }
-  }
-  if (p.mode === 'shieldbreak') {
-    const a = Math.min(1, p.timer / 8); // fades over the last 8 frames
-    const pts = [{ x: x - 10, y: y - 11 }, { x: x + 10, y: y - 11 }, { x: x + 10, y: y + 1 }, { x: x + 7, y: y + 8 }, { x, y: y + 14 }, { x: x - 7, y: y + 8 }, { x: x - 10, y: y + 1 }];
+function drawGuardMeter(g: Phaser.GameObjects.Graphics, p: Player, trim: number, x: number, y: number) {
+  if (p.guardBroken > 0) {
+    const a = Math.min(1, p.guardBroken / 8);
+    y -= 6; // the shield is taller than the pips: keep it clear of the tag
+    const pts = [{ x: x - 9, y: y - 10 }, { x: x + 9, y: y - 10 }, { x: x + 9, y }, { x: x + 6, y: y + 7 }, { x, y: y + 12 }, { x: x - 6, y: y + 7 }, { x: x - 9, y }];
     g.fillStyle(DARK, 0.85 * a).fillPoints(pts, true);
     g.lineStyle(2.4, trim, a).strokePoints(pts, true);
-    g.lineStyle(4, DARK, a).strokePoints([{ x: x + 2, y: y - 14 }, { x: x - 3.5, y: y - 3 }, { x: x + 3.5, y: y + 3 }, { x: x - 1, y: y + 17 }], false);
+    g.lineStyle(3.5, DARK, a).strokePoints([{ x: x + 2, y: y - 13 }, { x: x - 3, y: y - 3 }, { x: x + 3, y: y + 2 }, { x: x - 1, y: y + 15 }], false);
+    return;
+  }
+  if (p.guardPips <= 0) return;
+  for (let i = 0; i < GUARD_PIPS; i++) {
+    const cx = x + (i - (GUARD_PIPS - 1) / 2) * 13;
+    const pts = [{ x: cx, y: y - 5 }, { x: cx + 4.5, y }, { x: cx, y: y + 5 }, { x: cx - 4.5, y }];
+    if (i < p.guardPips) g.fillStyle(WHITE, 1).fillPoints(pts, true);
+    else g.fillStyle(DARK, 0.85).fillPoints(pts, true);
+    g.lineStyle(1.6, trim, 1).strokePoints(pts, true);
   }
 }
 

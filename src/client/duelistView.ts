@@ -18,7 +18,6 @@ import { Locomotion, LocoTuning, follow } from '../rig/locomotion';
 import { loadRigTextures, PhaserRig } from '../rig/phaserRig';
 import { DUELIST_CLIPS, DUELIST_RIG } from '../fighters/duelist';
 import { duelistNode } from '../shared/duelistTree';
-import { tellU } from './tells';
 
 /** Render scale: the rig's 196-unit body drawn a little taller than the 70 px hurtbox (helmet and stance). */
 export const RIG_SCALE = (PLAYER_H / DUELIST_RIG.hurtbox.h) * 1.1;
@@ -121,7 +120,7 @@ class DuelistView {
   private lowDeflect = false; // the last deflect was low, so the riposte rips upward
   private tilt = { x: 0, v: 0 };
   private bladeAlpha = -1;
-  private dark = false; // guard broken: the rig's neon is dimmed
+  private dark = false; // broken guard: the rig's neon is dimmed
   private stepPhase = 0; // stride phase of the legs stepping under a light swung on the move
   private stepW = 0; // how much the stepping legs show (follows ground speed)
   private stepU = 0; // ground speed as a share of a light's top speed
@@ -303,8 +302,7 @@ class DuelistView {
     this.rig.tick(clipDt, ctx);
 
     // Hard-light blade: a faint projection unarmed, solid once the sword pickup is held.
-    // A guard-break windup charges it to full brightness either way: the tell must read.
-    const ba = p.weapon === 'sword' || tellU(p) > 0 ? 1 : 0.38;
+    const ba = p.weapon === 'sword' ? 1 : 0.38;
     if (ba !== this.bladeAlpha) {
       this.bladeAlpha = ba;
       for (const o of this.rig.list) {
@@ -312,16 +310,16 @@ class DuelistView {
         if (/\.(katana|blade)(\.hot)?$/.test(key)) (o as Phaser.GameObjects.Image).setAlpha(ba);
       }
     }
-    // Guard-break windup: the blade charges from trim to white, hilt to tip (eased so it races in at the end).
-    const u = tellU(p);
-    this.rig.charge = u > 0 ? 0.15 + 0.85 * u * u : 0;
-    // Guard broken: the neon goes dark for the stagger, relighting briefly every 8 frames, so everyone sees who's open.
-    const dark = p.mode === 'shieldbreak' && s.frame % 8 < 6;
+    // Broken guard: the neon goes dark for the whole break, relighting briefly every 8 frames, so everyone sees who's open.
+    const dark = p.guardBroken > 0 && s.frame % 8 < 6;
     if (dark !== this.dark) {
       this.dark = dark;
       for (const o of this.rig.list) {
         const img = o as Phaser.GameObjects.Image;
-        if (img.setTint) dark ? img.setTint(0x4a4a4a) : img.clearTint();
+        if (img.setTint) {
+          if (dark) img.setTint(0x4a4a4a);
+          else img.clearTint();
+        }
       }
     }
     this.rig.setAlpha(p.invuln > 0 ? (s.frame % 6 < 3 ? 0.35 : 0.75) : 1);
