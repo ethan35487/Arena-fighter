@@ -13,7 +13,7 @@ import type { GameState, Player } from '../shared/sim';
 import { moveByName } from '../shared/moves';
 import { B } from '../shared/input';
 import { PLAYER_H } from '../shared/stage';
-import { ClipDef, RigDef, mix } from '../rig/core';
+import { ClipDef, Pose, RigDef, mix } from '../rig/core';
 import { Locomotion, LocoTuning, follow } from '../rig/locomotion';
 import { loadRigTextures, PhaserRig } from '../rig/phaserRig';
 import { DUELIST_CLIPS, DUELIST_RIG } from '../fighters/duelist';
@@ -28,6 +28,10 @@ const GAME_TUNING: LocoTuning = { runSpeed: 420, stride: [16, 50], stance: [0.5,
 
 const F = 1 / 60;
 const SIM_DASH_FRAMES = 11; // sim.ts DASH_FRAMES
+/** Light-input clips: the sim lets these move at up to 70% of run speed (sim.ts LIGHT_MOVE), so the legs step under them. */
+const LIGHT_CLIPS = new Set(['l1', 'l2', 'l3', 'hl', 'lhl', 'hll', 'hhl']);
+const LIGHT_TOP = 420 * 0.7; // px/s
+const STEP_STANCE = 0.62; // share of the stride cycle a foot is planted
 
 const rigs = new Map<string, { rig: RigDef; ready: boolean }>();
 
@@ -116,13 +120,41 @@ class DuelistView {
   private lowDeflect = false; // the last deflect was low, so the riposte rips upward
   private tilt = { x: 0, v: 0 };
   private bladeAlpha = -1;
+  private stepPhase = 0; // stride phase of the legs stepping under a light swung on the move
+  private stepW = 0; // how much the stepping legs show (follows ground speed)
+  private stepU = 0; // ground speed as a share of a light's top speed
   seenAt = 0;
 
   constructor(scene: Phaser.Scene, rig: RigDef, readonly trim: number, p: Player) {
     this.rig = new PhaserRig(scene, p.x, p.y, rig, DUELIST_CLIPS, { scale: RIG_SCALE, res: 1 });
     this.rig.setDepth(5);
     this.rig.player.play('move');
+    this.rig.player.layer = (pose, clip) => this.stepLegs(pose, clip);
     this.loco.reset(p.facing, p.grounded);
+  }
+
+  /** Legs step under a light swung on the move (the sim keeps up to 70% of run speed), so the feet don't skate. */
+  private stepLegs(pose: Pose, clip: string): Pose {
+    if (this.stepW < 0.01 || !LIGHT_CLIPS.has(clip)) return pose;
+    const w = this.stepW;
+    const A = 8 + 12 * this.stepU; // half stride, rig units
+    const lift = (6 + 10 * this.stepU) * w;
+    const foot = (q: number) => {
+      if (q < STEP_STANCE) return { x: A - 2 * A * (q / STEP_STANCE), y: 0, rot: 0 };
+      const u = (q - STEP_STANCE) / (1 - STEP_STANCE);
+      return { x: -A + 2 * A * u * u * (3 - 2 * u), y: -lift * Math.sin(Math.PI * u), rot: -18 * Math.sin(Math.PI * u) };
+    };
+    const ik = { ...pose.ik };
+    const world = { ...pose.world };
+    const legs: [string, string, number][] = [['leg_f', 'foot_f', this.stepPhase], ['leg_b', 'foot_b', (this.stepPhase + 0.5) % 1]];
+    for (const [leg, ft, q] of legs) {
+      const tg = ik[leg];
+      if (!tg || tg.x === undefined || tg.y === undefined) continue;
+      const f = foot(q);
+      ik[leg] = { ...tg, x: tg.x + f.x * w, y: tg.y + f.y };
+      if (world[ft] !== undefined) world[ft] = world[ft] + f.rot * w;
+    }
+    return { ...pose, ik, world };
   }
 
   /** Played when this player lands a parry. Movement input cancels it. A strike met below the
@@ -171,6 +203,16 @@ class DuelistView {
     const vx = p.vx * 60;
     const vy = p.vy * 60;
     const loco = this.loco.update({ vx, vy, grounded: p.grounded, facing: p.facing, inputDir, dt, scale: RIG_SCALE, fastFall: p.fastFall });
+    {
+      // stepping legs under a light on the move: phase advances with distance (backwards when backing off)
+      const moving = p.mode === 'attack' && p.grounded && LIGHT_CLIPS.has(rp.clip);
+      const v = vx * p.facing;
+      this.stepU = Math.min(1, Math.abs(v) / LIGHT_TOP);
+      const A = 8 + 12 * this.stepU;
+      if (moving) this.stepPhase = (((this.stepPhase + (v * dt / RIG_SCALE) * STEP_STANCE / (2 * A)) % 1) + 1) % 1;
+      const target = moving ? Math.min(1, Math.max(0, (Math.abs(v) - 40) / 120)) : 0;
+      this.stepW += (target - this.stepW) * Math.min(1, dt * 14);
+    }
 
     // ---- pick the clip for the sim state
     let clipDt = dt;
