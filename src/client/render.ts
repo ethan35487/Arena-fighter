@@ -425,8 +425,14 @@ function drawOverlays(g: Phaser.GameObjects.Graphics, p: Player, trim: number, s
 
   if (p.flash > 0) g.lineStyle(3, WHITE, p.flash / 10).strokeCircle(p.x, p.y - PLAYER_H / 2, 44);
 
-  // Shield bubble: shrinks as it drains.
-  if (p.mode === 'shield' || p.mode === 'shieldstun') {
+  // Tapped parry: a white arc on the side it covers, while the window is live.
+  if (p.mode === 'parry') {
+    const a0 = p.facing === 1 ? -Math.PI / 2 : Math.PI / 2;
+    g.lineStyle(3, WHITE, 0.9).beginPath().arc(p.x, p.y - PLAYER_H / 2, 34, a0, a0 + Math.PI, p.facing !== 1).strokePath();
+  }
+
+  // Shield bubble: shrinks as it drains. Only once L is clearly held (a tap never flashes it).
+  if ((p.mode === 'shield' && p.timer >= 4) || p.mode === 'shieldstun') {
     const r = 22 + 26 * (p.shieldHp / 100);
     g.fillStyle(trim, 0.18).fillCircle(p.x, p.y - PLAYER_H / 2, r);
     g.lineStyle(2, trim, 0.9).strokeCircle(p.x, p.y - PLAYER_H / 2, r);

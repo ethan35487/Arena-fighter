@@ -176,7 +176,9 @@ class DuelistView {
     let clipDt = dt;
     let tiltTarget = 0;
     const entered = p.mode !== L0.mode;
-    if (this.deflectFrames > 0 && ((p.mode !== 'idle' && p.mode !== 'air') || inputDir !== 0 || p.btn & (B.JUMP | B.UP))) this.deflectFrames = 0;
+    // (a late parry keeps you in guard or in your tapped parry, so those modes let the deflect play out too)
+    const deflectOk = p.mode === 'idle' || p.mode === 'air' || p.mode === 'shield' || p.mode === 'parry';
+    if (this.deflectFrames > 0 && (!deflectOk || inputDir !== 0 || p.btn & (B.JUMP | B.UP))) this.deflectFrames = 0;
 
     switch (p.mode) {
       case 'attack': {
@@ -203,12 +205,22 @@ class DuelistView {
         if (clip === 'airDash' && p.dashY !== 0) tiltTarget = Math.atan2(p.dashY, Math.abs(p.dashX));
         break;
       }
-      case 'shield': {
-        // Tap = parry pose for the parry window, hold = guard.
-        const clip = s.frame - p.shieldPressFrame < 10 ? 'parry' : 'guard';
-        if (rp.clip !== clip) this.play(clip);
+      case 'shield':
+      case 'parry':
+        if (this.deflectFrames > 0) {
+          if (!frozen) this.deflectFrames--;
+          break;
+        }
+        if (p.mode === 'parry') {
+          // Tapped L (let go inside the window): the parry flick, caught up to the frames since the press
+          // so the white blade lines up with the sim's window. Its whiff pose plays on into the recovery.
+          if (rp.clip !== 'parry') this.play('parry', true, Math.min(s.frame - p.shieldPressFrame, 12) / 60);
+          break;
+        }
+        // Holding L is a guard from the first frame. The parry window is live underneath it, so a
+        // well-timed hold still deflects, but it only looks like a parry if it actually parries.
+        if (rp.clip !== 'guard') this.play('guard');
         break;
-      }
       case 'shieldstun':
         if (entered) this.play('blockstun');
         break;
@@ -231,6 +243,8 @@ class DuelistView {
       default: // idle, air, jumpsquat, landing
         if (this.deflectFrames > 0) {
           if (!frozen) this.deflectFrames--;
+        } else if (rp.clip === 'parry' && p.mode === 'landing' && rp.time < DUELIST_CLIPS.parry.duration) {
+          // a tapped parry that found nothing: let the off-balance whiff pose finish
         } else if (rp.clip !== 'move') rp.play('move');
     }
 

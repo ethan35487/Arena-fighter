@@ -17,6 +17,8 @@ export const ARCHETYPES: Arch[] = ['duelist', 'brawler', 'skirmisher', 'warden']
 export type Mode =
   | 'idle' | 'air' | 'jumpsquat' | 'attack' | 'dash' | 'landing'
   | 'hitstun' | 'shield' | 'shieldstun' | 'shieldbreak' | 'stunned' | 'clash'
+  /** A tapped parry: L was let go inside the parry window. Unguarded, the window runs out, then a whiff. */
+  | 'parry'
   | 'dead' | 'out';
 
 export interface Player {
@@ -382,16 +384,23 @@ function updatePlayer(s: GameState, p: Player) {
     case 'attack':
       updateAttack(s, p);
       break;
+    case 'parry':
+      // Tap: the parry window stays live after L comes up (no guard behind it), then the whiff recovery.
+      p.vx *= 0.7;
+      integrate(s, p);
+      if (s.frame - p.shieldPressFrame > parryWindow(p)) endGuard(s, p);
+      break;
     case 'shield':
       if (!held(p, B.SHIELD)) {
-        // A tapped parry that met nothing, within a second of the previous parry press: mashing. Long recovery.
-        const whiff = !p.shieldContact && s.frame - p.shieldPressFrame <= PARRY_TAP;
-        if (whiff && p.shieldPressFrame - p.parryPrev <= MASH_WINDOW) {
-          setMode(p, 'landing', MASH_RECOVERY);
-          s.events.push({ k: 'mash', v: p.id });
-        } else setMode(p, 'landing', 5);
+        // Let go inside the parry window: a tap. The window keeps running as a parry, the guard drops.
+        if (!p.shieldContact && s.frame - p.shieldPressFrame < parryWindow(p)) {
+          setMode(p, 'parry', 0);
+          break;
+        }
+        endGuard(s, p);
         break;
       }
+      p.timer++; // frames held: the client shows the guard bubble once it's clearly a hold
       p.shieldHp -= SHIELD_DRAIN;
       if (p.shieldHp <= 0) {
         shieldBreak(s, p);
@@ -426,6 +435,19 @@ function updatePlayer(s: GameState, p: Player) {
       }
       break;
   }
+}
+
+function parryWindow(p: Player) {
+  return Math.max(2, (p.arch === 'warden' ? WARDEN_PARRY_WINDOW : p.arch === 'duelist' ? DUELIST_PARRY_WINDOW : PARRY_WINDOW) + modsOf(p).parryWindowAdd);
+}
+
+/** Guard or tapped parry ends. A tap that met nothing, within a second of the previous parry press, is mashing: long recovery. */
+function endGuard(s: GameState, p: Player) {
+  const whiff = !p.shieldContact && s.frame - p.shieldPressFrame <= PARRY_TAP;
+  if (whiff && p.shieldPressFrame - p.parryPrev <= MASH_WINDOW) {
+    setMode(p, 'landing', MASH_RECOVERY);
+    s.events.push({ k: 'mash', v: p.id });
+  } else setMode(p, 'landing', 5);
 }
 
 function setMode(p: Player, mode: Mode, timer: number) {
@@ -922,9 +944,9 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   const cx = (vic.x + (att ? att.x : vic.x)) / 2;
   const cy = vic.y - PLAYER_H / 2;
 
-  if (vic.mode === 'shield' || vic.mode === 'shieldstun') {
-    const window = Math.max(2, (vic.arch === 'warden' ? WARDEN_PARRY_WINDOW : vic.arch === 'duelist' ? DUELIST_PARRY_WINDOW : PARRY_WINDOW) + modsOf(vic).parryWindowAdd);
-    if (vic.mode === 'shield' && s.frame - vic.shieldPressFrame <= window) {
+  const inParry = (vic.mode === 'shield' || vic.mode === 'parry') && s.frame - vic.shieldPressFrame <= parryWindow(vic);
+  if (vic.mode === 'shield' || vic.mode === 'shieldstun' || inParry) {
+    if (inParry) {
       // Melee parries report where the blade met the body (the hitbox centre, clamped to the
       // hurtbox), so the clash flash sits there and the rig can pick a low or high deflect.
       let py = cy;
