@@ -118,4 +118,12 @@ test('a block does not fill the meter, only a parry does', () => {
   assert.equal(a.guardPips, 0);
 });
 
+test('a full guard held with nothing hitting it lasts 4.5 s, then breaks', () => {
+  const { s, b } = duel();
+  b.x = P(s, 1).x + 300;
+  let f = 0;
+  while (b.mode !== 'shieldbreak' && f < 400) { step(s, { 1: 0, 2: B.SHIELD }); f++; }
+  assert.ok(f >= 268 && f <= 274, `broke after ${f} frames`);
+});
+
 console.log(`guard meter: ${passed} passed`);
