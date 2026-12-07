@@ -99,6 +99,9 @@ export interface Player {
   shieldContact: boolean;
   /** Duelist heavy out of a run: px of carried momentum still to spend as a lunge over the strike. */
   lunge: number;
+  /** The current move is a guard-break Heavy (a grounded side Heavy started from neutral, not a link):
+   *  it can't be blocked, only parried, and clients show its tells (glyph, charging blade, coil). */
+  gbreak: boolean;
 }
 
 export interface Item {
@@ -121,7 +124,8 @@ export type GameEvent =
   /** A parry whiffed within a second of the last one: the long recovery. */
   | { k: 'mash'; v: number }
   | { k: 'armor'; a: number; v: number; x: number; y: number }
-  | { k: 'shieldbreak'; v: number; x: number; y: number }
+  /** A guard broke. heavy: a guard-break Heavy did it (a: the attacker); otherwise the shield ran dry. */
+  | { k: 'shieldbreak'; v: number; x: number; y: number; a?: number; heavy?: boolean }
   | { k: 'kill'; killer: number; victim: number; x: number; y: number; lifeGained: boolean }
   | { k: 'selfdestruct'; victim: number; x: number; y: number }
   | { k: 'eliminated'; id: number }
@@ -206,7 +210,13 @@ const CLASH_STOP = 6;
 const CLASH_PUSH = 4;
 const DISARM_STUN = 18; // Duelist 'Disarm' riposte: their sword goes flying, but the stun is short
 const DUELIST_FINISHER_CHAIN = 2; // lights already chained before the finisher comes out
-const SHIELDBREAK_STUN = 150;
+const SHIELDBREAK_STUN = 150; // the shield ran dry
+// Guard-break Heavy (Ethan, 2026-12-07): unblockable but parryable. Frame data of the Heavy itself is unchanged.
+const GUARD_BREAK_STUN = 42; // defender's stagger after a guard-break Heavy (the rig's guardBreak StaggerEnd)
+const GUARD_BREAK_STOP = 8; // heavy hit-stop on both
+const GUARD_BREAK_PUSH = 4;
+const BREAK_PARRY_STUN = 48;
+const GUARD_BREAK_MIN_STARTUP = 16; // the tell must be reactable: the Duelist's neutral Heavy is f20 // perfect parry on a guard-break Heavy: longer stagger than PARRY_STUN
 const CANCEL_WINDOW = 6;
 const DUELIST_CANCEL_WINDOW = 12;
 const BRAWLER_ARMOR = 8;
@@ -238,7 +248,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       weapon: null, combo: 0, comboTimer: 0,
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
-      riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, lunge: 0,
+      riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, lunge: 0, gbreak: false,
     };
   });
   return {
@@ -435,7 +445,7 @@ function updatePlayer(s: GameState, p: Player) {
       else p.vx *= p.grounded ? 0.82 : 0.95;
       integrate(s, p, true, p.mode === 'hitstun' ? MAX_FALL_HITSTUN : MAX_FALL);
       if (p.timer <= 0) {
-        if (p.mode === 'shieldbreak') p.shieldHp = 40;
+        if (p.mode === 'shieldbreak') p.shieldHp = Math.max(p.shieldHp, 40);
         p.mode = p.grounded ? 'idle' : 'air';
         p.move = null;
       }
@@ -676,6 +686,8 @@ function startMove(s: GameState, p: Player, mv: Move) {
   // Brawler + Sword, Greatsword Grip: heavy swings are slower.
   if (p.arch === 'brawler' && p.weapon === 'sword' && mv.tier === 2) startup += 4;
   if (mv.tier === 2) startup += modsOf(p).heavyStartupAdd; // Iron Frame
+  // Guard break: a grounded side Heavy from neutral (not a link or cancel), with a windup long enough to react to.
+  p.gbreak = base === 'sideHeavy' && mv.tier === 2 && p.grounded && p.mode !== 'attack' && startup >= GUARD_BREAK_MIN_STARTUP;
   p.mode = 'attack';
   p.move = mv.name;
   p.moveFrame = 0;
@@ -842,6 +854,23 @@ function updateAttack(s: GameState, p: Player) {
   }
 }
 
+/** The swing landing now is a guard-break Heavy (its own live hitbox, not a thrown weapon). */
+function isGuardBreak(att: Player, mv: Move) {
+  return att.mode === 'attack' && att.gbreak && activeHit(att) === mv;
+}
+
+/** A guard-break Heavy meets a guard: no damage, but the guard shatters and the defender staggers, open to a punish. */
+function guardBreak(s: GameState, att: Player, vic: Player, dir: number, x: number, y: number) {
+  setMode(vic, 'shieldbreak', GUARD_BREAK_STUN);
+  vic.vx = dir * GUARD_BREAK_PUSH;
+  vic.shieldContact = true;
+  vic.riposte = 0;
+  att.hitstop = Math.max(att.hitstop, GUARD_BREAK_STOP);
+  vic.hitstop = Math.max(vic.hitstop, GUARD_BREAK_STOP);
+  att.moveHit = true;
+  s.events.push({ k: 'shieldbreak', v: vic.id, x, y, a: att.id, heavy: true });
+}
+
 function shieldBreak(s: GameState, p: Player) {
   setMode(p, 'shieldbreak', SHIELDBREAK_STUN);
   p.shieldHp = 0;
@@ -1002,8 +1031,12 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
         const hb = hitboxRect(att, mv);
         py = Math.min(vic.y, Math.max(vic.y - PLAYER_H, (hb.y1 + hb.y2) / 2));
       }
-      parry(s, vic, att, cx, py, s.frame - vic.shieldPressFrame <= PERFECT_PARRY);
+      parry(s, vic, att, cx, py, s.frame - vic.shieldPressFrame <= PERFECT_PARRY, !!att && isGuardBreak(att, mv));
       return 'parry';
+    }
+    if (att && isGuardBreak(att, mv)) {
+      guardBreak(s, att, vic, dir, cx, cy);
+      return 'block';
     }
     vic.shieldContact = true;
     vic.shieldHp -= att ? moveShieldDmg(att, mv) : mv.dmg * 1.4;
@@ -1113,7 +1146,7 @@ function shieldMax(p: Player) {
  * stagger and the parrier a riposte window. Late: a deflect only, a short stagger and a push, and the
  * parrier stays in guard, so neither side gets a free hit. Either way only the attacker staggers.
  */
-function parry(s: GameState, vic: Player, att: Player | null, x: number, y: number, perfect: boolean) {
+function parry(s: GameState, vic: Player, att: Player | null, x: number, y: number, perfect: boolean, breaker = false) {
   s.events.push({ k: 'parry', a: att ? att.id : -1, v: vic.id, x, y, perfect });
   vic.flash = perfect ? 10 : 6;
   vic.invuln = Math.max(vic.invuln, 4);
@@ -1145,7 +1178,7 @@ function parry(s: GameState, vic: Player, att: Player | null, x: number, y: numb
     vic.hitIds = [att.id];
     return;
   }
-  let stun = PARRY_STUN;
+  let stun = breaker ? BREAK_PARRY_STUN : PARRY_STUN; // reading a guard break is the big payoff
   if (vic.arch === 'duelist' && vic.variants.riposte === 'disarm' && att.weapon) {
     // Disarm: their sword flies away from you; trade most of the punish window for it.
     const away = att.x >= vic.x ? 1 : -1;

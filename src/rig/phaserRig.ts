@@ -62,7 +62,12 @@ export class PhaserRig extends Phaser.GameObjects.Container {
   facing: 1 | -1 = 1;
   rigScale: number;
   showHitbox = false;
-  private images: { id: string; z: number; img: Phaser.GameObjects.Image; hot?: Phaser.GameObjects.Image }[] = [];
+  /**
+   * 0..1: the hot (white) look charging along the weapon from hilt to tip while it is not live yet
+   * (guard-break windup tell). 0 = off. The live window (FrameState.hot) always shows the whole hot part.
+   */
+  charge = 0;
+  private images: { id: string; z: number; w: number; img: Phaser.GameObjects.Image; hot?: Phaser.GameObjects.Image }[] = [];
   private res: number;
   private orderSig = '';
   private trailGfx: Phaser.GameObjects.Graphics;
@@ -93,7 +98,7 @@ export class PhaserRig extends Phaser.GameObjects.Container {
       const oy = (0 - (by - PAD)) / h;
       const mk = (hot: boolean) =>
         scene.add.image(0, 0, partTextureKey(rig, b.id, hot)).setOrigin(ox, oy).setScale(1 / res);
-      const entry = { id: b.id, z: b.z ?? 0, img: mk(false), hot: rig.parts[b.part!].hot ? mk(true) : undefined };
+      const entry = { id: b.id, z: b.z ?? 0, w: bw, img: mk(false), hot: rig.parts[b.part!].hot ? mk(true) : undefined };
       if (entry.hot) entry.hot.setVisible(false).setBlendMode(Phaser.BlendModes.SCREEN);
       if (b.id === rig.trail?.bone) this.add(this.trailGfx); // smear sits just under the weapon
       this.add(entry.img);
@@ -117,8 +122,12 @@ export class PhaserRig extends Phaser.GameObjects.Container {
       e.img.setPosition(w.x, w.y).setRotation(r).setScale(sx, 1 / this.res);
       e.hot?.setScale(sx, 1 / this.res);
       if (e.hot) {
-        e.hot.setPosition(w.x, w.y).setRotation(r).setVisible(s.hot);
+        const charging = !s.hot && this.charge > 0.01;
+        e.hot.setPosition(w.x, w.y).setRotation(r).setVisible(s.hot || charging);
         e.img.setVisible(!s.hot);
+        // charging: crop the hot texture from its hilt end (texture x grows along the part's +x)
+        if (charging) e.hot.setCrop(0, 0, (PAD + this.charge * e.w) * this.res, e.hot.frame.realHeight);
+        else if (e.hot.isCropped) e.hot.setCrop();
       }
     }
     // per-pose draw order (sword arm passing behind the body)
