@@ -148,7 +148,12 @@ function tapParry(s: GameState, id: number) {
   step(s, { [id]: B.SHIELD });
   step(s, { [id]: 0 });
   const p = P(s, id);
-  return { lag: p.mode === 'landing' ? p.timer : 0, mash: s.events.some((e) => e.k === 'mash') };
+  let mash = false;
+  for (let i = 0; i < 30 && p.mode === 'parry'; i++) {
+    step(s, { [id]: 0 });
+    mash ||= s.events.some((e) => e.k === 'mash');
+  }
+  return { lag: p.mode === 'landing' ? p.timer : 0, mash };
 }
 
 test('anti-mash: a whiffed parry within 1 s of the last press recovers in 21 frames instead of 5', () => {
@@ -178,6 +183,42 @@ test('holding guard is not a whiffed parry', () => {
   run(s, 40, { 1: B.SHIELD }); // a held guard
   step(s, { 1: 0 });
   assert.equal(P(s, 1).timer, 5);
+});
+
+test('tap vs hold: a held L is a guard from the first frame, a tapped L is a parry that keeps its window', () => {
+  const { s, a } = duel();
+  step(s, { 1: B.SHIELD });
+  assert.equal(a.mode, 'shield');
+  run(s, 3, { 1: B.SHIELD });
+  assert.equal(a.mode, 'shield', 'still guarding while held');
+  step(s, { 1: 0 });
+  assert.equal(a.mode, 'parry', 'let go inside the window: a tapped parry');
+});
+
+test('a tapped parry (released on the next frame) still parries a hit inside its window', () => {
+  const { s, a, b } = duel();
+  b.x = a.x + 45;
+  a.facing = 1;
+  b.facing = -1;
+  step(s, { 1: B.LIGHT, 2: 0 });
+  while (a.moveFrame < a.mvStartup - 6) step(s, { 1: 0, 2: 0 });
+  step(s, { 1: 0, 2: B.SHIELD }); // the hit lands 6 frames after this press
+  const ev = run(s, 10, { 1: 0, 2: 0 });
+  assert.ok(ev.some((e) => e.k === 'parry'), 'parried after letting go');
+  assert.equal(b.damage, 0);
+});
+
+test('a tapped parry has no guard behind it: a hit after the window lands', () => {
+  const { s, a, b } = duel();
+  b.x = a.x + 45;
+  a.facing = 1;
+  b.facing = -1;
+  step(s, { 1: 0, 2: B.SHIELD }); // tapped far too early
+  run(s, 5, { 1: 0, 2: 0 });
+  step(s, { 1: B.LIGHT, 2: 0 });
+  const ev = run(s, 30, { 1: 0, 2: 0 });
+  assert.ok(!ev.some((e) => e.k === 'block' || e.k === 'parry'));
+  assert.ok(b.damage > 0, 'whiffed tap gets hit');
 });
 
 test('riposte frame data matches the rig clips (riposte and riposteLow)', () => {
