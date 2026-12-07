@@ -77,6 +77,8 @@ function clipForMove(name: string): string {
       return 'l3';
     case 'finisherRise': // Crescent Rise
       return 'l1h';
+    case 'riposte': // perfect-parry counter (riposteLow after a low deflect, picked in update)
+      return 'riposte';
     case 'dashThrust':
       return 'dashHeavy';
     case 'ghostStep':
@@ -111,6 +113,7 @@ class DuelistView {
   private reactLeft = 0;
   private deflectFrames = 0;
   private footY = 0; // feet y at the last update, to tell low from high deflects
+  private lowDeflect = false; // the last deflect was low, so the riposte rips upward
   private tilt = { x: 0, v: 0 };
   private bladeAlpha = -1;
   seenAt = 0;
@@ -126,6 +129,7 @@ class DuelistView {
    *  pelvis (100 rig units above the feet) gets the low deflect, anything higher the normal one. */
   deflect(contactY?: number) {
     const low = contactY !== undefined && contactY > this.footY - 100 * RIG_SCALE;
+    this.lowDeflect = low;
     const clip = low ? 'deflectLow' : 'deflect';
     this.deflectFrames = Math.round(DUELIST_CLIPS[clip].duration * 60);
     this.play(clip);
@@ -181,7 +185,8 @@ class DuelistView {
           // Coming straight out of the previous swing is a combo-tree route: the clip enters at its
           // linkStart, matching the frames the sim trims off the windup.
           const linked = L0.mode === 'attack' && (duelistNode(name)?.link ?? 0) > 0;
-          const clip = clipForMove(name);
+          let clip = clipForMove(name);
+          if (clip === 'riposte' && this.lowDeflect) clip = 'riposteLow';
           const c = DUELIST_CLIPS[clip];
           this.play(clip, true, linked ? c.linkStart ?? 0 : 0);
         }
@@ -212,8 +217,9 @@ class DuelistView {
         if (entered || p.lastHitFrame !== L0.hitFrame) this.play('hurt');
         break;
       case 'stunned':
+      case 'clash':
       case 'shieldbreak': {
-        const clip = p.mode === 'stunned' ? 'parried' : 'guardBreak';
+        const clip = p.mode === 'stunned' ? 'parried' : p.mode === 'clash' ? 'clash' : 'guardBreak';
         if (entered) {
           this.play(clip);
           this.reactTotal = Math.max(1, p.timer + 1);

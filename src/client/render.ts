@@ -57,6 +57,7 @@ export class ArenaScene extends Phaser.Scene {
       switch (e.k) {
         case 'hit': {
           this.addFx('spark', e.x, e.y, WHITE, 10 + e.kb, 14);
+          if (e.riposte) this.addFx('glitch', e.x, e.y, trimOf(e.a), 70, 14); // the riposte lands: hard-light glitch burst
           if (e.kb > 14) this.cameras.main.shake(80 + e.kb * 3, Math.min(0.018, e.kb * 0.0005));
           break;
         }
@@ -65,9 +66,25 @@ export class ArenaScene extends Phaser.Scene {
           break;
         case 'parry':
           this.duelists.deflect(e.v, e.y);
-          this.addFx('ring', e.x, e.y, WHITE, 60, 18);
-          this.cameras.main.flash(60, 255, 255, 255, false);
+          if (e.perfect) {
+            // perfect: white ring, white glitch burst and a flash. Late: a thin trim ring, nothing more
+            this.addFx('ring', e.x, e.y, WHITE, 60, 18);
+            this.addFx('glitch', e.x, e.y, WHITE, 90, 10);
+            this.cameras.main.flash(60, 255, 255, 255, false);
+          } else this.addFx('ring', e.x, e.y, trimOf(e.v), 36, 12);
           break;
+        case 'clash':
+          // blades meet: white spark plus both fighters' trims ringing off the contact
+          this.addFx('spark', e.x, e.y, WHITE, 40, 14);
+          this.addFx('ring', e.x, e.y, trimOf(e.a), 34, 14);
+          this.addFx('ring', e.x, e.y, trimOf(e.v), 22, 14);
+          break;
+        case 'mash': {
+          // mashed parry whiffed: the trim glitches over the head while they're open
+          const p = s.players.find((q) => q.id === e.v);
+          if (p) this.addFx('glitch', p.x, p.y - PLAYER_H - 14, trimOf(e.v), 30, 20);
+          break;
+        }
         case 'armor':
           this.addFx('ring', e.x, e.y, trimOf(e.v), 40, 10);
           break;

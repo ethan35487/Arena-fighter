@@ -16,7 +16,7 @@ export const ARCHETYPES: Arch[] = ['duelist', 'brawler', 'skirmisher', 'warden']
 
 export type Mode =
   | 'idle' | 'air' | 'jumpsquat' | 'attack' | 'dash' | 'landing'
-  | 'hitstun' | 'shield' | 'shieldstun' | 'shieldbreak' | 'stunned'
+  | 'hitstun' | 'shield' | 'shieldstun' | 'shieldbreak' | 'stunned' | 'clash'
   | 'dead' | 'out';
 
 export interface Player {
@@ -88,6 +88,13 @@ export interface Player {
   chain: number;
   /** Duelist combo tree: the move queued by a press inside the current move's combo window ('' = none). */
   route: string;
+  /** Frames left to cash a perfect parry into a riposte (a light press), and who was parried. */
+  riposte: number;
+  riposteTarget: number;
+  /** Frame of the parry press before the current one (-999 if that one connected): anti-mash. */
+  parryPrev: number;
+  /** Something hit this player's guard since their last parry press (a parry or a block). */
+  shieldContact: boolean;
 }
 
 export interface Item {
@@ -101,9 +108,14 @@ export interface Item {
 }
 
 export type GameEvent =
-  | { k: 'hit'; a: number; v: number; dmg: number; x: number; y: number; kb: number }
+  | { k: 'hit'; a: number; v: number; dmg: number; x: number; y: number; kb: number; riposte?: boolean }
   | { k: 'block'; a: number; v: number; x: number; y: number }
-  | { k: 'parry'; a: number; v: number; x: number; y: number }
+  /** perfect: met in the first frames of the parry (full stagger + riposte); otherwise a late deflect. */
+  | { k: 'parry'; a: number; v: number; x: number; y: number; perfect: boolean }
+  /** Two live hitboxes met: both swings bounce and both fighters reset to neutral. */
+  | { k: 'clash'; a: number; v: number; x: number; y: number }
+  /** A parry whiffed within a second of the last one: the long recovery. */
+  | { k: 'mash'; v: number }
   | { k: 'armor'; a: number; v: number; x: number; y: number }
   | { k: 'shieldbreak'; v: number; x: number; y: number }
   | { k: 'kill'; killer: number; victim: number; x: number; y: number; lifeGained: boolean }
@@ -173,6 +185,17 @@ const PARRY_WINDOW = 8;
 const DUELIST_PARRY_WINDOW = 12; // matches the rig's parry (active f2 to f14)
 const WARDEN_PARRY_WINDOW = 14; // Warden keeps the widest window
 const PARRY_STUN = 36;
+// Parry depth (Ethan, 2026-12-07), mirrored from the Duelist preview. Starting numbers, tune by feel.
+const PERFECT_PARRY = 3; // frames after the press (0-3, so 4 frames) that count as a perfect parry
+const LATE_PARRY_STUN = 16; // a late parry only deflects: short stagger, the parrier keeps guarding
+const LATE_PARRY_PUSH = 4;
+const RIPOSTE_WINDOW = 20; // after a perfect parry, a light press within this many frames is the riposte
+const MASH_WINDOW = 60; // a parry that whiffs within 1 s of the previous parry press...
+const MASH_RECOVERY = 21; // ...recovers in 21 frames instead of the normal 5
+const PARRY_TAP = 24; // released this soon after the press with nothing hitting the guard = a whiffed parry
+const CLASH_STUN = 16; // both fighters' recoil when their live hitboxes meet
+const CLASH_STOP = 6;
+const CLASH_PUSH = 4;
 const DISARM_STUN = 18; // Duelist 'Disarm' riposte: their sword goes flying, but the stun is short
 const DUELIST_FINISHER_CHAIN = 2; // lights already chained before the finisher comes out
 const SHIELDBREAK_STUN = 150;
@@ -207,6 +230,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       weapon: null, combo: 0, comboTimer: 0,
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
+      riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false,
     };
   });
   return {
@@ -242,7 +266,12 @@ export function step(s: GameState, inputs: Record<number, number>): void {
       p.buffer |= pressed & bufferable;
       p.bufferTimer = s.config.inputBufferFrames;
     }
-    if (pressed & B.SHIELD) p.shieldPressFrame = s.frame;
+    if (pressed & B.SHIELD) {
+      // Anti-mash remembers the previous press, unless that one met an attack (a parry or a block).
+      p.parryPrev = p.shieldContact ? -9999 : p.shieldPressFrame;
+      p.shieldContact = false;
+      p.shieldPressFrame = s.frame;
+    }
   }
 
   for (const p of s.players) {
@@ -270,6 +299,7 @@ function tickTimers(p: Player) {
   if (p.dashCd > 0) p.dashCd--;
   if (p.dropTimer > 0) p.dropTimer--;
   if (p.flash > 0) p.flash--;
+  if (p.riposte > 0) p.riposte--;
   if (p.comboTimer > 0 && --p.comboTimer === 0) p.combo = 0;
   if (p.bufferTimer > 0 && --p.bufferTimer === 0) p.buffer = 0;
   if (p.mode !== 'shield' && p.mode !== 'shieldbreak') p.shieldHp = Math.min(shieldMax(p), p.shieldHp + SHIELD_REGEN);
@@ -354,7 +384,12 @@ function updatePlayer(s: GameState, p: Player) {
       break;
     case 'shield':
       if (!held(p, B.SHIELD)) {
-        setMode(p, 'landing', 5);
+        // A tapped parry that met nothing, within a second of the previous parry press: mashing. Long recovery.
+        const whiff = !p.shieldContact && s.frame - p.shieldPressFrame <= PARRY_TAP;
+        if (whiff && p.shieldPressFrame - p.parryPrev <= MASH_WINDOW) {
+          setMode(p, 'landing', MASH_RECOVERY);
+          s.events.push({ k: 'mash', v: p.id });
+        } else setMode(p, 'landing', 5);
         break;
       }
       p.shieldHp -= SHIELD_DRAIN;
@@ -378,6 +413,7 @@ function updatePlayer(s: GameState, p: Player) {
     case 'shieldstun':
     case 'shieldbreak':
     case 'stunned':
+    case 'clash':
     case 'landing':
       p.timer--;
       if (p.mode === 'hitstun' && !p.grounded) p.vx *= 0.985;
@@ -535,6 +571,14 @@ function tryAttack(s: GameState, p: Player, aerial: boolean, fromCancel = false)
     if (dir !== 'up' && aerial && p.usedSideSpecial) return false;
   }
   consume(p, tier === 3 ? B.SPECIAL : tier === 2 ? B.HEAVY : B.LIGHT);
+  // Perfect parry: the next light (on the ground, inside the window) is the riposte, turned toward whoever was parried.
+  if (tier === 1 && !aerial && p.riposte > 0) {
+    const t = s.players.find((q) => q.id === p.riposteTarget);
+    if (t) p.facing = t.x >= p.x ? 1 : -1;
+    p.chain = 0;
+    startMove(s, p, slotMove(p, 'riposte'));
+    return true;
+  }
   const d = dirX(p);
   if (d !== 0 && !aerial) p.facing = d as 1 | -1;
   if (tier === 3 && d !== 0) p.facing = d as 1 | -1;
@@ -579,6 +623,7 @@ function startMove(s: GameState, p: Player, mv: Move) {
     if (p.mode === 'attack') startup = Math.max(1, startup - node.link);
   }
   p.route = '';
+  p.riposte = 0; // any attack spends the riposte window
   // Duelist grounded swings (not dash attacks) plant the feet: run speed carries in at most 40%,
   // and momentum against the swing direction is dropped. Facing was set from the held direction
   // on the press and stays locked until the attack ends (or a parry-cancel).
@@ -683,6 +728,7 @@ function updateAttack(s: GameState, p: Player) {
   }
   if ((base === 'finisher' || base === 'dashThrust') && f === p.mvStartup) p.vx = p.facing * (base === 'finisher' ? 7 : 12);
   if (base === 'finisherRecoil' && f === 1) p.vx = -p.facing * 8;
+  if (base === 'riposte' && f === 5) p.vx = p.facing * 8; // the lunge in (rig root motion f5-f11)
   if (base === 'ghostStep' && f > p.mvStartup && f <= p.mvStartup + p.mvActive) p.vx = p.facing * 13; // passes through them
   // Duelist string moves that travel: Passing iai runs through, Sky-piercer and Rending leap hop.
   if (p.arch === 'duelist' && p.grounded) {
@@ -822,7 +868,35 @@ export function activeHit(p: Player): Move | null {
 
 interface PendingHit { att: Player; vic: Player; mv: Move; dir: number }
 
+/** Two live hitboxes meet (or would trade on the same frame) between fighters swinging at each other: a clash. */
+function resolveClashes(s: GameState) {
+  const live = s.players.filter((p) => p.hitstop === 0 && p.mode !== 'dead' && p.mode !== 'out' && (activeHit(p)?.dmg ?? 0) > 0);
+  const faces = (p: Player, mv: Move, q: Player) => !!mv.centred || (q.x >= p.x ? 1 : -1) === p.facing;
+  for (let i = 0; i < live.length; i++)
+    for (let j = i + 1; j < live.length; j++) {
+      const A = live[i], B = live[j];
+      const ma = activeHit(A), mb = activeHit(B);
+      if (!ma || !mb || A.hitIds.includes(B.id) || B.hitIds.includes(A.id)) continue;
+      if (!faces(A, ma, B) || !faces(B, mb, A)) continue;
+      const ra = hitboxRect(A, ma), rb = hitboxRect(B, mb);
+      const trade = overlap(ra, hurtbox(B)) && overlap(rb, hurtbox(A));
+      if (!overlap(ra, rb) && !trade) continue;
+      for (const [P, Q] of [[A, B], [B, A]]) {
+        P.hitIds.push(Q.id);
+        P.facing = Q.x >= P.x ? 1 : -1;
+        setMode(P, 'clash', CLASH_STUN);
+        P.route = '';
+        P.vx = -P.facing * CLASH_PUSH;
+        P.hitstop = CLASH_STOP;
+      }
+      const x = (Math.max(ra.x1, rb.x1) + Math.min(ra.x2, rb.x2)) / 2;
+      const y = (Math.max(ra.y1, rb.y1) + Math.min(ra.y2, rb.y2)) / 2;
+      s.events.push({ k: 'clash', a: A.id, v: B.id, x: overlap(ra, rb) ? x : (A.x + B.x) / 2, y: overlap(ra, rb) ? y : A.y - PLAYER_H / 2 });
+    }
+}
+
 function resolveHits(s: GameState) {
+  resolveClashes(s); // blade meets blade before blade meets body
   const pending: PendingHit[] = [];
   for (const att of s.players) {
     if (att.hitstop > 0 || att.mode === 'dead' || att.mode === 'out') continue;
@@ -858,9 +932,10 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
         const hb = hitboxRect(att, mv);
         py = Math.min(vic.y, Math.max(vic.y - PLAYER_H, (hb.y1 + hb.y2) / 2));
       }
-      parry(s, vic, att, cx, py);
+      parry(s, vic, att, cx, py, s.frame - vic.shieldPressFrame <= PERFECT_PARRY);
       return 'parry';
     }
+    vic.shieldContact = true;
     vic.shieldHp -= att ? moveShieldDmg(att, mv) : mv.dmg * 1.4;
     if (att) {
       att.hitstop = 3;
@@ -922,6 +997,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   vic.jumps = 1;
   vic.combo = 0;
   vic.comboTimer = 0;
+  vic.riposte = 0;
   const stop = Math.min(12, 3 + Math.floor(mv.dmg / 3));
   vic.hitstop = stop;
   if (att) {
@@ -930,7 +1006,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     att.combo++;
     att.comboTimer = COMBO_RESET;
   }
-  s.events.push({ k: 'hit', a: creditId, v: vic.id, dmg, x: cx, y: cy, kb });
+  s.events.push({ k: 'hit', a: creditId, v: vic.id, dmg, x: cx, y: cy, kb, riposte: mv.name.endsWith('riposte') || undefined });
   return 'hit';
 }
 
@@ -962,14 +1038,30 @@ function shieldMax(p: Player) {
   return SHIELD_MAX * modsOf(p).shieldMul;
 }
 
-function parry(s: GameState, vic: Player, att: Player | null, x: number, y: number) {
-  s.events.push({ k: 'parry', a: att ? att.id : -1, v: vic.id, x, y });
-  vic.flash = 10;
+/**
+ * Two tiers. Perfect (met in the first PERFECT_PARRY frames after the press): the attacker gets the full
+ * stagger and the parrier a riposte window. Late: a deflect only, a short stagger and a push, and the
+ * parrier stays in guard, so neither side gets a free hit. Either way only the attacker staggers.
+ */
+function parry(s: GameState, vic: Player, att: Player | null, x: number, y: number, perfect: boolean) {
+  s.events.push({ k: 'parry', a: att ? att.id : -1, v: vic.id, x, y, perfect });
+  vic.flash = perfect ? 10 : 6;
   vic.invuln = Math.max(vic.invuln, 4);
+  vic.shieldContact = true;
+  if (att) {
+    const stop = perfect ? 8 : 4; // the clash holds a beat; equal on both sides so frame advantage is unchanged
+    att.hitstop = Math.max(att.hitstop, stop);
+    vic.hitstop = Math.max(vic.hitstop, stop);
+  }
+  if (att && !perfect && !(vic.arch === 'warden' && vic.weapon === 'sword')) {
+    setMode(att, 'stunned', LATE_PARRY_STUN);
+    att.vx = (att.x >= vic.x ? 1 : -1) * LATE_PARRY_PUSH;
+    return;
+  }
   setMode(vic, vic.grounded ? 'idle' : 'air', 0);
   if (!att) return;
   if (vic.arch === 'warden' && vic.weapon === 'sword') {
-    // Counter-Edge: parrying with the sword triggers a guaranteed punish.
+    // Counter-Edge: parrying with the sword triggers a guaranteed punish (any parry tier: the Warden's trait).
     vic.facing = att.x >= vic.x ? 1 : -1;
     att.invuln = 0;
     setMode(att, 'idle', 0);
@@ -993,6 +1085,8 @@ function parry(s: GameState, vic: Player, att: Player | null, x: number, y: numb
   }
   setMode(att, 'stunned', stun);
   att.vx = 0;
+  vic.riposte = RIPOSTE_WINDOW;
+  vic.riposteTarget = att.id;
 }
 
 // ---------------------------------------------------------------- items

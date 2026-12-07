@@ -35,6 +35,13 @@ export function botInput(s: GameState, me: Player, brain: BotBrain): number {
     return b;
   }
 
+  // Cash a perfect parry.
+  if (me.riposte > 0) {
+    tap(B.LIGHT);
+    brain.last = b;
+    return b;
+  }
+
   // Pick the nearest living enemy.
   let target: Player | null = null;
   let best = Infinity;

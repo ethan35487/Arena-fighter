@@ -348,7 +348,7 @@ function feed(ev: GameEvent[], s: GameState) {
     if (e.k === 'selfdestruct') out.push(`${nameOf(s, e.victim)} fell off`);
     if (e.k === 'eliminated') out.push(`${nameOf(s, e.id)} is <b>eliminated</b>`);
     if (e.k === 'suddendeath') banner('SUDDEN DEATH', '#ff3355');
-    if (e.k === 'parry') out.push(`${nameOf(s, e.v)} <b>parried</b>`);
+    if (e.k === 'parry' && e.perfect) out.push(`${nameOf(s, e.v)} <b>perfect parry</b>`);
   }
   const f = $('feed');
   for (const html of out) {

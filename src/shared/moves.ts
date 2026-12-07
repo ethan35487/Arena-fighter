@@ -70,6 +70,9 @@ const UNARMED: Record<string, Move> = {
   hlh: m('hlh', 2, false, [18, 5, 21], 10, 7, 0.18, 30, { x: 30, y: -30, w: 80, h: 24 }), // Passing iai
   hhl: m('hhl', 2, false, [13, 6, 17], 9, 7, 0.14, 40, { x: 0, y: -40, w: 124, h: 36 }, { centred: true }), // Turning cut
   hhh: m('hhh', 2, false, [24, 6, 22], 15, 9, 0.24, 50, { x: 40, y: -32, w: 72, h: 64 }), // Rending leap
+  // Perfect-parry counter, picked by the sim (a light inside the riposte window). Guaranteed on the full
+  // parry stagger: 20f window + 8f startup < 36f stun. Hits at f8, the movement-light floor.
+  riposte: m('riposte', 1, false, [8, 4, 20], 9, 8, 0.12, 40, { x: 44, y: -40, w: 80, h: 50 }),
   // Throwing the held weapon. The weapon leaves the hand on the last startup frame.
   throw: m('throw', 1, true, [5, 0, 10], 0, 0, 0, 0, { x: 0, y: 0, w: 0, h: 0 }),
 };
