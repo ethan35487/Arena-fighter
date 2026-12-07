@@ -99,6 +99,12 @@ export interface Player {
   shieldContact: boolean;
   /** Duelist heavy out of a run: px of carried momentum still to spend as a lunge over the strike. */
   lunge: number;
+  /** Guard meter (Ethan, 2026-12-07, Dueling Grounds style): pips filled by getting parried. Full = guard broken. */
+  guardPips: number;
+  /** Frames since the last pip was added; a pip drains every GUARD_PIP_DECAY frames after that. */
+  guardPipTimer: number;
+  /** Frames left with a broken guard: L does nothing (no guard, no parry). */
+  guardBroken: number;
 }
 
 export interface Item {
@@ -122,6 +128,8 @@ export type GameEvent =
   | { k: 'mash'; v: number }
   | { k: 'armor'; a: number; v: number; x: number; y: number }
   | { k: 'shieldbreak'; v: number; x: number; y: number }
+  /** v's guard meter filled (the parry that did it was by a): v can't guard or parry for a while. */
+  | { k: 'guardbreak'; a: number; v: number; x: number; y: number }
   | { k: 'kill'; killer: number; victim: number; x: number; y: number; lifeGained: boolean }
   | { k: 'selfdestruct'; victim: number; x: number; y: number }
   | { k: 'eliminated'; id: number }
@@ -207,6 +215,11 @@ const CLASH_PUSH = 4;
 const DISARM_STUN = 18; // Duelist 'Disarm' riposte: their sword goes flying, but the stun is short
 const DUELIST_FINISHER_CHAIN = 2; // lights already chained before the finisher comes out
 const SHIELDBREAK_STUN = 150;
+// Guard meter (Ethan, 2026-12-07, like Dueling Grounds): every parry you suffer fills a pip; a full meter breaks
+// your guard and you can't guard or parry for a short time. Starting numbers, tune by feel.
+export const GUARD_PIPS = 3;
+export const GUARD_BROKEN_FRAMES = 90; // 1.5 s with no guard and no parry
+const GUARD_PIP_DECAY = 180; // a pip drains 3 s after your last one, then one every 3 s (Ethan)
 const CANCEL_WINDOW = 6;
 const DUELIST_CANCEL_WINDOW = 12;
 const BRAWLER_ARMOR = 8;
@@ -239,6 +252,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, lunge: 0,
+      guardPips: 0, guardPipTimer: 0, guardBroken: 0,
     };
   });
   return {
@@ -268,6 +282,7 @@ export function step(s: GameState, inputs: Record<number, number>): void {
     p.prev = p.btn;
     const next = inputs[p.id];
     if (next !== undefined) p.btn = next;
+    if (p.guardBroken > 0) p.btn &= ~B.SHIELD; // broken guard: L does nothing
     const pressed = p.btn & ~p.prev;
     const bufferable = B.JUMP | B.LIGHT | B.HEAVY | B.SPECIAL | B.SHIELD | B.DASH | B.PICKUP | (p.tapJump ? B.UP : 0);
     if (pressed & bufferable) {
@@ -309,6 +324,11 @@ function tickTimers(p: Player) {
   if (p.flash > 0) p.flash--;
   if (p.riposte > 0) p.riposte--;
   if (p.comboTimer > 0 && --p.comboTimer === 0) p.combo = 0;
+  if (p.guardBroken > 0) p.guardBroken--;
+  if (p.guardPips > 0 && ++p.guardPipTimer >= GUARD_PIP_DECAY) {
+    p.guardPips--;
+    p.guardPipTimer = 0;
+  }
   if (p.bufferTimer > 0 && --p.bufferTimer === 0) p.buffer = 0;
   if (p.mode !== 'shield' && p.mode !== 'shieldbreak') p.shieldHp = Math.min(shieldMax(p), p.shieldHp + SHIELD_REGEN);
 }
@@ -1111,6 +1131,15 @@ function shieldMax(p: Player) {
   return SHIELD_MAX * modsOf(p).shieldMul;
 }
 
+/** Getting parried fills a pip of your guard meter; the last one breaks your guard. */
+function addGuardPip(s: GameState, p: Player, by: Player) {
+  p.guardPipTimer = 0;
+  if (++p.guardPips < GUARD_PIPS) return;
+  p.guardPips = 0;
+  p.guardBroken = GUARD_BROKEN_FRAMES;
+  s.events.push({ k: 'guardbreak', a: by.id, v: p.id, x: p.x, y: p.y - PLAYER_H / 2 });
+}
+
 /**
  * Two tiers. Perfect (met in the first PERFECT_PARRY frames after the press): the attacker gets the full
  * stagger and the parrier a riposte window. Late: a deflect only, a short stagger and a push, and the
@@ -1118,6 +1147,7 @@ function shieldMax(p: Player) {
  */
 function parry(s: GameState, vic: Player, att: Player | null, x: number, y: number, perfect: boolean) {
   s.events.push({ k: 'parry', a: att ? att.id : -1, v: vic.id, x, y, perfect });
+  if (att) addGuardPip(s, att, vic);
   vic.flash = perfect ? 10 : 6;
   vic.invuln = Math.max(vic.invuln, 4);
   vic.shieldContact = true;
@@ -1276,6 +1306,7 @@ function respawn(s: GameState, p: Player) {
   p.airDashes = airDashesFor(p.arch);
   p.usedUpSpecial = p.usedSideSpecial = false;
   p.shieldHp = shieldMax(p);
+  p.guardPips = p.guardPipTimer = p.guardBroken = 0;
   p.invuln = s.config.respawnInvulnFrames;
   p.respawnInvuln = true;
   p.hitstop = 0;

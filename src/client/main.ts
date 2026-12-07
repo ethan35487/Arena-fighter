@@ -349,6 +349,7 @@ function feed(ev: GameEvent[], s: GameState) {
     if (e.k === 'eliminated') out.push(`${nameOf(s, e.id)} is <b>eliminated</b>`);
     if (e.k === 'suddendeath') banner('SUDDEN DEATH', '#ff3355');
     if (e.k === 'parry' && e.perfect) out.push(`${nameOf(s, e.v)} <b>perfect parry</b>`);
+    if (e.k === 'guardbreak') out.push(`${nameOf(s, e.a)} <b>broke</b> ${nameOf(s, e.v)}'s guard`);
   }
   const f = $('feed');
   for (const html of out) {

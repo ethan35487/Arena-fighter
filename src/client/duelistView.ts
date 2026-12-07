@@ -120,6 +120,7 @@ class DuelistView {
   private lowDeflect = false; // the last deflect was low, so the riposte rips upward
   private tilt = { x: 0, v: 0 };
   private bladeAlpha = -1;
+  private dark = false; // broken guard: the rig's neon is dimmed
   private stepPhase = 0; // stride phase of the legs stepping under a light swung on the move
   private stepW = 0; // how much the stepping legs show (follows ground speed)
   private stepU = 0; // ground speed as a share of a light's top speed
@@ -307,6 +308,18 @@ class DuelistView {
       for (const o of this.rig.list) {
         const key = (o as Phaser.GameObjects.Image).texture?.key ?? '';
         if (/\.(katana|blade)(\.hot)?$/.test(key)) (o as Phaser.GameObjects.Image).setAlpha(ba);
+      }
+    }
+    // Broken guard: the neon goes dark for the whole break, relighting briefly every 8 frames, so everyone sees who's open.
+    const dark = p.guardBroken > 0 && s.frame % 8 < 6;
+    if (dark !== this.dark) {
+      this.dark = dark;
+      for (const o of this.rig.list) {
+        const img = o as Phaser.GameObjects.Image;
+        if (img.setTint) {
+          if (dark) img.setTint(0x4a4a4a);
+          else img.clearTint();
+        }
       }
     }
     this.rig.setAlpha(p.invuln > 0 ? (s.frame % 6 < 3 ? 0.35 : 0.75) : 1);

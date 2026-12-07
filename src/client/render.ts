@@ -3,7 +3,7 @@
 // chassis, one neon trim colour, and bright white reserved for live hitboxes.
 // Swapping in real rigs later only means replacing drawFighter().
 import Phaser from 'phaser';
-import { activeHit, hitboxRect, GameEvent, GameState, Player } from '../shared/sim';
+import { activeHit, hitboxRect, GameEvent, GameState, Player, GUARD_PIPS } from '../shared/sim';
 import { moveByName } from '../shared/moves';
 import { STAGE, VIEW_H, VIEW_W, PLAYER_H } from '../shared/stage';
 import { DuelistViews } from './duelistView';
@@ -111,6 +111,15 @@ export class ArenaScene extends Phaser.Scene {
           this.addFx('shards', e.x, e.y, trimOf(e.v), 60, 30);
           if (this.fxLocal) this.cameras.main.shake(200, 0.01);
           break;
+        case 'guardbreak':
+          // the guard meter filled: the guard shatters into white shards, then a glitch burst in the broken
+          // fighter's trim. The screen kicks only if you're the breaker or the broken.
+          this.fxLocal = mine(e.v, e.a);
+          this.addFx('shards', e.x, e.y, WHITE, 56, 22);
+          this.addFx('ring', e.x, e.y, trimOf(e.v), 40, 10);
+          this.addFx('glitch', e.x, e.y, trimOf(e.v), 50, 12);
+          if (this.fxLocal) this.cameras.main.shake(140, 0.012);
+          break;
         case 'kill':
         case 'selfdestruct': {
           const x = Math.max(30, Math.min(VIEW_W - 30, e.x));
@@ -181,6 +190,8 @@ export class ArenaScene extends Phaser.Scene {
       const trim = TRIMS[t.p.trim % TRIMS.length];
       if (t.y - y > 4) this.fxg.lineStyle(1, trim, 0.5).lineBetween(t.x, y + 1, t.x, t.y + 4);
       if (s.leader === t.p.id) drawLeaderChevrons(this.fxg, t.x, y - TAG_H + 2, trim, s.frame);
+      // guard meter pips / broken-guard shield sit just above this fighter's tag (and its leader chevrons)
+      drawGuardMeter(this.fxg, t.p, trim, t.x, Math.max(14, y - TAG_H - (s.leader === t.p.id ? 26 : 10)));
     }
     for (const [id, l] of this.labels) if (!seen.has(id)) {
       l.destroy();
@@ -354,7 +365,8 @@ function drawFighter(g: Phaser.GameObjects.Graphics, p: Player, trim: number, fr
   let alpha = 1;
   if (p.invuln > 0) alpha = frame % 6 < 3 ? 0.35 : 0.75;
   const stunned = p.mode === 'hitstun' || p.mode === 'stunned' || p.mode === 'shieldbreak';
-  const seam = stunned && frame % 4 < 2 ? WHITE : trim;
+  // broken guard: the neon goes dark for the whole break, relighting briefly every 8 frames
+  const seam = p.guardBroken > 0 && frame % 8 < 6 ? mixColor(trim, 0x000000, 0.72) : stunned && frame % 4 < 2 ? WHITE : trim;
 
   // Back limbs first.
   limb(g, pose.hip, pose.kneeB, pose.footB, seam, alpha * 0.8);
@@ -452,6 +464,40 @@ function drawSword(g: Phaser.GameObjects.Graphics, x: number, y: number, ang: nu
   // Crossguard.
   g.lineStyle(4, edge, 1).lineBetween(x1 - s * 8, y1 + c * 8, x1 + s * 8, y1 - c * 8);
   if (!inHand) g.lineStyle(10, edge, 0.15).lineBetween(x1, y1, x2, y2);
+}
+
+// ---------------------------------------------------------------- guard meter
+
+const DARK = 0x0a0e14;
+
+function mixColor(a: number, b: number, t: number): number {
+  const ch = (sh: number) => Math.round(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t) << sh;
+  return ch(16) | ch(8) | ch(0);
+}
+
+/**
+ * Guard meter, drawn on the fighter (never the HUD): three small diamonds over the tag, shown only once one is
+ * filled (filled = white, the danger colour; empty = trim outline). While the guard is broken, a cracked shield
+ * in the fighter's trim takes their place, fading out over the last 8 frames.
+ */
+function drawGuardMeter(g: Phaser.GameObjects.Graphics, p: Player, trim: number, x: number, y: number) {
+  if (p.guardBroken > 0) {
+    const a = Math.min(1, p.guardBroken / 8);
+    y -= 6; // the shield is taller than the pips: keep it clear of the tag
+    const pts = [{ x: x - 9, y: y - 10 }, { x: x + 9, y: y - 10 }, { x: x + 9, y }, { x: x + 6, y: y + 7 }, { x, y: y + 12 }, { x: x - 6, y: y + 7 }, { x: x - 9, y }];
+    g.fillStyle(DARK, 0.85 * a).fillPoints(pts, true);
+    g.lineStyle(2.4, trim, a).strokePoints(pts, true);
+    g.lineStyle(3.5, DARK, a).strokePoints([{ x: x + 2, y: y - 13 }, { x: x - 3, y: y - 3 }, { x: x + 3, y: y + 2 }, { x: x - 1, y: y + 15 }], false);
+    return;
+  }
+  if (p.guardPips <= 0) return;
+  for (let i = 0; i < GUARD_PIPS; i++) {
+    const cx = x + (i - (GUARD_PIPS - 1) / 2) * 13;
+    const pts = [{ x: cx, y: y - 5 }, { x: cx + 4.5, y }, { x: cx, y: y + 5 }, { x: cx - 4.5, y }];
+    if (i < p.guardPips) g.fillStyle(WHITE, 1).fillPoints(pts, true);
+    else g.fillStyle(DARK, 0.85).fillPoints(pts, true);
+    g.lineStyle(1.6, trim, 1).strokePoints(pts, true);
+  }
 }
 
 /** Height of one name tag row, for stacking. */
