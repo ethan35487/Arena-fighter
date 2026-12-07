@@ -64,7 +64,7 @@ export class ArenaScene extends Phaser.Scene {
           this.addFx('ring', e.x, e.y, trimOf(e.v), 30, 12);
           break;
         case 'parry':
-          this.duelists.deflect(e.v);
+          this.duelists.deflect(e.v, e.y);
           this.addFx('ring', e.x, e.y, WHITE, 60, 18);
           this.cameras.main.flash(60, 255, 255, 255, false);
           break;

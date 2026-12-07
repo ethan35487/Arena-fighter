@@ -110,6 +110,7 @@ class DuelistView {
   private reactTotal = 1; // sim frames of the current reaction (stun, shield break)
   private reactLeft = 0;
   private deflectFrames = 0;
+  private footY = 0; // feet y at the last update, to tell low from high deflects
   private tilt = { x: 0, v: 0 };
   private bladeAlpha = -1;
   seenAt = 0;
@@ -121,10 +122,13 @@ class DuelistView {
     this.loco.reset(p.facing, p.grounded);
   }
 
-  /** Played when this player lands a parry. Movement input cancels it. */
-  deflect() {
-    this.deflectFrames = Math.round(DUELIST_CLIPS.deflect.duration * 60);
-    this.play('deflect');
+  /** Played when this player lands a parry. Movement input cancels it. A strike met below the
+   *  pelvis (100 rig units above the feet) gets the low deflect, anything higher the normal one. */
+  deflect(contactY?: number) {
+    const low = contactY !== undefined && contactY > this.footY - 100 * RIG_SCALE;
+    const clip = low ? 'deflectLow' : 'deflect';
+    this.deflectFrames = Math.round(DUELIST_CLIPS[clip].duration * 60);
+    this.play(clip);
   }
 
   private play(name: string, restart = true, startAt = 0) {
@@ -146,6 +150,7 @@ class DuelistView {
   }
 
   update(p: Player, s: GameState, dtReal: number) {
+    this.footY = p.y;
     const L0 = this.last;
     const frozen = p.hitstop > 0;
     const dt = frozen ? 0 : dtReal;
@@ -285,8 +290,8 @@ export class DuelistViews {
     return true;
   }
 
-  deflect(id: number) {
-    this.views.get(id)?.deflect();
+  deflect(id: number, contactY?: number) {
+    this.views.get(id)?.deflect(contactY);
   }
 
   /** Call once per render frame after drawing: hides rigs of players that weren't drawn (dead, left). */

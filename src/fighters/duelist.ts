@@ -479,12 +479,24 @@ const PARRY: Key[] = [ // tap: outward flick of the blade
   { t: F(2), pose: P({ root: { x: -2, y: 13 }, local: { torso: -6, arm_f_upper: 55, arm_f_lower: 60, hand_f: 0 }, world: { katana: 55 } }) },
   { t: F(5), still: true, pose: P({ root: { x: -1, y: 14 }, local: { torso: -4, head: 6, arm_f_upper: 78, arm_f_lower: 70, hand_f: 10 }, world: { katana: 88 }, ik: { arm_b: { ...GRIP } } }) },
   { t: F(14), still: true, pose: P({ root: { x: -1, y: 14 }, local: { torso: -4, head: 6, arm_f_upper: 74, arm_f_lower: 66, hand_f: 8 }, world: { katana: 84 }, ik: { arm_b: { ...GRIP } } }) },
-  { t: F(26), still: true, pose: GUARD }, // whiff recovery: the punish window
+  // whiff: the flick finds nothing, the blade overshoots forward and the back hand lets go for balance.
+  // Off-balance and open, so a guessed-wrong parry reads at a glance (and is the punish window)
+  { t: F(18), still: true, pose: P({ root: { x: 5, y: 17 }, local: { torso: -16, head: 14, arm_f_upper: 96, arm_f_lower: 22, hand_f: 0, arm_b_upper: -34, arm_b_lower: 34 }, world: { katana: 48 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -24, y: ANKLE } } }) },
+  { t: F(22), still: true, pose: P({ root: { x: 4, y: 18 }, local: { torso: -14, head: 12, arm_f_upper: 90, arm_f_lower: 24, hand_f: 0, arm_b_upper: -28, arm_b_lower: 36 }, world: { katana: 40 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -24, y: ANKLE } } }) },
+  { t: F(26), still: true, pose: GUARD },
 ];
 
-const DEFLECT: Key[] = [ // parry success: sweep their blade up and away, riposte ready
+const DEFLECT: Key[] = [ // parry success (high strike): snap their blade up and away, riposte ready
   { t: 0, still: true, pose: GUARD },
-  { t: F(3), still: true, pose: P({ root: { x: 0, y: 13 }, local: { torso: -6, head: 8, arm_f_upper: 100, arm_f_lower: 50, hand_f: 0 }, world: { katana: 120 }, ik: { arm_b: { ...GRIP } } }) },
+  { t: F(3), still: true, pose: P({ root: { x: 2, y: 12 }, local: { torso: -8, head: 9, arm_f_upper: 104, arm_f_lower: 46, hand_f: 0 }, world: { katana: 126 }, ik: { arm_b: { ...GRIP } } }) },
+  { t: F(9), still: true, pose: P({ root: { x: 2, y: 13 }, local: { torso: -7, head: 8, arm_f_upper: 100, arm_f_lower: 48, hand_f: 0 }, world: { katana: 120 }, ik: { arm_b: { ...GRIP } } }) },
+  { t: F(18), still: true, pose: GUARD },
+];
+
+const DEFLECT_LOW: Key[] = [ // parry success (low strike): beat their blade down into the floor, weight forward
+  { t: 0, still: true, pose: GUARD },
+  { t: F(3), still: true, pose: P({ root: { x: 4, y: 20 }, local: { torso: -16, head: 14, arm_f_upper: 6, arm_f_lower: 18, hand_f: 0 }, world: { katana: -72 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -22, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(9), still: true, pose: P({ root: { x: 4, y: 19 }, local: { torso: -14, head: 13, arm_f_upper: 8, arm_f_lower: 20, hand_f: 0 }, world: { katana: -66 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -22, y: ANKLE }, arm_b: { ...GRIP } } }) },
   { t: F(18), still: true, pose: GUARD },
 ];
 
@@ -594,8 +606,11 @@ export const DUELIST_CLIPS: Record<string, ClipDef> = {
     hit: { kb: 260, up: 220, stop: 0.09, stun: 0.4, guardDmg: 2 } },
 
   blockstun: { duration: F(12), loop: false, keys: BLOCKSTUN },
-  parry: { duration: F(26), loop: false, keys: PARRY, events: { WindupEnd: F(2), ParryStart: F(2), ParryEnd: F(14) } },
-  deflect: { duration: F(18), loop: false, keys: DEFLECT, routes: { light: 'l1', heavy: 'heavy' },
+  // the blade burns white while the parry is live: attackers can read it, and the flick leaves a smear
+  parry: { duration: F(26), loop: false, keys: PARRY, hot: [F(2), F(14)], events: { WindupEnd: F(2), ParryStart: F(2), ParryEnd: F(14), WhiffStart: F(14) } },
+  deflect: { duration: F(18), loop: false, keys: DEFLECT, hot: [0, F(8)], routes: { light: 'l1', heavy: 'heavy' },
+    events: { ComboWindowOpen: 0, ComboCancel: F(8), ComboWindowClose: F(18) } },
+  deflectLow: { duration: F(18), loop: false, keys: DEFLECT_LOW, hot: [0, F(8)], routes: { light: 'l1', heavy: 'heavy' },
     events: { ComboWindowOpen: 0, ComboCancel: F(8), ComboWindowClose: F(18) } },
   parried: { duration: F(42), loop: false, keys: PARRIED, move: { window: [0, F(10)], dist: -22 }, events: { StaggerEnd: F(24) } },
   guardBreak: { duration: F(54), loop: false, keys: GUARD_BREAK, move: { window: [0, F(12)], dist: -26 }, events: { StaggerEnd: F(42) } },

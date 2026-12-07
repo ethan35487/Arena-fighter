@@ -851,7 +851,14 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   if (vic.mode === 'shield' || vic.mode === 'shieldstun') {
     const window = Math.max(2, (vic.arch === 'warden' ? WARDEN_PARRY_WINDOW : vic.arch === 'duelist' ? DUELIST_PARRY_WINDOW : PARRY_WINDOW) + modsOf(vic).parryWindowAdd);
     if (vic.mode === 'shield' && s.frame - vic.shieldPressFrame <= window) {
-      parry(s, vic, att, cx, cy);
+      // Melee parries report where the blade met the body (the hitbox centre, clamped to the
+      // hurtbox), so the clash flash sits there and the rig can pick a low or high deflect.
+      let py = cy;
+      if (att && activeHit(att) === mv) {
+        const hb = hitboxRect(att, mv);
+        py = Math.min(vic.y, Math.max(vic.y - PLAYER_H, (hb.y1 + hb.y2) / 2));
+      }
+      parry(s, vic, att, cx, py);
       return 'parry';
     }
     vic.shieldHp -= att ? moveShieldDmg(att, mv) : mv.dmg * 1.4;
