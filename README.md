@@ -88,7 +88,7 @@ public `https://...trycloudflare.com` link that works from anywhere.
 | Light / Heavy / Special | J / K / L |
 | Shield (hold) / parry (tap) | I |
 | Dash / dodge | Shift or O |
-| Pick up / throw weapon | U |
+| Pick up weapon | U |
 
 Press **H** in game, or click **Controls** in the menu, to see and rebind keys.
 
@@ -123,8 +123,8 @@ Everyone has the same unarmed and Sword movesets. Each archetype adds a base tra
 | Skirmisher | Two air-dashes | **Dash-Slash:** your dash cuts through enemies |
 | Warden | Larger parry window | **Counter-Edge:** a parry with the sword fires a guaranteed counter-slash |
 
-Swords spawn on platforms (one per two players). Press U to pick up; press U again to
-throw it (hold W to lob it upward). You drop it when you die.
+Swords spawn on platforms (one per two players). Press U to pick up. You drop it when you die.
+(Throwing is switched off for now: set `FEATURES.throwing` in `src/shared/config.ts` to bring it back.)
 
 ## How it works
 
