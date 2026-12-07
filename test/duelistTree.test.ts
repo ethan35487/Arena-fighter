@@ -171,4 +171,32 @@ test('parry-cancel beats a queued route, and air attacks cannot be cancelled', (
   assert.equal(q.mode, 'attack', 'aerial keeps going');
 });
 
+test('grounded swings keep at most 40% of run speed, and drop momentum against the swing', () => {
+  const run = (attack: number) => {
+    const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+    for (let i = 0; i < 5; i++) step(s, {});
+    const p = s.players[0];
+    for (let i = 0; i < 30; i++) step(s, { 1: B.RIGHT });
+    step(s, { 1: attack });
+    return { p, s };
+  };
+  const fwd = run(B.LIGHT | B.RIGHT).p;
+  assert.equal(fwd.mode, 'attack');
+  assert.ok(fwd.vx > 0 && fwd.vx <= 7 * 0.4 + 1e-9, `forward swing vx ${fwd.vx}`);
+  const back = run(B.LIGHT | B.LEFT).p;
+  assert.equal(back.facing, -1, 'held direction sets facing on the press');
+  assert.equal(back.vx, 0, 'momentum against the swing is dropped');
+  // facing stays locked through the swing even if the other way is held
+  const { p, s } = run(B.LIGHT | B.RIGHT);
+  for (let i = 0; i < 12; i++) step(s, { 1: B.LEFT });
+  assert.equal(p.facing, 1);
+  // dash attacks keep their speed
+  const d = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+  for (let i = 0; i < 5; i++) step(d, {});
+  step(d, { 1: B.DASH | B.RIGHT });
+  for (let i = 0; i < 3; i++) step(d, { 1: B.RIGHT });
+  step(d, { 1: B.HEAVY | B.RIGHT });
+  assert.ok(Math.abs(d.players[0].vx) > 7 * 0.4, `dash attack keeps speed (${d.players[0].vx})`);
+});
+
 console.log(`\n${passed} combo tree tests passed`);
