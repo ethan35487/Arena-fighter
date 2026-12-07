@@ -2,7 +2,10 @@ import type { WebSocket } from 'ws';
 import { createMatch, forfeit, step, Arch, ARCHETYPES, GameEvent, GameState } from '../src/shared/sim';
 import { DEFAULT_CONFIG, GameConfig, sanitizeConfig } from '../src/shared/config';
 import type { LobbyPlayer, ServerMsg } from '../src/shared/protocol';
+import { emptyLoadout, Loadout, sanitizeLoadout } from '../src/shared/progression';
 import { botInput, BotBrain } from './bot';
+import { sanitizePerks } from '../src/shared/perks';
+import { trimSlots } from '../src/shared/cosmetics';
 
 const SNAPSHOT_EVERY = 2; // 30 snapshots per second; clients predict in between
 const MAX_QUEUE = 6;
@@ -13,6 +16,8 @@ export interface Member {
   arch: Arch;
   tapJump: boolean;
   bot: boolean;
+  /** Honour system: no accounts, so unlocks can't be verified; only the shape is clamped. */
+  loadout: Loadout;
   ws: WebSocket | null;
   queue: { s: number; b: number }[];
   lastBtn: number;
@@ -55,7 +60,7 @@ export class Room {
     const id = this.nextBotId--;
     const n = this.members.filter((m) => m.bot).length + 1;
     this.members.push({
-      id, name: `Bot ${n}`, arch: ARCHETYPES[(n - 1) % 4], tapJump: true, bot: true, ws: null,
+      id, name: `Bot ${n}`, arch: ARCHETYPES[(n - 1) % 4], tapJump: true, bot: true, loadout: emptyLoadout(), ws: null,
       queue: [], lastBtn: 0, ack: 0, brain: { last: 0, cooldown: 0 },
     });
     this.broadcastLobby();
@@ -72,7 +77,7 @@ export class Room {
   start() {
     if (this.members.length < 1) return;
     const players = this.members.slice(0, this.config.maxPlayers);
-    this.state = createMatch(players.map((m) => ({ id: m.id, name: m.name, arch: m.arch, bot: m.bot, tapJump: m.tapJump })), this.config);
+    this.state = createMatch(players.map((m) => ({ id: m.id, name: m.name, arch: m.arch, bot: m.bot, tapJump: m.tapJump, loadout: this.matchLoadout(m) })), this.config);
     for (const m of this.members) {
       m.queue = [];
       m.lastBtn = 0;
@@ -82,6 +87,13 @@ export class Room {
     this.pendingEvents = [];
     this.broadcast({ t: 'start', state: this.state });
     this.broadcastLobby();
+  }
+
+  /** The loadout used in a match: re-clamped, with perks dropped when the host turned them off. */
+  private matchLoadout(m: Member) {
+    const l = sanitizeLoadout(m.arch, m.loadout);
+    l.perks = this.config.perks ? sanitizePerks(l.perks, m.arch) : [];
+    return l;
   }
 
   toLobby() {
@@ -135,7 +147,8 @@ export class Room {
 
   broadcastLobby() {
     const inMatch = new Set(this.state?.players.map((p) => p.id) ?? []);
-    const players: LobbyPlayer[] = this.members.map((m) => ({ id: m.id, name: m.name, arch: m.arch, bot: m.bot, inMatch: inMatch.has(m.id) }));
+    const trims = trimSlots(this.members.slice(0, this.config.maxPlayers).map((m) => m.loadout.cosmetics.trim));
+    const players: LobbyPlayer[] = this.members.map((m, i) => ({ id: m.id, name: m.name, arch: m.arch, bot: m.bot, inMatch: inMatch.has(m.id), perks: this.config.perks ? sanitizePerks(m.loadout.perks, m.arch) : [], trim: trims[i] ?? i % 8 }));
     this.broadcast({ t: 'lobby', players, host: this.hostId, phase: this.phase, config: this.config });
   }
 

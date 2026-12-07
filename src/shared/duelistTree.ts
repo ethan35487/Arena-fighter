@@ -1,0 +1,61 @@
+// The Duelist's 3-deep L/H combo tree (Ethan approved, 2026-12-04), as sim frame data.
+//
+// Every number here mirrors a clip in src/fighters/duelist.ts (the rig), rounded to whole
+// 60 Hz frames: startup = hitbox start, active = hitbox length, recovery = the rest of the clip,
+// and the combo window (open / cancel / close) from the clip's Combo* events.
+// test/duelistTree.test.ts fails if the rig and this table drift apart, so re-sync after the
+// rig changes.
+//
+// Strings: a light or heavy pressed inside the window is queued and comes out at the cancel
+// frame, hit or whiff (the tree's costs assume you can whiff mid-string). Depth-3 moves have
+// no routes, so the string ends there.
+
+export interface TreeNode {
+  /** Rig clip that shows this move. */
+  clip: string;
+  /** startup / active / recovery, frames. */
+  f: [number, number, number];
+  /** Frames trimmed off the windup when this move is entered from a route (the clip's linkStart). */
+  link: number;
+  /** Combo window: [open, cancel, close] in frames from the move's start. */
+  win?: [number, number, number];
+  /** Sim move names (unarmed; the sword form is picked at run time). `finisher` means the player's finisher slot. */
+  routes?: { light?: string; heavy?: string };
+  /** Minimum hit-stun the move causes, frames (the rig's hit.stun). */
+  stun?: number;
+  /** Last move of a string (depth 3): no routes, and no cancel except into a special. */
+  ends?: boolean;
+}
+
+/** Keyed by sim move name (without `sword_`). */
+export const DUELIST_TREE: Record<string, TreeNode> = {
+  // L branch
+  jab: { clip: 'l1', f: [11, 4, 13], link: 2, win: [12, 15, 24], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 18 },
+  sideLight: { clip: 'l2', f: [11, 4, 14], link: 2, win: [12, 16, 25], routes: { light: 'finisher', heavy: 'downHeavy' }, stun: 18 },
+  finisher: { ends: true, clip: 'l3', f: [12, 5, 18], link: 1, stun: 25 },
+  finisherRise: { ends: true, clip: 'l3', f: [12, 5, 18], link: 1, stun: 25 },
+  finisherRecoil: { ends: true, clip: 'l3', f: [12, 5, 18], link: 1, stun: 25 },
+  downHeavy: { ends: true, clip: 'l2h', f: [19, 6, 19], link: 0, stun: 33 },
+  upHeavy: { clip: 'l1h', f: [16, 5, 19], link: 0, win: [17, 21, 32], routes: { light: 'lhl', heavy: 'lhh' }, stun: 36 },
+  lhl: { ends: true, clip: 'lhl', f: [11, 5, 20], link: 0, stun: 30 },
+  lhh: { ends: true, clip: 'lhh', f: [19, 6, 21], link: 0, stun: 33 },
+  // H branch
+  sideHeavy: { clip: 'heavy', f: [20, 5, 18], link: 0, win: [21, 25, 36], routes: { light: 'hl', heavy: 'hh' }, stun: 30 },
+  hl: { clip: 'hl', f: [11, 3, 16], link: 0, win: [11, 14, 24], routes: { light: 'hll', heavy: 'hlh' }, stun: 19 },
+  hll: { ends: true, clip: 'hll', f: [11, 4, 15], link: 0, stun: 24 },
+  hlh: { ends: true, clip: 'hlh', f: [18, 5, 21], link: 0, stun: 30 },
+  hh: { clip: 'hh', f: [20, 6, 20], link: 0, win: [21, 26, 38], routes: { light: 'hhl', heavy: 'hhh' }, stun: 30 },
+  hhl: { ends: true, clip: 'hhl', f: [13, 6, 17], link: 0, stun: 25 },
+  hhh: { ends: true, clip: 'hhh', f: [24, 6, 22], link: 0, stun: 36 },
+  // Dash attacks start a branch: the light one acts as L, the heavy one as H.
+  ghostStep: { clip: 'dashLight', f: [8, 4, 15], link: 0, win: [9, 12, 23], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 18 },
+  dashThrust: { clip: 'dashHeavy', f: [14, 6, 20], link: 0, win: [15, 19, 32], routes: { light: 'hl', heavy: 'hh' }, stun: 27 },
+  // Moves outside the strings, slowed to the rig's parryable timings.
+  downLight: { clip: 'l2', f: [11, 4, 14], link: 0, stun: 18 },
+  upLight: { clip: 'l1', f: [11, 4, 13], link: 0, stun: 18 },
+  airLight: { clip: 'jumpLight', f: [8, 5, 12], link: 0, stun: 18 },
+  upAirLight: { clip: 'jumpLight', f: [8, 5, 12], link: 0, stun: 18 },
+  downAirLight: { clip: 'jumpLight', f: [8, 5, 12], link: 0, stun: 18 },
+};
+
+export const duelistNode = (moveName: string): TreeNode | undefined => DUELIST_TREE[moveName.replace('sword_', '')];

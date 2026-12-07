@@ -6,9 +6,11 @@ import Phaser from 'phaser';
 import { activeHit, hitboxRect, GameEvent, GameState, Player } from '../shared/sim';
 import { moveByName } from '../shared/moves';
 import { STAGE, VIEW_H, VIEW_W, PLAYER_H } from '../shared/stage';
+import { DuelistViews } from './duelistView';
 
-export const TRIMS = [0x00f0ff, 0xff2bd6, 0x7dff3a, 0xff8a00, 0xffe600, 0x9d5cff, 0xff3355, 0x3d7bff];
-export const TRIM_CSS = TRIMS.map((c) => '#' + c.toString(16).padStart(6, '0'));
+// Trim colours live in the shared cosmetics list; the sim gives each player a unique one (Player.trim).
+export { TRIM_HEX as TRIMS, TRIM_CSS } from '../shared/cosmetics';
+import { TRIM_HEX as TRIMS, TRIM_CSS } from '../shared/cosmetics';
 const CHASSIS = 0x121624;
 const CHASSIS_EDGE = 0x1e2438;
 const WHITE = 0xffffff;
@@ -34,6 +36,7 @@ export class ArenaScene extends Phaser.Scene {
   private fx: Fx[] = [];
   private trails = new Map<number, { x: number; y: number }[]>();
   private seed = 1;
+  private duelists!: DuelistViews;
 
   constructor() {
     super('arena');
@@ -43,13 +46,14 @@ export class ArenaScene extends Phaser.Scene {
     const bg = this.add.graphics();
     drawBackground(bg);
     this.world = this.add.graphics();
-    this.fxg = this.add.graphics();
+    this.fxg = this.add.graphics().setDepth(10); // above the rigs (depth 5)
+    this.duelists = new DuelistViews(this);
   }
 
   /** Feed authoritative events (hits, kills) for effects. */
   playEvents(ev: GameEvent[], s: GameState) {
     for (const e of ev) {
-      const trimOf = (id: number) => TRIMS[(s.players.find((p) => p.id === id)?.slot ?? 0) % TRIMS.length];
+      const trimOf = (id: number) => TRIMS[(s.players.find((p) => p.id === id)?.trim ?? 0) % TRIMS.length];
       switch (e.k) {
         case 'hit': {
           this.addFx('spark', e.x, e.y, WHITE, 10 + e.kb, 14);
@@ -60,6 +64,7 @@ export class ArenaScene extends Phaser.Scene {
           this.addFx('ring', e.x, e.y, trimOf(e.v), 30, 12);
           break;
         case 'parry':
+          this.duelists.deflect(e.v);
           this.addFx('ring', e.x, e.y, WHITE, 60, 18);
           this.cameras.main.flash(60, 255, 255, 255, false);
           break;
@@ -87,12 +92,15 @@ export class ArenaScene extends Phaser.Scene {
     this.fx.push({ kind, x, y, t: 0, life, color, size, seed: this.seed });
   }
 
-  update() {
+  update(_time: number, deltaMs: number) {
     const s = this.getState();
     const g = this.world;
     g.clear();
     this.fxg.clear();
-    if (!s) return;
+    if (!s) {
+      this.duelists.endFrame(null);
+      return;
+    }
 
     drawBlastZones(g, s);
     for (const it of s.items) drawSword(g, it.x, it.y - 6, it.thrownBy >= 0 ? (s.frame * 0.6) % (Math.PI * 2) : 0, it.thrownBy >= 0 ? WHITE : 0x8fa3c7, 46);
@@ -106,11 +114,12 @@ export class ArenaScene extends Phaser.Scene {
         this.trails.delete(p.id);
         continue;
       }
-      const trim = TRIMS[p.slot % TRIMS.length];
+      const trim = TRIMS[p.trim % TRIMS.length];
       if (s.leader === p.id) drawLeaderGlow(g, p, s.frame);
-      drawFighter(g, p, trim, s.frame, this.trail(p));
+      if (p.arch === 'duelist' && this.duelists.draw(p, s, trim, deltaMs / 1000)) drawOverlays(this.fxg, p, trim, false);
+      else drawFighter(g, p, trim, s.frame, this.trail(p));
       drawOffscreenArrow(g, p, trim);
-      label.setVisible(true);
+      label.setDepth(20).setVisible(true);
       label.setPosition(Math.max(40, Math.min(VIEW_W - 40, p.x)), Math.max(16, p.y - PLAYER_H - 24));
       label.setText((s.leader === p.id ? '♛ ' : '') + p.name);
     }
@@ -119,6 +128,8 @@ export class ArenaScene extends Phaser.Scene {
       this.labels.delete(id);
     }
 
+    this.duelists.endFrame(s);
+
     this.fx = this.fx.filter((f) => f.t++ < f.life);
     for (const f of this.fx) drawFx(this.fxg, f);
   }
@@ -126,7 +137,7 @@ export class ArenaScene extends Phaser.Scene {
   private label(p: Player) {
     let l = this.labels.get(p.id);
     if (!l) {
-      l = this.add.text(0, 0, p.name, { fontFamily: 'Rajdhani, system-ui, sans-serif', fontSize: '18px', color: TRIM_CSS[p.slot % 8], fontStyle: '600' });
+      l = this.add.text(0, 0, p.name, { fontFamily: 'Rajdhani, system-ui, sans-serif', fontSize: '18px', color: TRIM_CSS[p.trim % 8], fontStyle: '600' });
       l.setOrigin(0.5, 1);
       l.setStroke('#05060a', 4);
       this.labels.set(p.id, l);
@@ -333,20 +344,24 @@ function drawFighter(g: Phaser.GameObjects.Graphics, p: Player, trim: number, fr
     }
   }
 
-  const live = activeHit(p);
   // Held sword.
   if (p.weapon === 'sword') {
     const dx = pose.handF.x - pose.shoulder.x;
     const dy = pose.handF.y - pose.shoulder.y;
     const ang = p.mode === 'attack' || p.mode === 'dash' ? Math.atan2(dy, dx) : f > 0 ? -1.0 : Math.PI + 1.0;
-    drawSword(g, pose.handF.x, pose.handF.y, ang, live ? WHITE : trim, 50, true);
+    drawSword(g, pose.handF.x, pose.handF.y, ang, activeHit(p) ? WHITE : trim, 50, true);
   }
+  drawOverlays(g, p, trim, true);
+}
 
-  // Active hitbox: bright white, the only white thing on a fighter.
+/** Hitbox, parry flash and shield bubble. Shared by the placeholder and the rigged fighters. */
+function drawOverlays(g: Phaser.GameObjects.Graphics, p: Player, trim: number, solidHitbox: boolean) {
+  // Active hitbox in white. The rig's white blade and smear already show the swing, so it only gets a faint outline of the real box.
+  const live = activeHit(p);
   if (live) {
     const r = hitboxRect(p, live);
-    g.fillStyle(WHITE, 0.28).fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
-    g.lineStyle(2, WHITE, 0.9).strokeRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+    g.fillStyle(WHITE, solidHitbox ? 0.28 : 0.06).fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+    g.lineStyle(solidHitbox ? 2 : 1, WHITE, solidHitbox ? 0.9 : 0.35).strokeRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
   }
 
   if (p.flash > 0) g.lineStyle(3, WHITE, p.flash / 10).strokeCircle(p.x, p.y - PLAYER_H / 2, 44);

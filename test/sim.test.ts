@@ -154,15 +154,22 @@ test('shield blocks, and a tight tap parries', () => {
   step(s, { 2: B.SHIELD });
   run(s, 20, () => ({ 2: B.SHIELD }));
   step(s, { 1: B.LIGHT, 2: B.SHIELD });
-  run(s, 10, () => ({ 1: 0, 2: B.SHIELD }));
+  let blocked = false;
+  for (let i = 0; i < 20; i++) {
+    step(s, { 1: 0, 2: B.SHIELD });
+    if (s.events.some((e) => e.k === 'block')) blocked = true;
+  }
+  assert.ok(blocked, 'block event');
   assert.equal(b.damage, 0, 'blocked hits do no damage');
   run(s, 40, () => ({ 1: 0, 2: 0 }));
   // Now parry: press shield just before the jab's active frame.
   b.x = a.x + 45;
+  // The Duelist jab winds up for 11 frames, so the parry goes in 3 frames before it lands.
   step(s, { 1: B.LIGHT, 2: 0 });
+  run(s, 8, () => ({ 1: 0, 2: 0 }));
   step(s, { 1: 0, 2: B.SHIELD });
   let parried = false;
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 8; i++) {
     step(s, { 1: 0, 2: B.SHIELD });
     if (s.events.some((e) => e.k === 'parry')) parried = true;
   }
@@ -200,8 +207,9 @@ test('Warden + Sword parry triggers Counter-Edge', () => {
   w.x = a.x + 45;
   a.facing = 1;
   step(s, { 1: B.LIGHT, 2: 0 });
+  run(s, 8, () => ({ 1: 0, 2: 0 }));
   step(s, { 1: 0, 2: B.SHIELD });
-  run(s, 6, () => ({ 1: 0, 2: B.SHIELD }));
+  run(s, 8, () => ({ 1: 0, 2: B.SHIELD }));
   assert.ok(a.damage >= 12, 'counter hit landed');
   assert.equal(a.mode, 'hitstun');
 });
@@ -244,7 +252,7 @@ test('Duelist + Sword Blade Dance speeds up the next attack', () => {
   a.weapon = 'sword';
   a.combo = 3;
   tap(s, 1, B.HEAVY);
-  assert.ok(a.mvStartup < 13, `startup ${a.mvStartup}`);
+  assert.ok(a.mvStartup < 20, `startup ${a.mvStartup} (combo-tree heavy is 20 without Blade Dance)`);
 });
 
 test('sudden death shrinks blast zones and stops life gain', () => {
@@ -253,6 +261,59 @@ test('sudden death shrinks blast zones and stops life gain', () => {
   assert.equal(s.suddenDeath, true);
   run(s, 70);
   assert.ok(s.blast.r < 1500);
+});
+
+test('movement uses the Duelist rig timing: run-up, variable jump height, platform reach', () => {
+  const peak = (hold: number) => {
+    const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+    run(s, 5);
+    const a = P(s, 1);
+    const y0 = a.y;
+    let top = 0;
+    for (let f = 0; f < 60; f++) {
+      step(s, { 1: f < hold ? B.JUMP : 0 });
+      top = Math.max(top, y0 - a.y);
+    }
+    return top;
+  };
+  const full = peak(40);
+  const hop = peak(1);
+  assert.ok(full > 150 && full < 170, `full jump ${full}`);
+  assert.ok(hop < full * 0.6, `tap should short hop (${hop} vs ${full})`);
+
+  const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+  run(s, 5);
+  const a = P(s, 1);
+  run(s, 4, () => ({ 1: B.RIGHT }));
+  assert.ok(a.vx > 3.5 && a.vx < 6.5, `still accelerating after 4 frames (${a.vx})`);
+  run(s, 12, () => ({ 1: B.RIGHT }));
+  assert.ok(a.vx > 6.9, `at top speed after ~0.25 s (${a.vx})`);
+  run(s, 5, () => ({ 1: 0 }));
+  assert.ok(a.vx > 1 && a.vx < 3.5, `stop slides a little for the brake skid (${a.vx})`);
+
+  // a full jump plus a double jump clears the 170 px step up to a side platform
+  const b = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+  run(b, 5);
+  const c = P(b, 1);
+  const y0 = c.y;
+  let top = 0;
+  for (let f = 0; f < 70; f++) {
+    step(b, { 1: f < 20 || f >= 22 ? B.JUMP : 0 });
+    top = Math.max(top, y0 - c.y);
+  }
+  assert.ok(top > 260, `jump + double jump height ${top}`);
+});
+
+test('Duelist lights have a parryable windup that matches the rig', () => {
+  const s = two();
+  run(s, 5);
+  const a = P(s, 1);
+  tap(s, 1, B.LIGHT);
+  assert.equal(a.mvStartup, 11);
+  assert.ok(a.mvStartup > 8, 'windup is longer than the 8-frame parry window');
+  const b = P(s, 2);
+  tap(s, 2, B.LIGHT);
+  assert.equal(b.mvStartup, 3, 'other archetypes keep their own timing');
 });
 
 console.log(`\n${passed} sim tests passed`);

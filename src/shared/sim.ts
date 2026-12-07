@@ -6,6 +6,10 @@ import { B } from './input';
 import { DEFAULT_CONFIG, GameConfig } from './config';
 import { STAGE, PLAYER_H, PLAYER_HW, Platform } from './stage';
 import { Dir, Move, Tier, moveByName, pickMove, SPECIAL_HITS } from './moves';
+import { duelistNode } from './duelistTree';
+import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
+import { emptyLoadout, Loadout, moveVariants } from './progression';
+import { trimSlots } from './cosmetics';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
 export const ARCHETYPES: Arch[] = ['duelist', 'brawler', 'skirmisher', 'warden'];
@@ -18,6 +22,8 @@ export type Mode =
 export interface Player {
   id: number;
   slot: number;
+  /** Index into cosmetics TRIMS: unique per match, from each player's trim preference (earlier slots win). */
+  trim: number;
   name: string;
   arch: Arch;
   bot: boolean;
@@ -74,6 +80,14 @@ export interface Player {
   placement: number;
   /** Frames left on a short flash for UI feedback (armour absorb, parry). */
   flash: number;
+  /** Chosen move variants, perks and cosmetics (see progression.ts). */
+  loadout: Loadout;
+  /** Slot -> variant name, resolved from the loadout once at match start. */
+  variants: Record<string, string>;
+  /** Light attacks chained on hit so far (the Duelist's third one is the finisher). */
+  chain: number;
+  /** Duelist combo tree: the move queued by a press inside the current move's combo window ('' = none). */
+  route: string;
 }
 
 export interface Item {
@@ -121,33 +135,45 @@ export interface PlayerSetup {
   arch: Arch;
   bot?: boolean;
   tapJump?: boolean;
+  loadout?: Loadout;
 }
 
 // ---------------------------------------------------------------- tuning
 
-const GRAVITY = 0.9;
-const MAX_FALL = 14;
-const FAST_FALL = 21;
+// Movement numbers come from the Duelist movement rig (preview-src/movement.ts MOVE, px/s there,
+// px/frame here). They are not shrunk to the 70 px fighter: the stage's platforms and blast
+// zones are laid out for these distances, so speeds stay 1:1 and the timing (frames to top
+// speed, jump arc, dash length) matches what the animations were made for.
+const GRAVITY = 0.75; // 2700 px/s^2
+const HITSTUN_GRAVITY = 0.9; // knockback arcs keep the prototype's tuning
+const MAX_FALL = 17; // 1020 px/s
+const FAST_FALL = 26; // 1560 px/s
 const MAX_FALL_HITSTUN = 30;
-const RUN_SPEED = 7;
-const AIR_SPEED = 6.5;
+const RUN_SPEED = 7; // 420 px/s
+const RUN_ACCEL = 0.267; // fraction of the gap to top speed closed per frame (~0.12 s to full run)
+const RUN_STOP = 0.79; // speed kept per frame with no input (gives the brake skid time to read)
+const AIR_SPEED = 6.3; // 380 px/s
 const AIR_ACCEL = 0.6;
-const JUMP_V = -17;
-const SHORT_HOP_V = -12;
-const DOUBLE_JUMP_V = -15.5;
-const JUMPSQUAT = 4;
+const JUMP_V = -16; // 960 px/s
+const SHORT_HOP_V = -11;
+const HOP_CUT = 0.5; // letting go of jump while rising cuts the climb: tap = short hop
+const DOUBLE_JUMP_V = -14.67; // 880 px/s
+const JUMPSQUAT = 3;
 const AIR_JUMP_DELAY = 3; // W in the air waits this long so W+attack can become an up-aerial
 const DASH_FRAMES = 11;
-const DASH_SPEED_GROUND = 14;
-const DASH_SPEED_AIR = 12.5;
-const DASH_COOLDOWN = 36;
+const DASH_SPEED_GROUND = 15; // 900 px/s
+const DASH_SPEED_AIR = 13; // 780 px/s
+const DASH_COOLDOWN = 20;
 const DODGE_IFRAMES: [number, number] = [2, 8];
 const SHIELD_MAX = 100;
 const SHIELD_DRAIN = 0.22;
 const SHIELD_REGEN = 0.35;
-const PARRY_WINDOW = 6;
-const WARDEN_PARRY_WINDOW = 10;
+const PARRY_WINDOW = 8;
+const DUELIST_PARRY_WINDOW = 12; // matches the rig's parry (active f2 to f14)
+const WARDEN_PARRY_WINDOW = 14; // Warden keeps the widest window
 const PARRY_STUN = 36;
+const DISARM_STUN = 18; // Duelist 'Disarm' riposte: their sword goes flying, but the stun is short
+const DUELIST_FINISHER_CHAIN = 2; // lights already chained before the finisher comes out
 const SHIELDBREAK_STUN = 150;
 const CANCEL_WINDOW = 6;
 const DUELIST_CANCEL_WINDOW = 12;
@@ -162,10 +188,13 @@ const SWORD_THROW_SPEED = 20;
 export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_CONFIG): GameState {
   const n = setups.length;
   const main = STAGE.platforms[0];
+  const trims = trimSlots(setups.map((s) => s.loadout?.cosmetics?.trim));
   const players = setups.map((s, i): Player => {
+    const perks = sanitizePerks(s.loadout?.perks ?? [], s.arch);
+    const shield = SHIELD_MAX * perkMods(perks, s.arch).shieldMul;
     const x = n === 1 ? 800 : main.x1 + 100 + (i * (main.x2 - main.x1 - 200)) / (n - 1);
     return {
-      id: s.id, slot: i, name: s.name, arch: s.arch, bot: !!s.bot, tapJump: s.tapJump !== false,
+      id: s.id, slot: i, trim: trims[i], name: s.name, arch: s.arch, bot: !!s.bot, tapJump: s.tapJump !== false,
       x, y: main.y, vx: 0, vy: 0, facing: x < 800 ? 1 : -1,
       grounded: true, dropTimer: 0, downHeld: 0, jumps: 1, airDashes: airDashesFor(s.arch),
       usedUpSpecial: false, usedSideSpecial: false, fastFall: false,
@@ -173,9 +202,10 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       move: null, moveFrame: 0, mvStartup: 0, mvActive: 0, mvTotal: 0, hitIds: [], moveHit: false,
       dashCd: 0, dashX: 0, dashY: 0,
       damage: 0, lives: config.startingLives, kills: 0, streak: 0, lastHitBy: -1, lastHitFrame: -9999,
-      invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: SHIELD_MAX, shieldPressFrame: -9999,
+      invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: shield, shieldPressFrame: -9999,
       weapon: null, combo: 0, comboTimer: 0,
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
+      loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
     };
   });
   return {
@@ -241,7 +271,7 @@ function tickTimers(p: Player) {
   if (p.flash > 0) p.flash--;
   if (p.comboTimer > 0 && --p.comboTimer === 0) p.combo = 0;
   if (p.bufferTimer > 0 && --p.bufferTimer === 0) p.buffer = 0;
-  if (p.mode !== 'shield' && p.mode !== 'shieldbreak') p.shieldHp = Math.min(SHIELD_MAX, p.shieldHp + SHIELD_REGEN);
+  if (p.mode !== 'shield' && p.mode !== 'shieldbreak') p.shieldHp = Math.min(shieldMax(p), p.shieldHp + SHIELD_REGEN);
 }
 
 function consume(p: Player, bits: number): boolean {
@@ -282,7 +312,7 @@ function updatePlayer(s: GameState, p: Player) {
       if (p.jumpFromUp && tryAttack(s, p, false)) break;
       if (p.timer >= JUMPSQUAT) {
         const stillHeld = held(p, p.jumpFromUp ? B.UP : B.JUMP);
-        p.vy = stillHeld ? JUMP_V : SHORT_HOP_V;
+        p.vy = (stillHeld ? JUMP_V : SHORT_HOP_V) * modsOf(p).jumpMul;
         p.grounded = false;
         p.mode = 'air';
         p.timer = 0;
@@ -293,12 +323,21 @@ function updatePlayer(s: GameState, p: Player) {
       break;
     case 'dash':
       p.timer++;
-      if (p.timer >= DODGE_IFRAMES[0] && p.timer <= DODGE_IFRAMES[1] && !p.respawnInvuln) p.invuln = Math.max(p.invuln, 1);
+      // Duelist dash attack: heavy during a ground dash (Lunging Thrust, or Ghost Step if equipped).
+      if (p.arch === 'duelist' && p.grounded && p.dashY === 0 && p.timer >= 3 && p.buffer & B.HEAVY) {
+        consume(p, B.HEAVY);
+        p.facing = (p.dashX >= 0 ? 1 : -1);
+        p.dashCd = DASH_COOLDOWN + modsOf(p).dashCdAdd;
+        p.chain = 0;
+        startMove(s, p, slotMove(p, p.variants.dashAttack === 'ghostStep' ? 'ghostStep' : 'dashThrust'));
+        break;
+      }
+      if (p.timer >= DODGE_IFRAMES[0] && p.timer <= DODGE_IFRAMES[1] + modsOf(p).dodgeIframeAdd && !p.respawnInvuln) p.invuln = Math.max(p.invuln, 1);
       if (p.grounded && p.dashY === 0) {
-        p.vx = p.dashX * DASH_SPEED_GROUND;
+        p.vx = p.dashX * DASH_SPEED_GROUND * modsOf(p).dashSpeedMul;
       } else {
-        p.vx = p.dashX * DASH_SPEED_AIR;
-        p.vy = p.dashY * DASH_SPEED_AIR;
+        p.vx = p.dashX * DASH_SPEED_AIR * modsOf(p).dashSpeedMul;
+        p.vy = p.dashY * DASH_SPEED_AIR * modsOf(p).dashSpeedMul;
       }
       integrate(s, p, false);
       if (p.timer >= DASH_FRAMES) {
@@ -306,7 +345,7 @@ function updatePlayer(s: GameState, p: Player) {
         p.vy *= 0.4;
         p.mode = p.grounded ? 'idle' : 'air';
         p.timer = 0;
-        p.dashCd = DASH_COOLDOWN;
+        p.dashCd = DASH_COOLDOWN + modsOf(p).dashCdAdd;
       }
       break;
     case 'attack':
@@ -360,6 +399,7 @@ function setMode(p: Player, mode: Mode, timer: number) {
 
 function actionable(s: GameState, p: Player) {
   const d = dirX(p);
+  hopCut(p);
 
   // Pending W-jump in the air: an attack pressed in the window turns it into an up-aerial.
   if (p.pendingAirJump > 0) {
@@ -431,30 +471,38 @@ function actionable(s: GameState, p: Player) {
     } else p.downHeld = 0;
     if (d !== 0 && !crouch) {
       p.facing = d as 1 | -1;
-      p.vx += Math.sign(d * RUN_SPEED - p.vx) * Math.min(1.6, Math.abs(d * RUN_SPEED - p.vx));
+      p.vx += (d * RUN_SPEED - p.vx) * RUN_ACCEL;
     } else {
-      p.vx *= 0.7;
+      p.vx *= RUN_STOP;
       if (Math.abs(p.vx) < 0.2) p.vx = 0;
     }
   } else {
     p.mode = 'air';
     p.downHeld = 0;
     if (d !== 0) {
-      if (Math.abs(p.vx) > AIR_SPEED) p.vx *= 0.96;
-      else p.vx = Math.max(-AIR_SPEED, Math.min(AIR_SPEED, p.vx + d * AIR_ACCEL));
+      const air = AIR_SPEED * modsOf(p).airSpeedMul;
+      if (Math.abs(p.vx) > air) p.vx *= 0.96;
+      else p.vx = Math.max(-air, Math.min(air, p.vx + d * AIR_ACCEL));
     } else p.vx *= 0.97;
     if (held(p, B.DOWN) && !(p.prev & B.DOWN) && p.vy > -2) p.fastFall = true;
   }
   integrate(s, p);
 }
 
+/** Releasing the jump key while still rising from a ground jump halves the climb (variable jump height). */
+function hopCut(p: Player) {
+  if (p.grounded || p.vy >= 0 || p.jumps < 1) return;
+  const key = p.jumpFromUp ? B.UP : B.JUMP;
+  if (p.prev & key && !(p.btn & key)) p.vy *= HOP_CUT;
+}
+
 function doubleJump(p: Player) {
   p.jumps--;
-  p.vy = DOUBLE_JUMP_V;
+  p.vy = DOUBLE_JUMP_V * modsOf(p).jumpMul;
   p.fastFall = false;
   const d = dirX(p);
   if (d) {
-    p.vx = d * AIR_SPEED;
+    p.vx = d * AIR_SPEED * modsOf(p).airSpeedMul;
     p.facing = d as 1 | -1;
   }
 }
@@ -474,7 +522,7 @@ function startDash(p: Player) {
   setMode(p, 'dash', 0);
 }
 
-function tryAttack(s: GameState, p: Player, aerial: boolean): boolean {
+function tryAttack(s: GameState, p: Player, aerial: boolean, fromCancel = false): boolean {
   let tier: Tier | 0 = 0;
   if (p.buffer & B.SPECIAL) tier = 3;
   else if (p.buffer & B.HEAVY) tier = 2;
@@ -489,15 +537,47 @@ function tryAttack(s: GameState, p: Player, aerial: boolean): boolean {
   const d = dirX(p);
   if (d !== 0 && !aerial) p.facing = d as 1 | -1;
   if (tier === 3 && d !== 0) p.facing = d as 1 | -1;
-  const mv = pickMove(tier, dir, aerial, p.weapon === 'sword');
+  // Lights chained on hit count up; the Duelist's third grounded light is its finisher slot.
+  const prevTier = fromCancel && p.move ? moveByName(p.move).tier : 0;
+  const chain = tier === 1 && prevTier === 1 ? p.chain + 1 : 0;
+  let mv = pickMove(tier, dir, aerial, p.weapon === 'sword');
+  if (p.arch === 'duelist' && !aerial && tier === 1 && (dir === 'neutral' || dir === 'side')) {
+    // Combo tree: J always opens with l1; the rest of the string comes from routes (updateAttack).
+    mv = slotMove(p, 'jab');
+    p.chain = 0;
+  } else if (p.arch === 'duelist' && tier === 1 && !aerial && chain >= DUELIST_FINISHER_CHAIN) {
+    mv = finisherSlot(p);
+    p.chain = -1; // the light after a finisher starts a fresh chain
+  } else {
+    p.chain = chain;
+  }
   startMove(s, p, mv);
   return true;
+}
+
+/** The Duelist's finisher slot (Stepping Thrust, or the mastery sidegrade the player picked). */
+function finisherSlot(p: Player): Move {
+  const v = p.variants.finisher;
+  return slotMove(p, v === 'finisherRise' || v === 'finisherRecoil' ? v : 'finisher');
+}
+
+/** A sim-picked move, in its sword form if the player is holding one. */
+function slotMove(p: Player, name: string): Move {
+  return moveByName(p.weapon === 'sword' ? 'sword_' + name : name);
 }
 
 /** Archetype and weapon twists that change a move's timing when it starts. */
 function startMove(s: GameState, p: Player, mv: Move) {
   let startup = mv.startup;
+  let active = mv.active;
   let recovery = mv.recovery;
+  // Duelist: frame data from the combo tree, matching the rig (a route trims the windup a little).
+  const node = p.arch === 'duelist' ? duelistNode(mv.name) : undefined;
+  if (node) {
+    [startup, active, recovery] = node.f;
+    if (p.mode === 'attack') startup = Math.max(1, startup - node.link);
+  }
+  p.route = '';
   // Duelist + Sword, Blade Dance: each hit in the current combo makes the next attack faster.
   if (p.arch === 'duelist' && p.weapon === 'sword' && p.combo > 0) {
     const bonus = Math.min(3, p.combo);
@@ -506,12 +586,13 @@ function startMove(s: GameState, p: Player, mv: Move) {
   }
   // Brawler + Sword, Greatsword Grip: heavy swings are slower.
   if (p.arch === 'brawler' && p.weapon === 'sword' && mv.tier === 2) startup += 4;
+  if (mv.tier === 2) startup += modsOf(p).heavyStartupAdd; // Iron Frame
   p.mode = 'attack';
   p.move = mv.name;
   p.moveFrame = 0;
   p.mvStartup = startup;
-  p.mvActive = mv.active;
-  p.mvTotal = startup + mv.active + recovery;
+  p.mvActive = active;
+  p.mvTotal = startup + active + recovery;
   p.hitIds = [];
   p.moveHit = false;
   p.timer = 0;
@@ -524,7 +605,7 @@ function startMove(s: GameState, p: Player, mv: Move) {
 }
 
 function moveArmor(p: Player, mv: Move): number {
-  if (p.arch !== 'brawler' || mv.tier !== 2) return mv.armor ?? 0;
+  if (p.arch !== 'brawler' || mv.tier !== 2) return Math.max(mv.armor ?? 0, mv.tier === 2 ? modsOf(p).heavyArmor : 0);
   if (p.weapon === 'sword') return 999; // Greatsword Grip: fully armoured heavy swings
   return BRAWLER_ARMOR; // Brawler base trait: super armour on heavy attacks
 }
@@ -539,12 +620,47 @@ function updateAttack(s: GameState, p: Player) {
   p.moveFrame++;
   const f = p.moveFrame;
 
+  // Duelist combo tree: J/K inside the window queues the next move; it comes out at the cancel frame, hit or whiff.
+  const node = p.arch === 'duelist' && p.grounded ? duelistNode(mv.name) : undefined;
+
+  // Duelist parry-cancel: L during your own grounded attack turns it into a parry, either as a feint
+  // before the hitbox comes out, or in recovery from the cancel frame (string enders: 4 frames after
+  // the hitbox ends). Active frames always commit, and the parry beats a queued route.
+  if (p.arch === 'duelist' && p.grounded && mv.name !== 'throw' && p.buffer & B.SHIELD && held(p, B.SHIELD)) {
+    const from = node?.win ? node.win[1] + (p.mvStartup - node.f[0]) : p.mvStartup + p.mvActive + 4;
+    if (f <= p.mvStartup || f >= from) {
+      consume(p, B.SHIELD);
+      p.route = '';
+      setMode(p, 'shield', 0);
+      p.vx *= 0.5;
+      return;
+    }
+  }
+  if (node?.win && node.routes) {
+    const shift = p.mvStartup - node.f[0]; // the window moves with the hitbox (route links, Blade Dance, perks)
+    const [open, cancel, close] = node.win.map((x) => x + shift);
+    if (!p.route && f >= open && f <= close + modsOf(p).cancelWindowAdd) {
+      if (node.routes.heavy && consume(p, B.HEAVY)) p.route = node.routes.heavy;
+      else if (node.routes.light && consume(p, B.LIGHT)) p.route = node.routes.light;
+    }
+    if (p.route && f >= cancel) {
+      const next = p.route === 'finisher' ? finisherSlot(p) : slotMove(p, p.route);
+      const d = dirX(p);
+      if (d !== 0) p.facing = d as 1 | -1;
+      startMove(s, p, next);
+      updateAttack(s, p);
+      return;
+    }
+  }
+
   // Cancels: on hit, a higher-tier attack can interrupt the rest of this move.
-  const window = p.arch === 'duelist' ? DUELIST_CANCEL_WINDOW : CANCEL_WINDOW;
+  // Duelist combo-tree moves only cancel into specials this way; their strings use the routes above.
+  const window = (p.arch === 'duelist' ? DUELIST_CANCEL_WINDOW : CANCEL_WINDOW) + modsOf(p).cancelWindowAdd;
   if (p.moveHit && f > p.mvStartup && f <= p.mvStartup + p.mvActive + window && mv.name !== 'throw') {
     const next: Tier | 0 = p.buffer & B.SPECIAL ? 3 : p.buffer & B.HEAVY ? 2 : p.buffer & B.LIGHT ? 1 : 0;
-    const allowed = next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3);
-    if (next && allowed && tryAttack(s, p, !p.grounded)) {
+    const inString = !!node && (!!node.routes || !!node.ends);
+    const allowed = inString ? next === 3 : next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3);
+    if (next && allowed && tryAttack(s, p, !p.grounded, true)) {
       updateAttack(s, p);
       return;
     }
@@ -558,6 +674,18 @@ function updateAttack(s: GameState, p: Player) {
     p.grounded = false;
     p.fastFall = false;
   }
+  if ((base === 'finisher' || base === 'dashThrust') && f === p.mvStartup) p.vx = p.facing * (base === 'finisher' ? 7 : 12);
+  if (base === 'finisherRecoil' && f === 1) p.vx = -p.facing * 8;
+  if (base === 'ghostStep' && f > p.mvStartup && f <= p.mvStartup + p.mvActive) p.vx = p.facing * 13; // passes through them
+  // Duelist string moves that travel: Passing iai runs through, Sky-piercer and Rending leap hop.
+  if (p.arch === 'duelist' && p.grounded) {
+    if (base === 'hlh' && f === p.mvStartup) p.vx = p.facing * 11;
+    if ((base === 'lhl' && f === p.mvStartup - 2) || (base === 'hhh' && f === p.mvStartup - 8)) {
+      p.vy = base === 'lhl' ? -8 : -7;
+      p.vx = p.facing * 3;
+      p.grounded = false;
+    }
+  }
   if (base === 'sideSpecial' && f === p.mvStartup) {
     p.vx = p.facing * 13;
     if (!p.grounded) p.vy = Math.min(p.vy, -3);
@@ -566,7 +694,7 @@ function updateAttack(s: GameState, p: Player) {
     const up = held(p, B.UP);
     s.items.push({
       id: s.nextItemId++, kind: p.weapon, x: p.x + p.facing * 24, y: p.y - 40,
-      vx: up ? p.facing * 6 : p.facing * SWORD_THROW_SPEED, vy: up ? -18 : -2,
+      vx: up ? p.facing * 6 : p.facing * SWORD_THROW_SPEED * modsOf(p).throwSpeedMul, vy: up ? -18 : -2,
       grounded: false, thrownBy: p.id, flyTimer: 45,
     });
     p.weapon = null;
@@ -574,8 +702,9 @@ function updateAttack(s: GameState, p: Player) {
 
   if (mv.aerial && !p.grounded) {
     const d = dirX(p);
-    if (d) p.vx = Math.max(-AIR_SPEED, Math.min(AIR_SPEED, p.vx + d * AIR_ACCEL * 0.6));
-  } else if (p.grounded && base !== 'sideSpecial') {
+    const air = AIR_SPEED * modsOf(p).airSpeedMul;
+    if (d) p.vx = Math.max(-air, Math.min(air, p.vx + d * AIR_ACCEL * 0.6));
+  } else if (p.grounded && base !== 'sideSpecial' && !(base === 'ghostStep' && f <= p.mvStartup + p.mvActive)) {
     p.vx *= 0.8;
   }
 
@@ -608,7 +737,8 @@ function integrate(s: GameState, p: Player, gravity = true, maxFall = MAX_FALL, 
   const prevY = p.y;
   if (gravity) {
     const cap = p.fastFall && p.mode !== 'hitstun' ? FAST_FALL : maxFall;
-    p.vy = Math.min(cap, p.vy + GRAVITY * gravityScale * (p.fastFall ? 1.6 : 1));
+    const g = p.mode === 'hitstun' ? HITSTUN_GRAVITY : GRAVITY;
+    p.vy = Math.min(cap, p.vy + g * gravityScale * (p.fastFall ? 1.6 : 1));
     if (p.fastFall && p.vy < cap && p.vy > 0) p.vy = cap;
   }
   p.x += p.vx;
@@ -712,7 +842,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   const cy = vic.y - PLAYER_H / 2;
 
   if (vic.mode === 'shield' || vic.mode === 'shieldstun') {
-    const window = vic.arch === 'warden' ? WARDEN_PARRY_WINDOW : PARRY_WINDOW;
+    const window = Math.max(2, (vic.arch === 'warden' ? WARDEN_PARRY_WINDOW : vic.arch === 'duelist' ? DUELIST_PARRY_WINDOW : PARRY_WINDOW) + modsOf(vic).parryWindowAdd);
     if (vic.mode === 'shield' && s.frame - vic.shieldPressFrame <= window) {
       parry(s, vic, att, cx, cy);
       return 'parry';
@@ -732,7 +862,9 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     return 'block';
   }
 
-  vic.damage = Math.min(999, vic.damage + mv.dmg);
+  const src = att ?? s.players.find((q) => q.id === creditId) ?? null;
+  const dmg = perkDamage(src, vic, mv);
+  vic.damage = Math.min(999, vic.damage + dmg);
   vic.lastHitBy = creditId;
   vic.lastHitFrame = s.frame;
 
@@ -747,7 +879,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     }
   }
 
-  const kb = mv.base + vic.damage * mv.growth;
+  const kb = (mv.base + vic.damage * mv.growth) * modsOf(vic).kbTakenMul * (src ? (vic.id === s.leader ? modsOf(src).leaderKbMul : modsOf(src).otherKbMul) : 1);
   const rad = (mv.angle * Math.PI) / 180;
   let lx = Math.cos(rad) * dir;
   let ly = Math.sin(rad); // y-up
@@ -766,7 +898,9 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   vic.vx = lx * kb;
   vic.vy = -ly * kb;
   if (vic.grounded && vic.vy < 0) vic.grounded = false;
-  setMode(vic, 'hitstun', Math.min(HITSTUN_MAX, Math.floor(kb * 1.6) + 4));
+  // Duelist string moves hold the target for at least the rig's stun, so strings combo at low damage.
+  const minStun = att && att.arch === 'duelist' ? duelistNode(mv.name)?.stun ?? 0 : 0;
+  setMode(vic, 'hitstun', Math.min(HITSTUN_MAX, Math.max(minStun, Math.floor(kb * 1.6) + 4)));
   vic.fastFall = false;
   vic.pendingAirJump = 0;
   vic.usedUpSpecial = false; // getting hit gives your recovery back
@@ -782,8 +916,36 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     att.combo++;
     att.comboTimer = COMBO_RESET;
   }
-  s.events.push({ k: 'hit', a: creditId, v: vic.id, dmg: mv.dmg, x: cx, y: cy, kb });
+  s.events.push({ k: 'hit', a: creditId, v: vic.id, dmg, x: cx, y: cy, kb });
   return 'hit';
+}
+
+/** Damage after loadout perks: flat changes first, then the attacker's and victim's multipliers. */
+function perkDamage(src: Player | null, vic: Player, mv: Move): number {
+  let d = mv.dmg;
+  if (src) {
+    const m = modsOf(src);
+    if (mv.tier === 1) d += m.lightDmgAdd;
+    if (mv.name.startsWith('sword_')) d += m.swordDmgAdd;
+    if (mv === SPECIAL_HITS.thrownSword) d += m.thrownDmgAdd;
+    d = Math.max(1, d) * m.dmgDealtMul;
+  }
+  return Math.max(1, d * modsOf(vic).dmgTakenMul);
+}
+
+// Perk ids travel in snapshots (in the loadout); their combined numbers are rebuilt locally and cached.
+const modsCache = new Map<string, PerkMods>();
+function modsOf(p: Player): PerkMods {
+  const perks = p.loadout.perks;
+  if (perks.length === 0) return NEUTRAL_MODS;
+  const key = p.arch + '|' + perks.join(',');
+  let m = modsCache.get(key);
+  if (!m) modsCache.set(key, (m = perkMods(perks, p.arch)));
+  return m;
+}
+
+function shieldMax(p: Player) {
+  return SHIELD_MAX * modsOf(p).shieldMul;
 }
 
 function parry(s: GameState, vic: Player, att: Player | null, x: number, y: number) {
@@ -807,7 +969,15 @@ function parry(s: GameState, vic: Player, att: Player | null, x: number, y: numb
     vic.hitIds = [att.id];
     return;
   }
-  setMode(att, 'stunned', PARRY_STUN);
+  let stun = PARRY_STUN;
+  if (vic.arch === 'duelist' && vic.variants.riposte === 'disarm' && att.weapon) {
+    // Disarm: their sword flies away from you; trade most of the punish window for it.
+    const away = att.x >= vic.x ? 1 : -1;
+    s.items.push({ id: s.nextItemId++, kind: att.weapon, x: att.x, y: att.y - 50, vx: away * 7, vy: -12, grounded: false, thrownBy: -1, flyTimer: 0 });
+    att.weapon = null;
+    stun = DISARM_STUN;
+  }
+  setMode(att, 'stunned', stun);
   att.vx = 0;
 }
 
@@ -924,7 +1094,7 @@ function respawn(s: GameState, p: Player) {
   p.jumps = 1;
   p.airDashes = airDashesFor(p.arch);
   p.usedUpSpecial = p.usedSideSpecial = false;
-  p.shieldHp = SHIELD_MAX;
+  p.shieldHp = shieldMax(p);
   p.invuln = s.config.respawnInvulnFrames;
   p.respawnInvuln = true;
   p.hitstop = 0;

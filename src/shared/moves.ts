@@ -54,6 +54,22 @@ const UNARMED: Record<string, Move> = {
   // Specials (tier 3). Up-special is the recovery move.
   upSpecial: m('upSpecial', 3, true, [3, 12, 16], 6, 6, 0.05, 80, { x: 0, y: -50, w: 54, h: 64 }, { landLag: 8 }),
   sideSpecial: m('sideSpecial', 3, true, [8, 6, 16], 8, 6, 0.1, 35, { x: 30, y: -40, w: 54, h: 42 }, { landLag: 8 }),
+  // Duelist slot moves: picked by the sim, not by pickMove. Defaults first, then the
+  // mastery sidegrades (see progression.ts). Different jobs, never strictly stronger.
+  finisher: m('finisher', 1, false, [6, 3, 15], 6, 7, 0.11, 28, { x: 46, y: -42, w: 62, h: 18 }), // Stepping Thrust
+  finisherRise: m('finisherRise', 1, false, [5, 4, 15], 6, 8, 0.08, 84, { x: 22, y: -62, w: 50, h: 60 }), // Crescent Rise
+  finisherRecoil: m('finisherRecoil', 1, false, [5, 3, 9], 4, 6, 0.07, 35, { x: 38, y: -40, w: 52, h: 22 }, { shieldDmg: 4 }), // Recoil Cut
+  dashThrust: m('dashThrust', 2, false, [10, 4, 20], 12, 8, 0.22, 32, { x: 52, y: -42, w: 72, h: 22 }), // Lunging Thrust
+  ghostStep: m('ghostStep', 2, false, [4, 8, 16], 8, 6, 0.12, 45, { x: 0, y: -36, w: 70, h: 60 }, { centred: true }), // Ghost Step
+  // Duelist combo-tree moves, reached only through strings (see duelistTree.ts for timing and routes).
+  hl: m('hl', 1, false, [11, 3, 16], 4, 4, 0.04, 30, { x: 24, y: -44, w: 32, h: 22 }, { shieldDmg: 8 }), // Pommel strike
+  hh: m('hh', 2, false, [20, 6, 20], 11, 7, 0.16, 76, { x: 18, y: -74, w: 72, h: 64 }, { shieldDmg: 20 }), // Rising crescent
+  lhl: m('lhl', 1, false, [11, 5, 20], 5, 7, 0.06, 72, { x: 34, y: -72, w: 52, h: 44 }), // Sky-piercer
+  lhh: m('lhh', 2, false, [19, 6, 21], 12, 8, 0.18, -70, { x: 32, y: -50, w: 72, h: 64 }), // Meteor wheel (spike)
+  hll: m('hll', 1, false, [11, 4, 15], 5, 6, 0.05, 80, { x: 38, y: -10, w: 62, h: 20 }, { shieldDmg: 3 }), // Low sweep
+  hlh: m('hlh', 2, false, [18, 5, 21], 10, 7, 0.18, 30, { x: 30, y: -30, w: 80, h: 24 }), // Passing iai
+  hhl: m('hhl', 2, false, [13, 6, 17], 9, 7, 0.14, 40, { x: 0, y: -40, w: 124, h: 36 }, { centred: true }), // Turning cut
+  hhh: m('hhh', 2, false, [24, 6, 22], 15, 9, 0.24, 50, { x: 40, y: -32, w: 72, h: 64 }), // Rending leap
   // Throwing the held weapon. The weapon leaves the hand on the last startup frame.
   throw: m('throw', 1, true, [5, 0, 10], 0, 0, 0, 0, { x: 0, y: 0, w: 0, h: 0 }),
 };
@@ -107,3 +123,4 @@ const ALL: Record<string, Move> = Object.fromEntries([...Object.values(UNARMED),
 export function moveByName(name: string): Move {
   return ALL[name];
 }
+
