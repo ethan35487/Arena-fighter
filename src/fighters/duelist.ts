@@ -529,7 +529,7 @@ export const DUELIST_CLIPS: Record<string, ClipDef> = {
   legacy_land: { duration: 0.22, loop: false, pose: land, blendIn: 0.04 },
   guard: { duration: 1, loop: true, pose: () => BLOCK, blendIn: F(4) },
 
-  l1: { duration: F(24), loop: false, keys: L1, hot: hotAround(7, 13), hitbox: blade(7, 11), routes: { light: 'l2', heavy: 'l1h' }, linkStart: F(1),
+  l1: { duration: F(24), loop: false, keys: L1, hot: hotAround(7, 13), hitbox: blade(7, 11), routes: { light: 'l2', heavy: 'l1h' }, linkStart: F(1), move: { window: [F(4), F(11)], dist: 6 },
     events: { WindupEnd: F(6), ComboWindowOpen: F(8), ComboCancel: F(11), ComboWindowClose: F(20) },
     hit: { kb: 160, stop: 0.05, stun: 0.3, guardDmg: 1 } },
   l2: { duration: F(25), loop: false, keys: L2, hot: hotAround(6, 13), hitbox: blade(7, 11), routes: { light: 'l3', heavy: 'l2h' }, linkStart: F(1), move: { window: [F(5), F(12)], dist: 8 },
@@ -568,7 +568,7 @@ export const DUELIST_CLIPS: Record<string, ClipDef> = {
   hlh: { duration: F(44), loop: false, keys: HLH, hot: hotAround(17, 24), hitbox: blade(18, 23), move: { window: [F(16), F(23)], dist: 56 },
     events: { WindupEnd: F(16) },
     hit: { kb: 260, stop: 0.1, stun: 0.5, guardDmg: 2 } },
-  hhl: { duration: F(36), loop: false, keys: HHL, hot: hotAround(12, 20), hitbox: blade(13, 19),
+  hhl: { duration: F(36), loop: false, keys: HHL, hot: hotAround(12, 20), hitbox: blade(13, 19), move: { window: [F(10), F(17)], dist: 8 },
     events: { WindupEnd: F(12) },
     hit: { kb: 300, stop: 0.08, stun: 0.42, guardDmg: 2 } },
   hhh: { duration: F(52), loop: false, keys: HHH, hot: hotAround(23, 31), hitbox: blade(24, 30), move: { window: [F(20), F(28)], dist: 30 },

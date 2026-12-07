@@ -381,7 +381,16 @@ function unflatten(f: Flat, bones: Record<string, string | undefined>): Pose {
  * local extremes, otherwise they carry speed through the key, so a strike flows from
  * anticipation through contact into follow-through without stopping at each key.
  */
-export function keyed(keys: Key[]): (t: number) => Pose {
+/** Polish options for keyed(): `creep` turns dead-still holds into moving holds. */
+export interface KeyedOpts { creep?: boolean }
+/** Moving hold: a hold keeps travelling this fraction of the move that led into it (capped), easing to rest. */
+const CREEP = 0.07;
+const CREEP_CAP = 8;
+/** Joint overlap leads, seconds: hips move first, then torso, head and upper arm; the blade is exact. */
+const OVERLAP = { hips: 3 / 60, torso: 2 / 60, head: 1 / 60 };
+const OVERLAP_CAP = { deg: 7, px: 5 };
+
+export function keyed(keys: Key[], opts: KeyedOpts = {}): (t: number) => Pose {
   const flats = keys.map((k) => flatten(k.pose));
   const channels = new Set(flats.flatMap((x) => Object.keys(x.f)));
   const bones: Record<string, string | undefined> = {};
@@ -407,6 +416,19 @@ export function keyed(keys: Key[]): (t: number) => Pose {
     }
     const p = v as number[];
     const m: number[] = new Array(n).fill(0);
+    // Moving holds: a still -> still pair with the same value is a dead freeze, which reads robotic.
+    // Let the hold carry on a little in the direction of the move into it (coil deeper in an
+    // anticipation, settle further in a follow-through), arriving still. Weights, scale and yaw stay exact.
+    const creepPlan: [number, number][] = [];
+    if (opts.creep && !isW && !isS && !ch.startsWith('yw.')) {
+      for (let i = 2; i < n; i++) {
+        if (!keys[i - 1].still || !keys[i].still || Math.abs(p[i] - p[i - 1]) > 1e-6) continue;
+        const c = Math.max(-CREEP_CAP, Math.min(CREEP_CAP, (p[i - 1] - p[i - 2]) * CREEP));
+        if (Math.abs(c) < 1e-3) continue;
+        p[i] += c;
+        creepPlan.push([i - 1, c]);
+      }
+    }
     for (let i = 1; i < n - 1; i++) {
       if (keys[i].still) continue;
       const d0 = (p[i] - p[i - 1]) / (T[i] - T[i - 1]);
@@ -422,6 +444,8 @@ export function keyed(keys: Key[]): (t: number) => Pose {
       const d = (p[1] - p[0]) / (T[1] - T[0]);
       m[0] = v0 * d >= 0 ? Math.sign(v0) * Math.min(Math.abs(v0), 3 * Math.abs(d)) : Math.sign(v0) * Math.min(Math.abs(v0) * 0.35, Math.abs(d));
     }
+    // decelerate INTO the hold without a full stop: the hold starts at creep speed and eases to rest
+    for (const [i, c] of creepPlan) m[i] = (1.5 * c) / (T[i + 1] - T[i]);
     vals[ch] = p;
     tans[ch] = m;
   }
@@ -550,6 +574,12 @@ export class RigPlayer {
   clip = '';
   time = 0;
   speed = 1;
+  /**
+   * Motion polish (on by default): joint overlap on keyed clips (hips lead, torso, then the upper arm;
+   * forearm, hand and blade stay exactly on the clip's timing, so hitboxes and frame data don't move),
+   * moving holds instead of dead freezes, and swing-driven cloth. Takes effect from the next play().
+   */
+  polish = true;
   private from: Record<string, number> | null = null;
   private fromScale: Record<string, number> = {};
   private fromYaw: Record<string, number> = {};
@@ -593,7 +623,8 @@ export class RigPlayer {
     if (c.keys) {
       const entry = this.entryPose(c.keys);
       const rest = c.keys.slice(1).filter((k) => k.t > startAt + 1e-6);
-      this.track = keyed(entry ? [{ t: startAt, pose: entry.pose, vel: entry.vel }, ...rest] : c.keys);
+      this.track = keyed(entry ? [{ t: startAt, pose: entry.pose, vel: entry.vel }, ...rest] : c.keys, { creep: this.polish });
+      this.trackPolish = this.polish;
       if (entry) this.from = null; // the track itself starts from the current pose
     }
   }
@@ -629,9 +660,89 @@ export class RigPlayer {
     return { pose: { root: { ...this.last.root }, local, world, yaw, z: { ...this.last.z } }, vel };
   }
 
+  private trackPolish = false;
+  private elbow: 1 | -1 = -1;
   private poseAt(c: ClipDef, t: number, ctx: ClipCtx): Pose {
-    return this.track ? this.track(t) : c.pose!(t, ctx);
+    if (!this.track) return c.pose!(t, ctx);
+    const base = this.track(t);
+    if (!this.trackPolish) return base;
+    // Joint overlap: the body leads the blade. Sample each group a little ahead in time; the lead
+    // ramps in from the clip start and out at its end, so nothing pops.
+    const t0 = this.startAt;
+    const end = c.duration;
+    const at = (L: number) => Math.min(end, t + L * Math.max(0, Math.min(1, (t - t0) / (2 * L), (end - t) / (2 * L))));
+    const hips = this.track(at(OVERLAP.hips));
+    const chest = this.track(at(OVERLAP.torso));
+    const head = this.track(at(OVERLAP.head));
+    const out: Pose = { ...base, local: { ...base.local }, world: { ...base.world }, ik: { ...base.ik } };
+    // the lead is a soft-capped offset from the exact pose: it shows in the slow phases (coil, settle)
+    // and saturates in the fast strike, so the body never drifts far from the clip
+    // ...and it tightens to 10% around the active frames, so contact happens almost exactly where the clip puts it
+    const ss = (x: number) => { const u = Math.max(0, Math.min(1, x)); return u * u * (3 - 2 * u); };
+    const hb = c.hitbox?.window;
+    const k = hb ? 1 - 0.9 * Math.min(ss((t - (hb[0] - 4 / 60)) / (4 / 60)), 1 - ss((t - hb[1]) / (4 / 60))) : 1;
+    const soft = (exact: number, led: number, cap0: number) => { const cap = cap0 * k; return exact + cap * Math.tanh((led - exact) / cap); };
+    const br = base.root ?? {};
+    const hr = hips.root ?? {};
+    out.root = { ...br, x: soft(br.x ?? 0, hr.x ?? 0, OVERLAP_CAP.px), y: soft(br.y ?? 0, hr.y ?? 0, OVERLAP_CAP.px), rot: soft(br.rot ?? 0, hr.rot ?? 0, OVERLAP_CAP.deg) };
+    const take = (src: Pose, id: string, cap: number) => {
+      const e = base.local?.[id];
+      const l = src.local?.[id];
+      if (e !== undefined && l !== undefined) out.local![id] = soft(e, e + wrap180(l - e), cap);
+    };
+    take(hips, 'pelvis', OVERLAP_CAP.deg);
+    take(chest, 'torso', OVERLAP_CAP.deg);
+    take(head, 'head', OVERLAP_CAP.deg);
+    for (const leg of ['leg_f', 'leg_b']) {
+      const e = base.ik?.[leg];
+      const l = hips.ik?.[leg];
+      if (e && l && e.x !== undefined && l.x !== undefined && e.y !== undefined && l.y !== undefined)
+        out.ik![leg] = { ...e, x: soft(e.x, l.x, OVERLAP_CAP.px), y: soft(e.y, l.y, OVERLAP_CAP.px) };
+    }
+    this.pinSwordArm(base, out);
+    return out;
   }
+
+  /**
+   * Keep the sword hand exactly where the un-overlapped clip puts it: the body leads, the shoulder moves,
+   * and the front arm re-solves (2-bone IK, same elbow side) to the original wrist. So the blade, its
+   * hitbox and the two-handed grip are untouched by the overlap.
+   */
+  private pinSwordArm(base: Pose, out: Pose) {
+    const r = this.rig;
+    const up = r.bones.find((b) => b.id === 'arm_f_upper');
+    const lo = r.bones.find((b) => b.id === 'arm_f_lower');
+    const hd = r.bones.find((b) => b.id === 'hand_f');
+    if (!up?.parent || !lo || !hd) return;
+    const sb = solve(r, base);
+    const sp = solve(r, out);
+    const W = sb.world.hand_f;
+    const S = sp.world.arm_f_upper;
+    const parentRot = sp.world[up.parent].rot;
+    const l1 = len(lo.pivot);
+    const l2 = len(hd.pivot);
+    const dx = W.x - S.x;
+    const dy = W.y - S.y;
+    const D = Math.min(Math.max(Math.hypot(dx, dy), Math.abs(l1 - l2) + 0.01), l1 + l2 - 0.01);
+    // elbow side follows the clip, with hysteresis: a near-straight arm keeps the side it had, so it never flips
+    const bl = wrap180(sb.local.arm_f_lower ?? 0);
+    if (Math.abs(bl) > 12) this.elbow = bl > 0 ? -1 : 1;
+    const bend = this.elbow;
+    const dir = dirAngle(dx, dy);
+    const A = Math.acos(Math.max(-1, Math.min(1, (l1 * l1 + D * D - l2 * l2) / (2 * l1 * D)))) / D2R;
+    const B = Math.acos(Math.max(-1, Math.min(1, (l2 * l2 + D * D - l1 * l1) / (2 * l2 * D)))) / D2R;
+    const upperW = dir + bend * A;
+    const lowerW = dir - bend * B;
+    // a near-straight arm can't absorb a moved shoulder without snapping the elbow, so the pin fades out
+    // there (the blade then rides the capped lead, a few px) and is full once the elbow is clearly bent
+    const pin = Math.max(0, Math.min(1, (Math.abs(bl) - 6) / 18));
+    const mix = (fk: number, ik: number) => fk + wrap180(ik - fk) * pin * pin * (3 - 2 * pin);
+    out.local!.arm_f_upper = mix(sb.local.arm_f_upper, upperW - parentRot);
+    out.local!.arm_f_lower = mix(sb.local.arm_f_lower, lowerW - upperW);
+    out.local!.hand_f = mix(sb.local.hand_f, W.rot - lowerW); // hand keeps its world angle
+    if (out.ik?.arm_f) delete out.ik.arm_f;
+  }
+
 
   update(dt: number, ctx: ClipCtx = { vx: 0, vy: 0 }): FrameState {
     const c = this.clips[this.clip];
@@ -673,7 +784,10 @@ export class RigPlayer {
     if (tail && tail.parent && sdt > 0) {
       const prevX = this.last ? this.last.world[tail.parent].x : world[tail.parent].x;
       const bodyV = (world[tail.parent].x - prevX) / sdt + ctx.vx;
-      const target = Math.max(-60, Math.min(35, -bodyV * 0.1 + (ctx.vy < 0 ? -18 : ctx.vy > 0 ? 22 : 0)));
+      // polish: a fast hip turn flicks the tail the other way (drag), and the spring brings it home
+      const hipW = this.polish && this.last ? wrap180(world[tail.parent].rot - this.last.world[tail.parent].rot) / sdt : 0;
+      const whip = Math.max(-20, Math.min(20, -hipW * 0.04));
+      const target = Math.max(-60, Math.min(35, -bodyV * 0.1 + whip + (ctx.vy < 0 ? -18 : ctx.vy > 0 ? 22 : 0)));
       const sp = this.sash;
       if (!sp.init) { sp.a = target; sp.init = true; }
       const k = 110;
