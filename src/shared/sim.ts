@@ -151,6 +151,7 @@ const FAST_FALL = 26; // 1560 px/s
 const MAX_FALL_HITSTUN = 30;
 const RUN_SPEED = 7; // 420 px/s
 const RUN_ACCEL = 0.267; // fraction of the gap to top speed closed per frame (~0.12 s to full run)
+const ATTACK_CARRY = 0.4; // Duelist: share of run speed a grounded swing keeps
 const RUN_STOP = 0.79; // speed kept per frame with no input (gives the brake skid time to read)
 const AIR_SPEED = 6.3; // 380 px/s
 const AIR_ACCEL = 0.6;
@@ -578,6 +579,13 @@ function startMove(s: GameState, p: Player, mv: Move) {
     if (p.mode === 'attack') startup = Math.max(1, startup - node.link);
   }
   p.route = '';
+  // Duelist grounded swings (not dash attacks) plant the feet: run speed carries in at most 40%,
+  // and momentum against the swing direction is dropped. Facing was set from the held direction
+  // on the press and stays locked until the attack ends (or a parry-cancel).
+  const base = mv.name.replace('sword_', '');
+  if (p.arch === 'duelist' && p.grounded && !mv.aerial && base !== 'dashThrust' && base !== 'ghostStep') {
+    p.vx = p.facing * Math.max(0, Math.min(p.vx * p.facing, ATTACK_CARRY * RUN_SPEED)) || 0;
+  }
   // Duelist + Sword, Blade Dance: each hit in the current combo makes the next attack faster.
   if (p.arch === 'duelist' && p.weapon === 'sword' && p.combo > 0) {
     const bonus = Math.min(3, p.combo);
@@ -645,8 +653,7 @@ function updateAttack(s: GameState, p: Player) {
     }
     if (p.route && f >= cancel) {
       const next = p.route === 'finisher' ? finisherSlot(p) : slotMove(p, p.route);
-      const d = dirX(p);
-      if (d !== 0) p.facing = d as 1 | -1;
+      // Links keep the current facing: flipping here would mirror the whole rig mid-string.
       startMove(s, p, next);
       updateAttack(s, p);
       return;
