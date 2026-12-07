@@ -17,7 +17,7 @@ This puts the game on a free [Render](https://render.com) server with a permanen
 `https://arena-fighter-xxxx.onrender.com` link. You only need a web browser, and you never
 have to open github.com. Your friends just open the link.
 
-1. Open this link: **https://render.com/deploy?repo=https://github.com/ethan35487/arena-fighter**
+1. Open this link: **https://render.com/deploy?repo=https://github.com/ethan35487/Arena-fighter**
 2. Sign up with your **email** (not "GitHub"), confirm the email, and come back to the link.
 3. Check that the region says **Frankfurt** and the plan says **Free**, then click
    **Deploy Blueprint** (or **Apply**).
@@ -41,7 +41,7 @@ a web browser and your GitHub account. Your friends don't need anything, not eve
 
 1. Sign in to GitHub, then click this button:
 
-   [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/ethan35487/arena-fighter)
+   [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/ethan35487/Arena-fighter)
 
 2. Click **Create codespace**. A code editor opens in your browser. Leave it alone for
    about 2 minutes while it sets itself up (the first time takes the longest).
