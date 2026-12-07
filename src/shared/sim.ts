@@ -622,6 +622,20 @@ function updateAttack(s: GameState, p: Player) {
 
   // Duelist combo tree: J/K inside the window queues the next move; it comes out at the cancel frame, hit or whiff.
   const node = p.arch === 'duelist' && p.grounded ? duelistNode(mv.name) : undefined;
+
+  // Duelist parry-cancel: L during your own grounded attack turns it into a parry, either as a feint
+  // before the hitbox comes out, or in recovery from the cancel frame (string enders: 4 frames after
+  // the hitbox ends). Active frames always commit, and the parry beats a queued route.
+  if (p.arch === 'duelist' && p.grounded && mv.name !== 'throw' && p.buffer & B.SHIELD && held(p, B.SHIELD)) {
+    const from = node?.win ? node.win[1] + (p.mvStartup - node.f[0]) : p.mvStartup + p.mvActive + 4;
+    if (f <= p.mvStartup || f >= from) {
+      consume(p, B.SHIELD);
+      p.route = '';
+      setMode(p, 'shield', 0);
+      p.vx *= 0.5;
+      return;
+    }
+  }
   if (node?.win && node.routes) {
     const shift = p.mvStartup - node.f[0]; // the window moves with the hitbox (route links, Blade Dance, perks)
     const [open, cancel, close] = node.win.map((x) => x + shift);

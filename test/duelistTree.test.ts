@@ -127,4 +127,48 @@ test('string hits hold the target for the rig stun at low damage', () => {
   assert.ok(stun >= 17, `stun ${stun}`);
 });
 
+/** Start a jab, then press and hold L from sim frame `at` of the jab; returns the mode right after. */
+function parryAt(move: 'jab' | 'finisher', at: number) {
+  const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+  for (let i = 0; i < 5; i++) step(s, {});
+  const p = s.players[0];
+  if (move === 'jab') step(s, { 1: B.LIGHT });
+  else for (let f = 0; f < 200 && p.move !== 'finisher'; f++) step(s, { 1: f % 6 === 0 ? B.LIGHT : 0 });
+  while (p.moveFrame < at - 1) step(s, { 1: 0 });
+  step(s, { 1: B.SHIELD });
+  return { mode: p.mode, frame: p.moveFrame };
+}
+
+test('parry-cancel: feint before the hitbox, commit through active, cancel again in recovery', () => {
+  assert.equal(parryAt('jab', 5).mode, 'shield', 'feint during the windup');
+  assert.equal(parryAt('jab', 11).mode, 'shield', 'last windup frame');
+  assert.equal(parryAt('jab', 13).mode, 'attack', 'active frames commit');
+  assert.equal(parryAt('jab', 14).mode, 'attack', 'before ComboCancel (15)');
+  assert.equal(parryAt('jab', 15).mode, 'shield', 'from ComboCancel');
+  // string ender (no combo window): from 4 frames after the hitbox ends (12 + 5 + 4 = 21)
+  assert.equal(parryAt('finisher', 19).mode, 'attack');
+  assert.equal(parryAt('finisher', 21).mode, 'shield');
+});
+
+test('parry-cancel beats a queued route, and air attacks cannot be cancelled', () => {
+  const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+  for (let i = 0; i < 5; i++) step(s, {});
+  const p = s.players[0];
+  step(s, { 1: B.LIGHT });
+  while (p.moveFrame < 12) step(s, { 1: 0 });
+  step(s, { 1: B.LIGHT }); // queue l2
+  while (p.moveFrame < 14) step(s, { 1: 0 });
+  step(s, { 1: B.SHIELD }); // frame 15: cancel frame, parry and route land together
+  assert.equal(p.mode, 'shield');
+
+  const a = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+  for (let i = 0; i < 5; i++) step(a, {});
+  const q = a.players[0];
+  step(a, { 1: B.JUMP });
+  for (let i = 0; i < 8; i++) step(a, { 1: B.JUMP });
+  step(a, { 1: B.LIGHT });
+  step(a, { 1: B.SHIELD });
+  assert.equal(q.mode, 'attack', 'aerial keeps going');
+});
+
 console.log(`\n${passed} combo tree tests passed`);
