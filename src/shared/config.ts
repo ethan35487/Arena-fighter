@@ -36,6 +36,13 @@ export const DEFAULT_CONFIG: GameConfig = {
   perks: true,
 };
 
+/**
+ * Build-time feature switches. Flip one back to true to restore the feature: its code is kept.
+ * throwing: U throws the held sword (W+U lobs it), plus the Scavenger perk that buffs throws.
+ * Off for now (Ethan, 7 Dec): U only picks a sword up, and it stays in hand until you die.
+ */
+export const FEATURES = { throwing: false };
+
 export const TICK_RATE = 60;
 
 /** Only these fields can be changed from the lobby; values are clamped. */

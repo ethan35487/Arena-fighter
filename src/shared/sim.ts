@@ -3,7 +3,7 @@
 // depends only on the current state and the input masks for this frame.
 
 import { B } from './input';
-import { DEFAULT_CONFIG, GameConfig } from './config';
+import { DEFAULT_CONFIG, FEATURES, GameConfig } from './config';
 import { STAGE, PLAYER_H, PLAYER_HW, Platform } from './stage';
 import { Dir, Move, Tier, moveByName, pickMove, SPECIAL_HITS } from './moves';
 import { duelistNode } from './duelistTree';
@@ -480,10 +480,13 @@ function actionable(s: GameState, p: Player) {
   if (p.buffer & B.PICKUP) {
     if (p.weapon) {
       consume(p, B.PICKUP);
-      startMove(s, p, moveByName('throw'));
-      return;
+      // Throwing off: U with a sword in hand does nothing.
+      if (FEATURES.throwing) {
+        startMove(s, p, moveByName('throw'));
+        return;
+      }
     }
-    const it = s.items.find((i) => i.thrownBy < 0 && Math.abs(i.x - p.x) < PLAYER_HW + 34 && i.y > p.y - PLAYER_H - 20 && i.y < p.y + 24);
+    const it = p.weapon ? undefined : s.items.find((i) => i.thrownBy < 0 && Math.abs(i.x - p.x) < PLAYER_HW + 34 && i.y > p.y - PLAYER_H - 20 && i.y < p.y + 24);
     if (it) {
       consume(p, B.PICKUP);
       p.weapon = it.kind;

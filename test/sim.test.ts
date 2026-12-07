@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createMatch, step, cloneState, GameState, Player } from '../src/shared/sim';
 import { B } from '../src/shared/input';
-import { DEFAULT_CONFIG } from '../src/shared/config';
+import { DEFAULT_CONFIG, FEATURES } from '../src/shared/config';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -177,7 +177,33 @@ test('shield blocks, and a tight tap parries', () => {
   assert.equal(a.mode, 'stunned');
 });
 
-test('sword spawns, can be picked up and thrown', () => {
+test('sword spawns, can be picked up and thrown (when throwing is on)', () => {
+  const was = FEATURES.throwing;
+  FEATURES.throwing = true;
+  try { pickUpAndThrow(); } finally { FEATURES.throwing = was; }
+});
+
+test('throwing off: U keeps the sword in hand', () => {
+  const was = FEATURES.throwing;
+  FEATURES.throwing = false;
+  try {
+    const s = two();
+    run(s, 190);
+    const a = P(s, 1);
+    a.x = s.items[0].x;
+    a.y = s.items[0].y;
+    tap(s, 1, B.PICKUP);
+    assert.equal(a.weapon, 'sword');
+    run(s, 30);
+    tap(s, 1, B.PICKUP);
+    run(s, 8);
+    assert.equal(a.weapon, 'sword');
+    assert.equal(s.items.length, 0);
+    assert.notEqual(a.move, 'throw');
+  } finally { FEATURES.throwing = was; }
+});
+
+function pickUpAndThrow() {
   const s = two();
   run(s, 130);
   assert.equal(s.items.length, 1);
@@ -196,7 +222,7 @@ test('sword spawns, can be picked up and thrown', () => {
   assert.equal(a.weapon, null);
   assert.equal(s.items.length, 1);
   assert.ok(s.items[0].thrownBy === 1 || s.items[0].grounded);
-});
+}
 
 test('Warden + Sword parry triggers Counter-Edge', () => {
   const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }, { id: 2, name: 'W', arch: 'warden' }]);

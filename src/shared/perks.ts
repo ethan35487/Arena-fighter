@@ -9,6 +9,7 @@
 //    Featherframe / Anchor Core), so every build gives something up.
 
 import type { Arch } from './sim';
+import { FEATURES } from './config';
 
 export type PerkTag = 'dash' | 'guard' | 'weight' | 'output' | 'target' | 'combo' | 'weapon' | 'heavy';
 
@@ -59,7 +60,7 @@ export const NEUTRAL_MODS: PerkMods = {
 
 export const MAX_PERKS = 3;
 
-export const PERKS: PerkDef[] = [
+const ALL_PERKS: PerkDef[] = [
   // Starters: everyone has these from match one, so a new player's loadout is never empty.
   {
     id: 'perk:snap-dash', name: 'Snap Dash', tag: 'dash', level: 0,
@@ -118,6 +119,10 @@ export const PERKS: PerkDef[] = [
     mods: { dmgDealtMul: 1.1, dmgTakenMul: 1.1 },
   },
 ];
+
+/** Perks that only buff throwing are left out while throwing is off (saved loadouts drop them). */
+const THROW_PERKS = new Set(['perk:scavenger']);
+export const PERKS: PerkDef[] = ALL_PERKS.filter((p) => FEATURES.throwing || !THROW_PERKS.has(p.id));
 
 const BY_ID = new Map<string, PerkDef>(PERKS.map((p) => [p.id, p]));
 

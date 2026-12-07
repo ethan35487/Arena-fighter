@@ -1,5 +1,6 @@
 // Keyboard input: rebindable, blocks page scrolling, releases everything on blur.
 import { B, Action, ACTIONS } from '../shared/input';
+import { FEATURES } from '../shared/config';
 
 export type Bindings = Record<Action, string[]>;
 
@@ -20,7 +21,7 @@ export const DEFAULT_BINDINGS: Bindings = {
 export const ACTION_LABELS: Record<Action, string> = {
   LEFT: 'Move left',
   RIGHT: 'Move right',
-  UP: 'Up / jump (aim up)',
+  UP: FEATURES.throwing ? 'Up / jump (aim up)' : 'Up / jump',
   DOWN: 'Down / fast-fall / drop',
   JUMP: 'Jump',
   LIGHT: 'Light attack',
@@ -28,7 +29,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   SPECIAL: 'Special',
   SHIELD: 'Shield (hold) / parry (tap)',
   DASH: 'Dash / dodge',
-  PICKUP: 'Pick up / throw weapon',
+  PICKUP: FEATURES.throwing ? 'Pick up / throw weapon' : 'Pick up weapon',
 };
 
 const STORAGE_KEY = 'arena-fighter.bindings.v2';
