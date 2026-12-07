@@ -95,6 +95,8 @@ export interface Player {
   parryPrev: number;
   /** Something hit this player's guard since their last parry press (a parry or a block). */
   shieldContact: boolean;
+  /** Duelist heavy out of a run: px of carried momentum still to spend as a lunge over the strike. */
+  lunge: number;
 }
 
 export interface Item {
@@ -163,7 +165,11 @@ const FAST_FALL = 26; // 1560 px/s
 const MAX_FALL_HITSTUN = 30;
 const RUN_SPEED = 7; // 420 px/s
 const RUN_ACCEL = 0.267; // fraction of the gap to top speed closed per frame (~0.12 s to full run)
-const ATTACK_CARRY = 0.4; // Duelist: share of run speed a grounded swing keeps
+// Duelist attacking on the move (Ethan, 2026-12-07): lights move with you, heavies commit.
+const LIGHT_MOVE = 0.7; // grounded lights keep up to 70% of run speed, either way, and A/D steers them
+const ATTACK_CARRY = 0.4; // grounded heavies keep at most 40% of run speed, only along the swing...
+const HEAVY_GLIDE = 0.92; // ...glide through the windup (speed kept per frame; other swings 0.8)...
+const HEAVY_LUNGE = 13.2; // ...and spend the carried speed as a lunge over the strike: px = vx (px/frame) x 13.2 (= px/s x 0.22 s)
 const RUN_STOP = 0.79; // speed kept per frame with no input (gives the brake skid time to read)
 const AIR_SPEED = 6.3; // 380 px/s
 const AIR_ACCEL = 0.6;
@@ -230,7 +236,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       weapon: null, combo: 0, comboTimer: 0,
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
-      riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false,
+      riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, lunge: 0,
     };
   });
   return {
@@ -624,12 +630,20 @@ function startMove(s: GameState, p: Player, mv: Move) {
   }
   p.route = '';
   p.riposte = 0; // any attack spends the riposte window
-  // Duelist grounded swings (not dash attacks) plant the feet: run speed carries in at most 40%,
-  // and momentum against the swing direction is dropped. Facing was set from the held direction
-  // on the press and stays locked until the attack ends (or a parry-cancel).
+  // Duelist grounded swings (not dash attacks). Facing was set from the held direction on the press
+  // and stays locked until the attack ends (or a parry-cancel); a light route can turn it (updateAttack).
+  // Lights keep up to 70% of run speed in either direction and steer through the swing.
+  // Heavies keep at most 40%, only along the swing, and turn it into a lunge at the strike.
   const base = mv.name.replace('sword_', '');
+  p.lunge = 0;
   if (p.arch === 'duelist' && p.grounded && !mv.aerial && base !== 'dashThrust' && base !== 'ghostStep') {
-    p.vx = p.facing * Math.max(0, Math.min(p.vx * p.facing, ATTACK_CARRY * RUN_SPEED)) || 0;
+    if (isDuelistLight(mv.name)) {
+      const cap = LIGHT_MOVE * RUN_SPEED;
+      p.vx = Math.max(-cap, Math.min(cap, p.vx)) || 0;
+    } else {
+      p.vx = p.facing * Math.max(0, Math.min(p.vx * p.facing, ATTACK_CARRY * RUN_SPEED)) || 0;
+      if (Math.abs(p.vx) > 1) p.lunge = Math.abs(p.vx) * HEAVY_LUNGE;
+    }
   }
   // Duelist + Sword, Blade Dance: each hit in the current combo makes the next attack faster.
   if (p.arch === 'duelist' && p.weapon === 'sword' && p.combo > 0) {
@@ -655,6 +669,20 @@ function startMove(s: GameState, p: Player, mv: Move) {
   }
   if (mv.name === 'upSpecial') p.usedUpSpecial = true;
   if (mv.name === 'sideSpecial' && !p.grounded) p.usedSideSpecial = true;
+}
+
+/** How far (px, signed) a grounded player can move by dx without their feet leaving the platform they stand on. */
+function ledgeRoom(p: Player, dx: number) {
+  const pl = STAGE.platforms.find((q) => Math.abs(p.y - q.y) < 0.5 && p.x >= q.x1 && p.x <= q.x2);
+  if (!pl) return dx;
+  return Math.max(pl.x1 - p.x, Math.min(pl.x2 - p.x, dx));
+}
+
+/** Duelist light-input moves (rig clips l1, l2, l3, hl, lhl, hll, hhl): these move with you. */
+const DUELIST_LIGHT_CLIPS = new Set(['l1', 'l2', 'l3', 'hl', 'lhl', 'hll', 'hhl']);
+function isDuelistLight(moveName: string) {
+  const n = duelistNode(moveName);
+  return !!n && DUELIST_LIGHT_CLIPS.has(n.clip);
 }
 
 function moveArmor(p: Player, mv: Move): number {
@@ -698,7 +726,10 @@ function updateAttack(s: GameState, p: Player) {
     }
     if (p.route && f >= cancel) {
       const next = p.route === 'finisher' ? finisherSlot(p) : slotMove(p, p.route);
-      // Links keep the current facing: flipping here would mirror the whole rig mid-string.
+      // Links keep the current facing, except a light link with a direction held: it turns that
+      // way, so a string can switch targets in a crowd.
+      const d = dirX(p);
+      if (d !== 0 && isDuelistLight(next.name)) p.facing = d as 1 | -1;
       startMove(s, p, next);
       updateAttack(s, p);
       return;
@@ -758,7 +789,24 @@ function updateAttack(s: GameState, p: Player) {
     const air = AIR_SPEED * modsOf(p).airSpeedMul;
     if (d) p.vx = Math.max(-air, Math.min(air, p.vx + d * AIR_ACCEL * 0.6));
   } else if (p.grounded && base !== 'sideSpecial' && !(base === 'ghostStep' && f <= p.mvStartup + p.mvActive)) {
-    p.vx *= 0.8;
+    const d = dirX(p);
+    if (p.arch === 'duelist' && isDuelistLight(mv.name) && !mv.aerial) {
+      // light on the move: A/D drives the body up to 70% of run speed, no plant
+      if (d) p.vx += (d * LIGHT_MOVE * RUN_SPEED - p.vx) * RUN_ACCEL;
+      else p.vx *= RUN_STOP;
+      const room = ledgeRoom(p, p.vx);
+      if (Math.abs(room) < Math.abs(p.vx)) p.vx = room; // a swing never carries you off a ledge
+    } else if (p.lunge > 0 && f < p.mvStartup) {
+      p.vx *= HEAVY_GLIDE; // carried heavy: glide through the windup instead of a dead stop
+    } else p.vx *= 0.8;
+  }
+  // carried heavy: the lunge eases in from 2 frames before the hitbox to its last active frame
+  if (p.lunge > 0 && p.grounded) {
+    const a = p.mvStartup - 2;
+    const n = p.mvActive + 2;
+    const ease = (k: number) => { const u = Math.max(0, Math.min(1, k / n)); return u * u * (3 - 2 * u); };
+    const step = p.lunge * (ease(f - a) - ease(f - 1 - a));
+    if (step > 0) p.x += ledgeRoom(p, p.facing * step);
   }
 
   const wasGrounded = p.grounded;

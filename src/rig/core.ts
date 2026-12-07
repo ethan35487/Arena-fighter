@@ -660,6 +660,8 @@ export class RigPlayer {
     return { pose: { root: { ...this.last.root }, local, world, yaw, z: { ...this.last.z } }, vel };
   }
 
+  /** Optional game-side layer applied to every pose before solving (e.g. stepping legs under a moving attack). */
+  layer?: (pose: Pose, clip: string, t: number) => Pose;
   private trackPolish = false;
   private elbow: 1 | -1 = -1;
   private poseAt(c: ClipDef, t: number, ctx: ClipCtx): Pose {
@@ -756,7 +758,8 @@ export class RigPlayer {
       finished = true;
     }
 
-    const s = solve(this.rig, this.poseAt(c, t, ctx));
+    const raw = this.poseAt(c, t, ctx);
+    const s = solve(this.rig, this.layer ? this.layer(raw, this.clip, t) : raw);
     let scale = s.scale;
     let yaw = s.yaw;
     let local = s.local;

@@ -171,7 +171,7 @@ test('parry-cancel beats a queued route, and air attacks cannot be cancelled', (
   assert.equal(q.mode, 'attack', 'aerial keeps going');
 });
 
-test('grounded swings keep at most 40% of run speed, and drop momentum against the swing', () => {
+test('lights move with you: up to 70% of run speed, steered, either way', () => {
   const run = (attack: number) => {
     const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
     for (let i = 0; i < 5; i++) step(s, {});
@@ -180,16 +180,70 @@ test('grounded swings keep at most 40% of run speed, and drop momentum against t
     step(s, { 1: attack });
     return { p, s };
   };
-  const fwd = run(B.LIGHT | B.RIGHT).p;
-  assert.equal(fwd.mode, 'attack');
-  assert.ok(fwd.vx > 0 && fwd.vx <= 7 * 0.4 + 1e-9, `forward swing vx ${fwd.vx}`);
+  const { p, s } = run(B.LIGHT | B.RIGHT);
+  assert.equal(p.mode, 'attack');
+  assert.ok(p.vx > 7 * 0.6 && p.vx <= 7 * 0.7 + 1e-9, `light keeps ~70% (${p.vx})`);
+  const x0 = p.x;
+  for (let i = 0; i < 10; i++) step(s, { 1: B.RIGHT });
+  assert.equal(p.mode, 'attack');
+  assert.ok(p.x - x0 > 10 * 7 * 0.6, `still travelling mid-swing (${p.x - x0} px)`);
+  // steer backwards mid-swing: the body reverses, the blade keeps facing
+  for (let i = 0; i < 8; i++) step(s, { 1: B.LEFT });
+  assert.equal(p.facing, 1, 'facing stays locked through the swing');
+  assert.ok(p.vx < 0, `A steers the light backwards (${p.vx})`);
+  // letting go stops without a plant
   const back = run(B.LIGHT | B.LEFT).p;
   assert.equal(back.facing, -1, 'held direction sets facing on the press');
-  assert.equal(back.vx, 0, 'momentum against the swing is dropped');
-  // facing stays locked through the swing even if the other way is held
-  const { p, s } = run(B.LIGHT | B.RIGHT);
-  for (let i = 0; i < 12; i++) step(s, { 1: B.LEFT });
+  assert.ok(back.vx > 0 && back.vx <= 7 * 0.7 + 1e-9, 'a light swung the other way keeps moving (backing off)');
+});
+
+test('a light on the move stops at the ledge instead of carrying you off', () => {
+  const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+  for (let i = 0; i < 5; i++) step(s, {});
+  const p = s.players[0];
+  while (p.x < 1180) step(s, { 1: B.RIGHT });
+  step(s, { 1: B.LIGHT | B.RIGHT });
+  for (let i = 0; i < 25; i++) step(s, { 1: B.RIGHT });
+  assert.ok(p.grounded && p.x <= 1280, `still on the stage (${p.x})`);
+});
+
+test('a held direction on the next light turns the string', () => {
+  const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+  for (let i = 0; i < 5; i++) step(s, {});
+  const p = s.players[0];
+  step(s, { 1: B.LIGHT | B.RIGHT });
   assert.equal(p.facing, 1);
+  while (p.moveFrame < 13) step(s, { 1: B.LEFT });
+  step(s, { 1: B.LIGHT | B.LEFT }); // queued inside the window
+  while (p.move === 'jab') step(s, { 1: B.LEFT });
+  assert.equal(p.move, 'sideLight');
+  assert.equal(p.facing, -1, 'the link turned toward the held direction');
+});
+
+test('heavies commit: 40% carry along the swing, glide, then lunge into the strike', () => {
+  const run = (attack: number, runFrames: number) => {
+    const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
+    for (let i = 0; i < 5; i++) step(s, {});
+    const p = s.players[0];
+    for (let i = 0; i < runFrames; i++) step(s, { 1: B.RIGHT });
+    step(s, { 1: attack });
+    return { p, s };
+  };
+  const { p, s } = run(B.HEAVY | B.RIGHT, 30);
+  assert.ok(p.vx > 0 && p.vx <= 7 * 0.4 + 1e-9, `heavy keeps at most 40% (${p.vx})`);
+  assert.ok(p.lunge > 30, `carried speed becomes a lunge (${p.lunge} px)`);
+  const x0 = p.x;
+  while (p.moveFrame < p.mvStartup - 2) step(s, { 1: B.LEFT });
+  assert.equal(p.facing, 1, 'facing locked');
+  const xWind = p.x;
+  assert.ok(xWind - x0 > 15, `glides through the windup (${xWind - x0} px)`);
+  while (p.moveFrame < p.mvStartup + p.mvActive) step(s, {});
+  assert.ok(p.x - xWind > p.lunge * 0.9, `lunge lands over the strike (${p.x - xWind} px)`);
+  const standing = run(B.HEAVY, 0).p;
+  assert.equal(standing.lunge, 0, 'a standing heavy has no lunge');
+  const back = run(B.HEAVY | B.LEFT, 30).p;
+  assert.equal(back.vx, 0, 'momentum against a heavy is dropped');
+  assert.equal(back.lunge, 0);
   // dash attacks keep their speed
   const d = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
   for (let i = 0; i < 5; i++) step(d, {});
