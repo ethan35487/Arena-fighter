@@ -653,8 +653,7 @@ function updateAttack(s: GameState, p: Player) {
     }
     if (p.route && f >= cancel) {
       const next = p.route === 'finisher' ? finisherSlot(p) : slotMove(p, p.route);
-      const d = dirX(p);
-      if (d !== 0) p.facing = d as 1 | -1;
+      // Links keep the current facing: flipping here would mirror the whole rig mid-string.
       startMove(s, p, next);
       updateAttack(s, p);
       return;
