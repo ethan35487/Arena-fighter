@@ -14,10 +14,14 @@ import { TRIM_HEX as TRIMS, TRIM_CSS } from '../shared/cosmetics';
 const CHASSIS = 0x121624;
 const CHASSIS_EDGE = 0x1e2438;
 const WHITE = 0xffffff;
-const LEADER = 0xffd34d;
+/** Stage edges: a dim steel line, so the stage never competes with a fighter's trim (cyan is a trim). */
+const STAGE_EDGE = 0x5d7396;
+/** Readability caps for crowded matches (8 players). Effects must never be bigger than a fighter. */
+const SPARK_MAX = 24; // hit spark radius cap (a fighter is ~77 px tall)
+const OTHERS_FX = 0.7; // effects between two other players are drawn smaller and fainter than your own
 
 interface Fx {
-  kind: 'spark' | 'ring' | 'glitch' | 'shards';
+  kind: 'spark' | 'core' | 'ring' | 'glitch' | 'shards';
   x: number;
   y: number;
   t: number;
@@ -25,6 +29,8 @@ interface Fx {
   color: number;
   size: number;
   seed: number;
+  /** Involves the local player: full size and the chromatic split. Everyone else's effects stay quiet. */
+  local: boolean;
 }
 
 export class ArenaScene extends Phaser.Scene {
@@ -36,6 +42,7 @@ export class ArenaScene extends Phaser.Scene {
   private fx: Fx[] = [];
   private trails = new Map<number, { x: number; y: number }[]>();
   private seed = 1;
+  private fxLocal = false;
   private duelists!: DuelistViews;
 
   constructor() {
@@ -54,50 +61,64 @@ export class ArenaScene extends Phaser.Scene {
   playEvents(ev: GameEvent[], s: GameState) {
     for (const e of ev) {
       const trimOf = (id: number) => TRIMS[(s.players.find((p) => p.id === id)?.trim ?? 0) % TRIMS.length];
+      // Screen shake and flashes only for hits you are part of: with 8 players, everyone else's hits would shake constantly.
+      const mine = (...ids: number[]) => ids.includes(this.myId);
       switch (e.k) {
         case 'hit': {
-          this.addFx('spark', e.x, e.y, WHITE, 10 + e.kb, 14);
-          if (e.riposte) this.addFx('glitch', e.x, e.y, trimOf(e.a), 70, 14); // the riposte lands: hard-light glitch burst
-          if (e.kb > 14) this.cameras.main.shake(80 + e.kb * 3, Math.min(0.018, e.kb * 0.0005));
+          this.fxLocal = mine(e.a, e.v);
+          // Small white impact core, then shards in the attacker's trim: you can see who hit, and the spark never hides the fighters.
+          this.addFx('spark', e.x, e.y, trimOf(e.a), Math.min(SPARK_MAX, 12 + e.kb * 0.5), 12);
+          this.addFx('core', e.x, e.y, WHITE, Math.min(14, 6 + e.kb * 0.2), 5);
+          if (e.riposte) this.addFx('glitch', e.x, e.y, trimOf(e.a), 46, 12); // the riposte lands: hard-light glitch burst
+          if (e.kb > 14 && this.fxLocal) this.cameras.main.shake(80 + e.kb * 3, Math.min(0.018, e.kb * 0.0005));
           break;
         }
         case 'block':
+          this.fxLocal = mine(e.a, e.v);
           this.addFx('ring', e.x, e.y, trimOf(e.v), 30, 12);
           break;
         case 'parry':
           this.duelists.deflect(e.v, e.y);
+          this.fxLocal = mine(e.a, e.v);
           if (e.perfect) {
-            // perfect: white ring, white glitch burst and a flash. Late: a thin trim ring, nothing more
-            this.addFx('ring', e.x, e.y, WHITE, 60, 18);
-            this.addFx('glitch', e.x, e.y, WHITE, 90, 10);
-            this.cameras.main.flash(60, 255, 255, 255, false);
+            // perfect: white ring and a glitch burst in the parrier's trim (a white burst read as a live hitbox and
+            // covered everyone nearby). The screen flash is only for the two fighters involved. Late: a thin trim ring.
+            this.addFx('ring', e.x, e.y, WHITE, 44, 16);
+            this.addFx('glitch', e.x, e.y, trimOf(e.v), 54, 10);
+            if (this.fxLocal) this.cameras.main.flash(60, 255, 255, 255, false);
           } else this.addFx('ring', e.x, e.y, trimOf(e.v), 36, 12);
           break;
         case 'clash':
+          this.fxLocal = mine(e.a, e.v);
           // blades meet: white spark plus both fighters' trims ringing off the contact
-          this.addFx('spark', e.x, e.y, WHITE, 40, 14);
+          this.addFx('spark', e.x, e.y, WHITE, SPARK_MAX, 12);
           this.addFx('ring', e.x, e.y, trimOf(e.a), 34, 14);
           this.addFx('ring', e.x, e.y, trimOf(e.v), 22, 14);
           break;
         case 'mash': {
           // mashed parry whiffed: the trim glitches over the head while they're open
           const p = s.players.find((q) => q.id === e.v);
-          if (p) this.addFx('glitch', p.x, p.y - PLAYER_H - 14, trimOf(e.v), 30, 20);
+          this.fxLocal = mine(e.v);
+          if (p) this.addFx('glitch', p.x, p.y - PLAYER_H - 14, trimOf(e.v), 22, 16);
           break;
         }
         case 'armor':
+          this.fxLocal = mine(e.a, e.v);
           this.addFx('ring', e.x, e.y, trimOf(e.v), 40, 10);
           break;
         case 'shieldbreak':
+          this.fxLocal = mine(e.v);
           this.addFx('shards', e.x, e.y, trimOf(e.v), 60, 30);
-          this.cameras.main.shake(200, 0.01);
+          if (this.fxLocal) this.cameras.main.shake(200, 0.01);
           break;
         case 'kill':
         case 'selfdestruct': {
           const x = Math.max(30, Math.min(VIEW_W - 30, e.x));
           const y = Math.max(30, Math.min(VIEW_H - 30, e.y));
-          this.addFx('glitch', x, y, trimOf(e.victim), 140, 40);
-          this.cameras.main.shake(260, 0.016);
+          // A KO is big news for everyone, so it always gets a burst, but only a small shake unless it's you.
+          this.fxLocal = e.k === 'kill' ? mine(e.killer, e.victim) : mine(e.victim);
+          this.addFx('glitch', x, y, trimOf(e.victim), 90, 36);
+          this.cameras.main.shake(this.fxLocal ? 260 : 120, this.fxLocal ? 0.016 : 0.004);
           break;
         }
       }
@@ -106,7 +127,8 @@ export class ArenaScene extends Phaser.Scene {
 
   private addFx(kind: Fx['kind'], x: number, y: number, color: number, size: number, life: number) {
     this.seed = (this.seed * 16807) % 2147483647;
-    this.fx.push({ kind, x, y, t: 0, life, color, size, seed: this.seed });
+    const local = this.fxLocal || this.myId < 0; // spectators see everything at full size
+    this.fx.push({ kind, x, y, t: 0, life, color, size: local ? size : size * OTHERS_FX, seed: this.seed, local });
   }
 
   update(_time: number, deltaMs: number) {
@@ -123,6 +145,7 @@ export class ArenaScene extends Phaser.Scene {
     for (const it of s.items) drawSword(g, it.x, it.y - 6, it.thrownBy >= 0 ? (s.frame * 0.6) % (Math.PI * 2) : 0, it.thrownBy >= 0 ? WHITE : 0x8fa3c7, 46);
 
     const seen = new Set<number>();
+    const tags: { l: Phaser.GameObjects.Text; x: number; y: number; p: Player }[] = [];
     for (const p of s.players) {
       seen.add(p.id);
       const label = this.label(p);
@@ -132,13 +155,32 @@ export class ArenaScene extends Phaser.Scene {
         continue;
       }
       const trim = TRIMS[p.trim % TRIMS.length];
-      if (s.leader === p.id) drawLeaderGlow(g, p, s.frame);
       if (p.arch === 'duelist' && this.duelists.draw(p, s, trim, deltaMs / 1000)) drawOverlays(this.fxg, p, trim, false);
       else drawFighter(g, p, trim, s.frame, this.trail(p));
       drawOffscreenArrow(g, p, trim);
       label.setDepth(20).setVisible(true);
-      label.setPosition(Math.max(40, Math.min(VIEW_W - 40, p.x)), Math.max(16, p.y - PLAYER_H - 24));
       label.setText((s.leader === p.id ? '♛ ' : '') + p.name);
+      if (s.leader === p.id) drawLeaderGround(g, p, trim, s.frame);
+      tags.push({ l: label, x: Math.max(40, Math.min(VIEW_W - 40, p.x)), y: Math.max(TAG_H + 2, p.y - PLAYER_H - 24), p });
+    }
+    // Name tags never overlap: in a pile-up, later tags step up above earlier ones (your own tag stays lowest,
+    // nearest your fighter). A thin tick links a raised tag back to its fighter.
+    tags.sort((a, b) => (a.p.id === this.myId ? -1 : b.p.id === this.myId ? 1 : a.y - b.y || a.x - b.x));
+    const placed: { x1: number; x2: number; y: number }[] = [];
+    for (const t of tags) {
+      const w = t.l.width + 6;
+      let y = t.y;
+      for (let tries = 0; tries < 8; tries++) {
+        const hit = placed.find((q) => t.x - w / 2 < q.x2 && t.x + w / 2 > q.x1 && Math.abs(q.y - y) < TAG_H);
+        if (!hit) break;
+        y = hit.y - TAG_H;
+      }
+      y = Math.max(TAG_H + 2, y);
+      placed.push({ x1: t.x - w / 2, x2: t.x + w / 2, y });
+      t.l.setPosition(t.x, y);
+      const trim = TRIMS[t.p.trim % TRIMS.length];
+      if (t.y - y > 4) this.fxg.lineStyle(1, trim, 0.5).lineBetween(t.x, y + 1, t.x, t.y + 4);
+      if (s.leader === t.p.id) drawLeaderChevrons(this.fxg, t.x, y - TAG_H + 2, trim, s.frame);
     }
     for (const [id, l] of this.labels) if (!seen.has(id)) {
       l.destroy();
@@ -193,13 +235,13 @@ function drawBackground(g: Phaser.GameObjects.Graphics) {
   for (const pl of STAGE.platforms) {
     if (pl.soft) {
       g.fillStyle(0x0c1220, 1).fillRect(pl.x1, pl.y, pl.x2 - pl.x1, 10);
-      g.lineStyle(3, 0x35e0ff, 0.9).lineBetween(pl.x1, pl.y, pl.x2, pl.y);
-      g.lineStyle(8, 0x35e0ff, 0.12).lineBetween(pl.x1, pl.y + 2, pl.x2, pl.y + 2);
+      g.lineStyle(3, STAGE_EDGE, 0.9).lineBetween(pl.x1, pl.y, pl.x2, pl.y);
+      g.lineStyle(8, STAGE_EDGE, 0.1).lineBetween(pl.x1, pl.y + 2, pl.x2, pl.y + 2);
     } else {
       g.fillStyle(0x0d1322, 1).fillRect(pl.x1, pl.y, pl.x2 - pl.x1, pl.h);
       g.fillStyle(0x0a0f1b, 1).fillTriangle(pl.x1, pl.y + pl.h, pl.x2, pl.y + pl.h, (pl.x1 + pl.x2) / 2, pl.y + pl.h + 120);
-      g.lineStyle(4, 0x35e0ff, 1).lineBetween(pl.x1, pl.y, pl.x2, pl.y);
-      g.lineStyle(14, 0x35e0ff, 0.12).lineBetween(pl.x1, pl.y + 3, pl.x2, pl.y + 3);
+      g.lineStyle(4, STAGE_EDGE, 1).lineBetween(pl.x1, pl.y, pl.x2, pl.y);
+      g.lineStyle(14, STAGE_EDGE, 0.1).lineBetween(pl.x1, pl.y + 3, pl.x2, pl.y + 3);
       g.lineStyle(1, 0x1f3a5c, 1);
       for (let x = pl.x1 + 40; x < pl.x2; x += 80) g.lineBetween(x, pl.y + 8, x, pl.y + pl.h - 6);
     }
@@ -406,12 +448,24 @@ function drawSword(g: Phaser.GameObjects.Graphics, x: number, y: number, ang: nu
   if (!inHand) g.lineStyle(10, edge, 0.15).lineBetween(x1, y1, x2, y2);
 }
 
-function drawLeaderGlow(g: Phaser.GameObjects.Graphics, p: Player, frame: number) {
-  const pulse = 0.5 + 0.5 * Math.sin(frame * 0.12);
-  const cx = p.x;
-  const cy = p.y - PLAYER_H / 2;
-  for (let i = 0; i < 4; i++) g.fillStyle(LEADER, 0.06 + 0.04 * pulse).fillCircle(cx, cy, 40 + i * 10 + pulse * 6);
-  g.lineStyle(2, LEADER, 0.6 + 0.4 * pulse).strokeCircle(cx, cy, 46 + pulse * 6);
+/** Height of one name tag row, for stacking. */
+const TAG_H = 20;
+
+/** Leader mark, part 1 (cosmetics rule 5): a flat ground ring in the leader's own trim, 1 Hz pulse.
+ *  Replaces the old gold disc, which covered the fighter and looked like the yellow trim. */
+function drawLeaderGround(g: Phaser.GameObjects.Graphics, p: Player, trim: number, frame: number) {
+  const pulse = 0.5 + 0.5 * Math.sin((frame / 60) * Math.PI * 2);
+  g.lineStyle(2, trim, 0.45 + 0.35 * pulse).strokeEllipse(p.x, p.y + 1, 58, 12);
+}
+
+/** Leader mark, part 2: three chevrons above the name tag, in the leader's trim. */
+function drawLeaderChevrons(g: Phaser.GameObjects.Graphics, x: number, y: number, trim: number, frame: number) {
+  const pulse = 0.5 + 0.5 * Math.sin((frame / 60) * Math.PI * 2);
+  g.lineStyle(2.5, trim, 0.6 + 0.4 * pulse);
+  for (let i = 0; i < 3; i++) {
+    const cy = y - i * 6;
+    g.beginPath().moveTo(x - 7, cy).lineTo(x, cy - 5).lineTo(x + 7, cy).strokePath();
+  }
 }
 
 function drawOffscreenArrow(g: Phaser.GameObjects.Graphics, p: Player, trim: number) {
@@ -440,6 +494,9 @@ function drawFx(g: Phaser.GameObjects.Graphics, f: Fx) {
       }
       break;
     }
+    case 'core':
+      g.fillStyle(f.color, 1 - k).fillCircle(f.x, f.y, f.size * (1 - k * 0.5));
+      break;
     case 'ring':
       g.lineStyle(4 * (1 - k) + 1, f.color, 1 - k).strokeCircle(f.x, f.y, f.size * (0.4 + k));
       break;
@@ -452,14 +509,17 @@ function drawFx(g: Phaser.GameObjects.Graphics, f: Fx) {
       break;
     case 'glitch': {
       // Glitch burst with a cheap chromatic split (red / cyan offsets).
-      for (let i = 0; i < 14; i++) {
-        const w = 20 + rnd() * f.size;
+      for (let i = 0; i < 10; i++) {
+        const w = 10 + rnd() * f.size * 0.8;
         const h = 3 + rnd() * 14;
         const x = f.x + (rnd() - 0.5) * f.size * 1.6 * (0.5 + k);
         const y = f.y + (rnd() - 0.5) * f.size * 1.2;
-        g.fillStyle(0xff2050, 0.5 * (1 - k)).fillRect(x - w / 2 - 4, y, w, h);
-        g.fillStyle(0x20f0ff, 0.5 * (1 - k)).fillRect(x - w / 2 + 4, y, w, h);
-        g.fillStyle(f.color, 0.8 * (1 - k)).fillRect(x - w / 2, y, w, h);
+        // Chromatic split only on effects you're part of: on everyone's bursts it piles up into noise.
+        if (f.local) {
+          g.fillStyle(0xff2050, 0.5 * (1 - k)).fillRect(x - w / 2 - 4, y, w, h);
+          g.fillStyle(0x20f0ff, 0.5 * (1 - k)).fillRect(x - w / 2 + 4, y, w, h);
+        }
+        g.fillStyle(f.color, (f.local ? 0.8 : 0.55) * (1 - k)).fillRect(x - w / 2, y, w, h);
       }
       break;
     }
