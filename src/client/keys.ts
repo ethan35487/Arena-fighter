@@ -11,8 +11,8 @@ export const DEFAULT_BINDINGS: Bindings = {
   JUMP: ['Space'],
   LIGHT: ['KeyJ'],
   HEAVY: ['KeyK'],
-  SPECIAL: ['KeyL'],
-  SHIELD: ['KeyI'],
+  SPECIAL: ['KeyI'],
+  SHIELD: ['KeyL'],
   DASH: ['ShiftLeft', 'ShiftRight', 'KeyO'],
   PICKUP: ['KeyU'],
 };
@@ -31,7 +31,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   PICKUP: 'Pick up / throw weapon',
 };
 
-const STORAGE_KEY = 'arena-fighter.bindings.v1';
+const STORAGE_KEY = 'arena-fighter.bindings.v2';
 const TAPJUMP_KEY = 'arena-fighter.tapjump.v1';
 
 function load<T>(key: string, fallback: T): T {
