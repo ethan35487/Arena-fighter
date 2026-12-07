@@ -161,8 +161,8 @@ test('Duelist: Disarm knocks their sword away for a shorter stun', () => {
   const disarm = parryArmed({ riposte: 'move:duelist.riposte.disarm' });
   assert.equal(disarm.br.weapon, null);
   assert.equal(disarm.s.items.length, 1);
-  // Both were stunned on the same frame; Disarm's stun ends 18 frames sooner.
-  for (let i = 0; i < 20; i++) {
+  // Both were stunned on the same frame; Disarm's stun ends 18 frames sooner (both sit out the 8f parry hit-stop first).
+  for (let i = 0; i < 30; i++) {
     step(deflect.s, {});
     step(disarm.s, {});
   }
