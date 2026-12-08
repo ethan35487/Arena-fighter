@@ -13,7 +13,7 @@ import type { GameState, Player } from '../shared/sim';
 import { moveByName } from '../shared/moves';
 import { B } from '../shared/input';
 import { PLAYER_H } from '../shared/stage';
-import { ClipDef, Pose, RigDef, mix } from '../rig/core';
+import { ClipDef, FrameState, Pose, RigDef, mix, toWorld } from '../rig/core';
 import { Locomotion, LocoTuning, StepGait, follow } from '../rig/locomotion';
 import { loadRigTextures, PhaserRig } from '../rig/phaserRig';
 import { DUELIST_CLIPS, DUELIST_RIG } from '../fighters/duelist';
@@ -23,8 +23,8 @@ import { duelistNode } from '../shared/duelistTree';
 export const RIG_SCALE = (PLAYER_H / DUELIST_RIG.hurtbox.h) * 1.1;
 
 /** Locomotion tuned to the sim's numbers (px/s on screen). Longer strides than the preview so a
- *  ~77 px fighter at 420 px/s runs at about 3 strides a second with planted feet, not a blur. */
-const GAME_TUNING: LocoTuning = { runSpeed: 420, stride: [16, 50], stance: [0.5, 0.28], jumpV: 960 };
+ *  ~77 px fighter at 360 px/s runs at about 3 strides a second with planted feet, not a blur. */
+const GAME_TUNING: LocoTuning = { runSpeed: 360, stride: [16, 50], stance: [0.5, 0.28], jumpV: 960 };
 
 const F = 1 / 60;
 const SIM_DASH_FRAMES = 11; // sim.ts DASH_FRAMES
@@ -36,6 +36,36 @@ const STEP_GAIT = { maxStride: 30, minStance: 0.26, maxLift: 16, reach: 88, legs
   { ik: 'leg_f', foot: 'foot_f', hip: [3, -98] as [number, number] },
   { ik: 'leg_b', foot: 'foot_b', hip: [-3, -98] as [number, number] },
 ] };
+
+/** Moves whose blade throws sparks while live (the floor-scrape sparks come from any blade that drags on the ground). */
+const SPARK_CLIPS = new Set(['dashHeavy']);
+const SPARK_CAP = 160; // streaks alive at once across every fighter (8-player readability)
+
+interface Streak { x: number; y: number; vx: number; vy: number; len: number; life: number; age: number; color: number; w: number }
+
+/** Hard-light spark streaks: short lines that fly off, fall under gravity and fade. Shared by every Duelist view. */
+class Sparks {
+  private list: Streak[] = [];
+  private seed = 7;
+  constructor(private g: Phaser.GameObjects.Graphics) {}
+  rnd() { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647; }
+  add(st: Omit<Streak, 'age'>) { if (this.list.length < SPARK_CAP) this.list.push({ ...st, age: 0 }); }
+  update(dt: number) {
+    const g = this.g;
+    g.clear();
+    for (const l of this.list) {
+      l.age += dt;
+      l.x += l.vx * dt;
+      l.y += l.vy * dt;
+      l.vy += 900 * dt;
+      const u = l.age / l.life;
+      if (u >= 1) continue;
+      const m = Math.hypot(l.vx, l.vy) || 1;
+      g.lineStyle(l.w, l.color, 1 - u).lineBetween(l.x, l.y, l.x - (l.vx / m) * l.len, l.y - (l.vy / m) * l.len);
+    }
+    this.list = this.list.filter((l) => l.age < l.life);
+  }
+}
 
 const rigs = new Map<string, { rig: RigDef; ready: boolean }>();
 
@@ -128,6 +158,7 @@ class DuelistView {
   private step = new StepGait(GAME_TUNING, STEP_GAIT); // legs stepping under a light swung on the move
   seenAt = 0;
 
+  sparks?: Sparks;
   constructor(scene: Phaser.Scene, rig: RigDef, readonly trim: number, p: Player) {
     this.rig = new PhaserRig(scene, p.x, p.y, rig, DUELIST_CLIPS, { scale: RIG_SCALE, res: 1 });
     this.rig.setDepth(5);
@@ -274,8 +305,10 @@ class DuelistView {
     this.rig.setPosition(p.x - h * Math.sin(r), p.y - h + h * Math.cos(r));
     this.rig.setRotation(r);
     this.rig.facing = p.facing;
-    const ctx = { vx: vx * p.facing, vy, loco }; // ClipCtx plus the Locomotion state the move clip reads
-    this.rig.tick(clipDt, ctx);
+    // floor: standing on a surface, so the blade can't cut below the feet (it rides along the ground instead)
+    const ctx = { vx: vx * p.facing, vy, loco, floor: p.grounded }; // ClipCtx plus the Locomotion state the move clip reads
+    const fs = this.rig.tick(clipDt, ctx);
+    this.bladeFx(fs, p, dt);
 
     // Hard-light blade: a faint projection unarmed, solid once the sword pickup is held.
     const ba = p.weapon === 'sword' ? 1 : 0.38;
@@ -304,7 +337,37 @@ class DuelistView {
     this.last = { mode: p.mode, move: p.move, moveFrame: p.moveFrame, jumps: p.jumps, hitFrame: p.lastHitFrame };
   }
 
+  private tipPrev: [number, number] | null = null;
+  /** Sparks: kicked off the floor wherever a fast blade drags along it, and flung off the tip of a spark move while it's live. */
+  private bladeFx(fs: FrameState, p: Player, dt: number) {
+    const tb = this.rig.rig.trail;
+    if (!tb || !this.sparks) return;
+    const [t] = this.rig.hitboxToWorld([toWorld(fs.world[tb.bone], tb.tip)]);
+    const prev = this.tipPrev;
+    this.tipPrev = t;
+    if (!prev || dt <= 0 || p.mode !== 'attack') return;
+    const vx = (t[0] - prev[0]) / dt, vy = (t[1] - prev[1]) / dt;
+    const sp = Math.hypot(vx, vy);
+    const spark = SPARK_CLIPS.has(this.rig.player.clip);
+    const S = this.sparks;
+    if (p.grounded && (fs.floorContact || (spark && t[1] >= p.y - 7 * RIG_SCALE)) && sp > (spark ? 60 : 160)) {
+      const back = -Math.sign(vx || p.facing);
+      for (let i = 0; i < 2; i++)
+        S.add({ x: t[0], y: p.y, vx: back * (50 + S.rnd() * 150) + vx * 0.15, vy: -(90 + S.rnd() * 170), len: 3 + S.rnd() * 4, life: 0.14 + S.rnd() * 0.12, color: i ? 0xffffff : this.trim, w: 1.5 });
+    }
+    if (spark && fs.hot && sp > 250) {
+      for (let i = 0; i < 2; i++) {
+        const k = 0.35 + S.rnd() * 0.35, j = (S.rnd() - 0.5) * 0.5;
+        S.add({ x: t[0], y: t[1], vx: vx * k - vy * j, vy: vy * k + vx * j, len: 4 + S.rnd() * 5, life: 0.1 + S.rnd() * 0.1, color: i ? this.trim : 0xffffff, w: i ? 1 : 1.5 });
+      }
+    }
+  }
+
   /** Not drawn this frame (dead, respawning): hide, and snap to the respawn pose when next drawn. */
+  cull() {
+    this.rig.setVisible(false);
+  }
+
   hide() {
     this.rig.setVisible(false);
     this.last.mode = 'dead';
@@ -320,7 +383,15 @@ export class DuelistViews {
   private views = new Map<number, DuelistView>();
   private tick = 0;
 
-  constructor(private scene: Phaser.Scene) {}
+  private sparks: Sparks;
+  private dt = 0;
+  /** Low FX: only your own blade throws sparks. */
+  lowFx = false;
+  myId = -1;
+
+  constructor(private scene: Phaser.Scene) {
+    this.sparks = new Sparks(scene.add.graphics().setDepth(10)); // above the rigs (depth 5), with the hit effects
+  }
 
   /** Draw this player with the rig. Returns false while textures load (caller draws the placeholder). */
   draw(p: Player, s: GameState, trim: number, dtSec: number): boolean {
@@ -336,9 +407,16 @@ export class DuelistViews {
       v = new DuelistView(this.scene, r.rig, trim, p);
       this.views.set(p.id, v);
     }
+    v.sparks = this.lowFx && p.id !== this.myId ? undefined : this.sparks;
+    this.dt = Math.max(this.dt, Math.min(dtSec, 0.1));
     v.seenAt = this.tick;
     v.update(p, s, Math.min(dtSec, 0.1));
     return true;
+  }
+
+  /** Off-screen: keep the animation running (so it looks right coming back into view) but don't draw it. */
+  cull(id: number) {
+    this.views.get(id)?.cull();
   }
 
   deflect(id: number, contactY?: number) {
@@ -347,6 +425,8 @@ export class DuelistViews {
 
   /** Call once per render frame after drawing: hides rigs of players that weren't drawn (dead, left). */
   endFrame(s: GameState | null) {
+    this.sparks.update(this.dt);
+    this.dt = 0;
     for (const [id, v] of this.views) {
       if (v.seenAt === this.tick) continue;
       if (!s || !s.players.some((p) => p.id === id)) {

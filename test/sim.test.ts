@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createMatch, step, cloneState, GameState, Player } from '../src/shared/sim';
 import { B } from '../src/shared/input';
+import { STAGE } from '../src/shared/stage';
 import { DEFAULT_CONFIG, FEATURES } from '../src/shared/config';
 
 let passed = 0;
@@ -115,7 +116,7 @@ test('kill credit expires after the window', () => {
   const b = P(s, 2);
   b.lastHitBy = 1;
   b.lastHitFrame = s.frame - DEFAULT_CONFIG.killCreditFrames - 1;
-  b.x = 2000;
+  b.x = STAGE.blast.r + 80;
   step(s, {});
   assert.equal(P(s, 1).kills, 0);
   assert.equal(b.lives, 2);
@@ -137,7 +138,7 @@ test('last player standing wins', () => {
   const s = two();
   run(s, 5);
   P(s, 2).lives = 1;
-  P(s, 2).x = 3000;
+  P(s, 2).x = STAGE.blast.r + 260;
   step(s, {});
   assert.equal(s.phase, 'ended');
   assert.equal(s.winner, 1);
@@ -311,9 +312,9 @@ test('movement uses the Duelist rig timing: run-up, variable jump height, platfo
   run(s, 5);
   const a = P(s, 1);
   run(s, 4, () => ({ 1: B.RIGHT }));
-  assert.ok(a.vx > 3.5 && a.vx < 6.5, `still accelerating after 4 frames (${a.vx})`);
+  assert.ok(a.vx > 3 && a.vx < 5.6, `still accelerating after 4 frames (${a.vx})`);
   run(s, 12, () => ({ 1: B.RIGHT }));
-  assert.ok(a.vx > 6.9, `at top speed after ~0.25 s (${a.vx})`);
+  assert.ok(a.vx > 5.9, `at top speed (run 6 px/f = 360 px/s) after ~0.25 s (${a.vx})`);
   run(s, 5, () => ({ 1: 0 }));
   assert.ok(a.vx > 1 && a.vx < 3.5, `stop slides a little for the brake skid (${a.vx})`);
 

@@ -119,10 +119,33 @@ function dashAttack(s: GameState) {
   return { move, a, b };
 }
 
-test('Duelist: heavy during a ground dash is Lunging Thrust by default', () => {
+test('Duelist: heavy during a ground dash is Run-up Uppercut by default', () => {
   const { move, b } = dashAttack(duel({}));
   assert.equal(move, 'dashThrust');
   assert.ok(b.damage >= 12, 'lunge landed: ' + b.damage);
+});
+
+test('Duelist: Run-up Uppercut strides in through its windup and pops them up', () => {
+  const s = duel({});
+  const [a, b] = s.players;
+  b.x = a.x + 150;
+  a.facing = 1;
+  step(s, { 1: B.DASH | B.RIGHT, 2: 0 });
+  step(s, { 1: B.RIGHT, 2: 0 });
+  step(s, { 1: B.RIGHT, 2: 0 });
+  step(s, { 1: B.HEAVY, 2: 0 });
+  assert.equal(a.move, 'dashThrust');
+  let slowest = 99;
+  let rose = false;
+  for (let i = 0; i < 40; i++) {
+    const inWindup = a.mode === 'attack' && a.moveFrame < a.mvStartup;
+    step(s, {});
+    if (inWindup && a.mode === 'attack' && a.moveFrame < a.mvStartup) slowest = Math.min(slowest, a.vx * a.facing);
+    if (b.vy < -1 && !b.grounded) rose = true;
+  }
+  assert.ok(slowest >= 2.9, `windup never stops dead (slowest ${slowest.toFixed(2)} px/f, half-run is 3)`);
+  assert.ok(b.damage >= 12, 'uppercut landed: ' + b.damage);
+  assert.ok(rose, 'the uppercut launches them upward');
 });
 
 test('Duelist: Ghost Step carries you through and behind them', () => {

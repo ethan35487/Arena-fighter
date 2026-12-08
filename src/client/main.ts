@@ -7,15 +7,19 @@ import { VIEW_H, VIEW_W } from '../shared/stage';
 import { Net } from './net';
 import { Keyboard, ACTION_LABELS, keyName } from './keys';
 import { Predictor } from './predict';
+import { RenderSmoother } from './smooth';
+import { applyPatch } from '../shared/delta';
 import { ArenaScene, TRIM_CSS } from './render';
+import { Training } from './training';
 import { loadProfile, saveProfile, exportCode, importCode } from './profile';
 import { PERK_UNLOCKS, sanitizePerks } from '../shared/perks';
 import { perkShortNames, renderPerkPicker } from './perkPicker';
 import {
-  applyMatch, fighterLevel, getLoadout, isUnlocked, levelForXp, lockedMovesRemoved, matchXp, MAX_LEVEL,
+  accountLevel, applyMatch, fighterLevel, getLoadout, isUnlocked, levelForXp, lockedMovesRemoved, matchXp, MAX_LEVEL,
   Loadout, MOVE_SLOTS, moveUnlocksFor, MOVE_UNLOCKS, Profile, xpForLevel,
 } from '../shared/progression';
 import { CosmeticSlot, DEFAULT_LOADOUT, SLOTS, TRIMS, cosmeticsFor, lockedCosmeticsRemoved } from '../shared/cosmetics';
+import { mountHero, runHero, setHero } from './menuHero';
 
 const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string; twist: string }> = {
   duelist: { name: 'Duelist', style: 'Fast, technical combos', trait: 'Longer cancel windows; can chain light into light and cancel on block.', twist: 'Sword: Blade Dance. Each hit in a combo makes your next attack faster.' },
@@ -47,6 +51,21 @@ let lobbyPlayers: LobbyPlayer[] = [];
 let myArch: Arch = (ARCHETYPES.includes(store('arena-fighter.arch') as Arch) ? store('arena-fighter.arch') : 'duelist') as Arch;
 let predictor: Predictor | null = null;
 let scene: ArenaScene | null = null;
+const smoother = new RenderSmoother();
+/** The last server snapshot, the base that delta snapshots patch. */
+let netBase: GameState | null = null;
+
+// ---- performance settings (saved per browser)
+let lowFx = localStorage.getItem('af.lowFx') === '1';
+let showStats = localStorage.getItem('af.netStats') === '1';
+const statsBox = () => document.getElementById('netstats-box')!;
+function setShowStats(v: boolean) {
+  showStats = v;
+  localStorage.setItem('af.netStats', v ? '1' : '0');
+  statsBox().classList.toggle('hidden', !v);
+  const cb = document.getElementById('netstats') as HTMLInputElement | null;
+  if (cb) cb.checked = v;
+}
 let game: Phaser.Game | null = null;
 let lastEnded = false;
 let profile: Profile = loadProfile();
@@ -69,6 +88,15 @@ let perksEnabled = true;
 function show(id: 'menu' | 'lobby' | 'game-screen') {
   for (const s of ['menu', 'lobby', 'game-screen']) $(s).classList.toggle('hidden', s !== id);
   keys.enabled = id === 'game-screen';
+  if (id === 'menu') showMenuPanel(menuPanel);
+  runHero(id === 'menu');
+}
+
+/** Every archetype picker (menu Play panel, lobby, Fighter overlay). */
+function renderAllArchs() {
+  renderArchs($('archs'), false);
+  renderArchs($('lobby-archs'), true);
+  renderArchs($('fighter-archs'), true);
 }
 
 function renderArchs(el: HTMLElement, compact: boolean) {
@@ -80,8 +108,7 @@ function renderArchs(el: HTMLElement, compact: boolean) {
     b.addEventListener('click', () => {
       myArch = b.dataset.arch as Arch;
       store('arena-fighter.arch', myArch);
-      renderArchs($('archs'), false);
-      renderArchs($('lobby-archs'), true);
+      renderAllArchs();
       renderMastery();
       if (roomCode) net.send({ t: 'arch', arch: myArch, loadout: myLoadout() });
     }),
@@ -96,15 +123,19 @@ const codeInput = $<HTMLInputElement>('code');
 nameInput.value = store('arena-fighter.name');
 const urlRoom = new URLSearchParams(location.search).get('room');
 if (urlRoom) codeInput.value = urlRoom.toUpperCase().slice(0, 4);
-renderArchs($('archs'), false);
-renderArchs($('lobby-archs'), true);
+renderAllArchs();
 
 async function ensureConnected() {
   if (net.open) return;
   await net.connect();
 }
 
-async function go(kind: 'create' | 'join') {
+/** Set by "Practice vs 3 bots": once the room exists, add bots and start. */
+let practicePending = false;
+
+async function go(kind: 'create' | 'join' | 'practice') {
+  practicePending = kind === 'practice';
+  if (kind === 'practice') kind = 'create';
   $('menu-error').textContent = '';
   const name = nameInput.value.trim() || 'Player';
   store('arena-fighter.name', name);
@@ -126,6 +157,7 @@ async function go(kind: 'create' | 'join') {
 }
 
 $('create').addEventListener('click', () => go('create'));
+$('practice').addEventListener('click', () => go('practice'));
 $('join').addEventListener('click', () => go('join'));
 codeInput.addEventListener('keydown', (e) => e.key === 'Enter' && go('join'));
 
@@ -208,6 +240,11 @@ net.onMsg = (m: ServerMsg) => {
       history.replaceState(null, '', `?room=${m.code}`);
       renderShareLinks(m.lanUrls, m.publicUrl);
       show('lobby');
+      if (practicePending) {
+        practicePending = false;
+        for (let i = 0; i < 3; i++) net.send({ t: 'addBot' });
+        net.send({ t: 'start' });
+      }
       break;
     case 'lobby':
       hostId = m.host;
@@ -219,17 +256,27 @@ net.onMsg = (m: ServerMsg) => {
       $('results-wait').classList.toggle('hidden', hostId === myId);
       break;
     case 'start':
+      netBase = m.state;
       startGame(m.state);
       break;
-    case 'snap':
-      if (!predictor) startGame(m.state);
-      predictor!.onSnapshot(m.state, m.ack);
+    case 'pong':
+      pingMs = pingMs < 0 ? performance.now() - m.c : pingMs * 0.7 + (performance.now() - m.c) * 0.3;
+      break;
+    case 'snap': {
+      // full snapshot, or a delta against the last one we got (mutated in place: nothing else edits it)
+      let state: GameState;
+      if (m.state) state = netBase = m.state;
+      else if (netBase && netBase.frame === m.base) state = netBase = applyPatch(netBase, m.d);
+      else break; // missed the base: wait for the next keyframe (at most a second)
+      if (!predictor) startGame(state);
+      predictor!.onSnapshot(state, m.ack);
       if (m.ev.length) {
         matchEvents.push(...m.ev);
-        scene?.playEvents(m.ev, m.state);
-        feed(m.ev, m.state);
+        scene?.playEvents(m.ev, state);
+        feed(m.ev, state);
       }
       break;
+    }
   }
 };
 
@@ -238,15 +285,26 @@ net.onMsg = (m: ServerMsg) => {
 function startGame(state: GameState) {
   predictor = new Predictor(myId);
   predictor.reset(state);
+  smoother.reset();
+  smoother.onTick(state);
   lastEnded = false;
   matchEvents = [];
   $('results').classList.add('hidden');
   $('feed').innerHTML = '';
   $('banner').textContent = '';
+  ensureGame();
+  scene!.myId = myId;
+}
+
+/** Show the game screen and start the Phaser canvas once (shared by online matches and Training). */
+function ensureGame(): ArenaScene {
   show('game-screen');
   if (!game) {
     scene = new ArenaScene();
-    scene.getState = () => predictor?.state ?? null;
+    scene.getState = () => (training.active ? training.state : predictor?.state ?? null);
+    scene.smoother = smoother;
+    scene.getAlpha = () => acc / STEP;
+    scene.lowFx = lowFx;
     game = new Phaser.Game({
       type: Phaser.AUTO,
       parent: 'game',
@@ -260,8 +318,24 @@ function startGame(state: GameState) {
       scene: [scene],
     });
   }
-  scene!.myId = myId;
+  return scene!;
 }
+
+// ---------------------------------------------------------------- training (local, offline: no server, no XP)
+const training = new Training({
+  keys,
+  enterGame: () => {
+    $('results').classList.add('hidden');
+    return ensureGame();
+  },
+  exit: () => show('menu'),
+});
+// The main menu's Training button asks for this; cancelling tells it Training is here.
+window.addEventListener('arena:open-training', (e) => {
+  e.preventDefault();
+  if (!predictor) training.open();
+});
+if (location.hash === '#training') training.open();
 
 function leaveGame() {
   predictor = null;
@@ -277,15 +351,41 @@ function loop(now: number) {
   if (acc > 200) acc = STEP;
   while (acc >= STEP) {
     acc -= STEP;
-    if (predictor) {
+    if (training.active) {
+      training.tick(keys.mask(), STEP / 1000);
+      if (training.state) smoother.onTick(training.state); // same in-between-tick smoothing as online play
+    }
+    else if (predictor) {
       const input = predictor.tick(keys.mask());
       if (input) net.send({ t: 'in', s: input.s, b: input.b });
+      if (predictor.state) smoother.onTick(predictor.state, predictor.corrections ?? undefined);
     }
   }
-  if (predictor?.state) updateHud(predictor.state);
+  if (predictor?.state && !training.active) updateHud(predictor.state);
+  updateStats(now);
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
+
+// ---- FPS + ping overlay: tells a slow laptop (low FPS) apart from a slow connection (high ping)
+let pingMs = -1;
+let lastPing = 0;
+let frames = 0;
+let fpsT = 0;
+let fps = 0;
+function updateStats(now: number) {
+  frames++;
+  if (now - fpsT >= 500) {
+    fps = Math.round((frames * 1000) / (now - fpsT));
+    frames = 0;
+    fpsT = now;
+    if (showStats && predictor) statsBox().textContent = `${fps} FPS · ${pingMs < 0 ? '…' : Math.round(pingMs) + ' ms'}${lowFx ? ' · Low FX' : ''}`;
+  }
+  if (showStats && predictor && now - lastPing > 1000) {
+    lastPing = now;
+    net.send({ t: 'ping', c: now });
+  }
+}
 
 keys.onBlur = () => {
   // Make sure the server sees the release even if the tab stops ticking.
@@ -410,8 +510,21 @@ $('reset-binds').addEventListener('click', () => {
   renderBindings();
 });
 $<HTMLInputElement>('tapjump').addEventListener('change', (e) => keys.setTapJump((e.target as HTMLInputElement).checked));
+$<HTMLInputElement>('lowfx').checked = lowFx;
+$<HTMLInputElement>('lowfx').addEventListener('change', (e) => {
+  lowFx = (e.target as HTMLInputElement).checked;
+  localStorage.setItem('af.lowFx', lowFx ? '1' : '0');
+  if (scene) scene.lowFx = lowFx;
+});
+setShowStats(showStats);
+$<HTMLInputElement>('netstats').addEventListener('change', (e) => setShowStats((e.target as HTMLInputElement).checked));
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'F3') return;
+  e.preventDefault();
+  setShowStats(!showStats);
+});
 keys.onKey = (code) => {
-  if (code === 'KeyH' && !keys.isBound('KeyH')) {
+  if (code === 'KeyH' && !keys.isBound('KeyH') && $('menu').classList.contains('hidden')) {
     if ($('controls').classList.contains('hidden')) openControls();
     else closeControls();
   }
@@ -440,8 +553,7 @@ function awardXp(s: GameState): string {
     .filter(([, v]) => v)
     .map(([k, v]) => `${k} ${v}`)
     .join(' · ');
-  renderArchs($('archs'), false);
-  renderArchs($('lobby-archs'), true);
+  renderAllArchs();
   renderMastery();
   return `<div class="xp-gain">+${xp.total} ${ARCH_INFO[me.arch].name} XP <span class="muted">(${parts})</span></div>` +
     (after > before ? `<div class="lvl-up">Level ${after}!${fresh.map((u) => ` Unlocked <b>${esc(u.name)}</b>.`).join('')}</div>` : '');
@@ -449,6 +561,7 @@ function awardXp(s: GameState): string {
 
 function renderMastery() {
   renderPerks();
+  refreshHero();
   const xp = profile.fighters[myArch]?.xp ?? 0;
   const lv = levelForXp(xp);
   const lo = xpForLevel(lv);
@@ -509,6 +622,7 @@ function renderCosmetics(loadout: Loadout) {
       l.cosmetics = { ...l.cosmetics, [sel.dataset.cslot!]: sel.value };
       profile = { ...profile, loadouts: { ...profile.loadouts, [myArch]: l } };
       saveProfile(profile);
+      refreshHero();
       if (roomCode) net.send({ t: 'loadout', loadout: myLoadout() });
     }),
   );
@@ -546,10 +660,94 @@ $('save-import').addEventListener('click', () => {
   profile = p;
   saveProfile(profile);
   if (p.name) nameInput.value = p.name;
-  renderArchs($('archs'), false);
-  renderArchs($('lobby-archs'), true);
+  renderAllArchs();
   renderMastery();
   if (roomCode) net.send({ t: 'loadout', loadout: myLoadout() });
   $('save-note').textContent = 'Progress loaded.';
 });
 renderMastery();
+
+// ---------------------------------------------------------------- main menu
+
+type MenuPanel = 'main' | 'play';
+let menuPanel: MenuPanel = urlRoom ? 'play' : 'main';
+function showMenuPanel(p: MenuPanel) {
+  menuPanel = p;
+  $('menu-main').classList.toggle('hidden', p !== 'main');
+  $('menu-play').classList.toggle('hidden', p !== 'play');
+}
+function openPlay() {
+  showMenuPanel('play');
+  (codeInput.value ? $('join') : nameInput.value ? $('create') : nameInput).focus();
+}
+function closePlay() {
+  showMenuPanel('main');
+  $('open-play').focus();
+}
+$('open-play').addEventListener('click', openPlay);
+$('close-play').addEventListener('click', closePlay);
+
+const overlayOpen = (id: string) => !$(id).classList.contains('hidden');
+const anyOverlay = () => ['controls', 'fighter', 'howto'].some(overlayOpen);
+function openOverlay(id: 'fighter' | 'howto') {
+  $(id).classList.remove('hidden');
+  $(id).querySelector<HTMLElement>('.back')?.focus();
+}
+function closeOverlay(id: 'fighter' | 'howto') {
+  $(id).classList.add('hidden');
+}
+for (const b of ['open-fighter', 'open-fighter-2', 'open-fighter-lobby']) $(b).addEventListener('click', () => openOverlay('fighter'));
+$('close-fighter').addEventListener('click', () => closeOverlay('fighter'));
+$('open-howto').addEventListener('click', () => openOverlay('howto'));
+$('close-howto').addEventListener('click', () => closeOverlay('howto'));
+
+// Training lives in its own module. It handles this event and calls preventDefault().
+$('training').addEventListener('click', () => {
+  const handled = !window.dispatchEvent(new CustomEvent('arena:open-training', { cancelable: true }));
+  if (!handled) $('menu-error').textContent = 'Training is coming soon.';
+});
+
+/** Keyboard: arrows move between menu buttons, Enter picks, letters jump, Esc goes back. */
+window.addEventListener('keydown', (e) => {
+  if (keys.rebinding) return;
+  if (e.code === 'Escape') {
+    if (overlayOpen('fighter')) return closeOverlay('fighter');
+    if (overlayOpen('howto')) return closeOverlay('howto');
+    if (!$('menu').classList.contains('hidden') && menuPanel === 'play' && !anyOverlay()) return closePlay();
+  }
+  if ($('menu').classList.contains('hidden') || anyOverlay()) return;
+  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
+  if (typing || menuPanel !== 'main') return;
+  const items = [...document.querySelectorAll<HTMLButtonElement>('#menu-main .nav-item')];
+  const at = items.indexOf(document.activeElement as HTMLButtonElement);
+  if (e.code === 'ArrowDown') {
+    e.preventDefault();
+    items[(at + 1) % items.length].focus();
+  } else if (e.code === 'ArrowUp') {
+    e.preventDefault();
+    items[(at - 1 + items.length) % items.length].focus();
+  } else if (e.code === 'Enter' && at < 0) {
+    e.preventDefault();
+    openPlay();
+  } else {
+    const jump: Record<string, string> = { KeyT: 'training', KeyF: 'open-fighter', KeyS: 'open-controls', KeyH: 'open-howto' };
+    if (jump[e.code]) {
+      e.preventDefault();
+      $(jump[e.code]).click();
+    }
+  }
+});
+
+function refreshHero() {
+  const l = myLoadout();
+  setHero(myArch, l.cosmetics, (c) => isUnlocked(profile, c));
+  $('hero-name').textContent = ARCH_INFO[myArch].name.toUpperCase();
+  $('hero-sub').textContent = `Mastery Lv ${fighterLevel(profile, myArch)} · ${ARCH_INFO[myArch].style}${myArch === 'duelist' ? '' : ' · rig coming soon'}`;
+  $('profile-name').textContent = nameInput.value.trim() || 'New player';
+  $('profile-lv').textContent = `Account Lv ${accountLevel(profile)}`;
+}
+nameInput.addEventListener('input', refreshHero);
+
+mountHero($('menu-fighter') as unknown as SVGSVGElement, $('hero-frame'));
+refreshHero();
+show('menu');

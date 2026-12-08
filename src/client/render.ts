@@ -5,7 +5,15 @@
 import Phaser from 'phaser';
 import { activeHit, hitboxRect, liveFocus, GameEvent, GameState, Player, GUARD_PIPS, FOCUS_RANGE, FOCUS_FRAMES } from '../shared/sim';
 import { moveByName } from '../shared/moves';
-import { STAGE, VIEW_H, VIEW_W, PLAYER_H } from '../shared/stage';
+import { PLAYER_H, Stage, VIEW_H, VIEW_W } from '../shared/stage';
+import { stageOf } from '../shared/sim';
+import { cameraTarget, CameraRig } from './camera';
+import type { RenderSmoother } from './smooth';
+
+/** Hard cap on live hit effects, so an 8-player pile-up can't snowball the draw cost. */
+const MAX_FX = 60;
+/** World px around the view inside which fighters and effects are still drawn (a long swing can reach in). */
+const CULL_PAD = 160;
 import { DuelistViews } from './duelistView';
 
 // Trim colours live in the shared cosmetics list; the sim gives each player a unique one (Player.trim).
@@ -18,10 +26,13 @@ const WHITE = 0xffffff;
 const STAGE_EDGE = 0x5d7396;
 /** Readability caps for crowded matches (8 players). Effects must never be bigger than a fighter. */
 const SPARK_MAX = 24; // hit spark radius cap (a fighter is ~77 px tall)
+const SLASH_ANGLE = (40 * Math.PI) / 180; // Run-up Uppercut slash mark, above forward
 const OTHERS_FX = 0.7; // effects between two other players are drawn smaller and fainter than your own
 
 interface Fx {
-  kind: 'spark' | 'core' | 'ring' | 'glitch' | 'shards';
+  kind: 'spark' | 'core' | 'ring' | 'glitch' | 'shards' | 'slash';
+  /** Slash direction (radians, screen space) for 'slash'. */
+  dir?: number;
   x: number;
   y: number;
   t: number;
@@ -36,6 +47,8 @@ interface Fx {
 export class ArenaScene extends Phaser.Scene {
   getState: () => GameState | null = () => null;
   myId = -1;
+  /** Extra world-space drawing on top of the fighters (Training's gates, platform glow and parry ring). */
+  extraDraw: ((g: Phaser.GameObjects.Graphics, s: GameState) => void) | null = null;
   private world!: Phaser.GameObjects.Graphics;
   private fxg!: Phaser.GameObjects.Graphics;
   private labels = new Map<number, Phaser.GameObjects.Text>();
@@ -44,14 +57,23 @@ export class ArenaScene extends Phaser.Scene {
   private seed = 1;
   private fxLocal = false;
   private duelists!: DuelistViews;
+  private bg!: Phaser.GameObjects.Graphics;
+  /** Stage the background was drawn for; a new match on another stage redraws it and snaps the camera. */
+  private bgStage = '';
+  private camRig = new CameraRig();
+  /** Visual smoothing of fighter positions (interpolation + snapshot-correction easing). Set by main. */
+  smoother: RenderSmoother | null = null;
+  getAlpha: () => number = () => 1;
+  /** Low FX setting: no shake/flash, no effects between other fighters. */
+  lowFx = false;
 
   constructor() {
     super('arena');
   }
 
   create() {
-    const bg = this.add.graphics();
-    drawBackground(bg);
+    this.bg = this.add.graphics();
+    this.bg.setDepth(-1);
     this.world = this.add.graphics();
     this.fxg = this.add.graphics().setDepth(10); // above the rigs (depth 5)
     this.duelists = new DuelistViews(this);
@@ -70,7 +92,16 @@ export class ArenaScene extends Phaser.Scene {
           this.addFx('spark', e.x, e.y, trimOf(e.a), Math.min(SPARK_MAX, 12 + e.kb * 0.5), 12);
           this.addFx('core', e.x, e.y, WHITE, Math.min(14, 6 + e.kb * 0.2), 5);
           if (e.riposte) this.addFx('glitch', e.x, e.y, trimOf(e.a), 46, 12); // the riposte lands: hard-light glitch burst
-          if (e.kb > 14 && this.fxLocal) this.cameras.main.shake(80 + e.kb * 3, Math.min(0.018, e.kb * 0.0005));
+          {
+            // Run-up Uppercut lands: a clean white slash line across them, along the cut's rising diagonal
+            const atk = s.players.find((p) => p.id === e.a);
+            const vic = s.players.find((p) => p.id === e.v);
+            if (atk && vic && atk.arch === 'duelist' && atk.move?.replace('sword_', '') === 'dashThrust') {
+              const f = this.addFx('slash', vic.x, (e.y + vic.y - PLAYER_H * 0.55) / 2, trimOf(e.a), 30, 18);
+              if (f) f.dir = Math.atan2(-Math.sin(SLASH_ANGLE), atk.facing * Math.cos(SLASH_ANGLE));
+            }
+          }
+          if (e.kb > 14 && this.fxLocal) this.shake(80 + e.kb * 3, Math.min(0.018, e.kb * 0.0005));
           break;
         }
         case 'block':
@@ -85,7 +116,7 @@ export class ArenaScene extends Phaser.Scene {
             // covered everyone nearby). The screen flash is only for the two fighters involved. Late: a thin trim ring.
             this.addFx('ring', e.x, e.y, WHITE, 44, 16);
             this.addFx('glitch', e.x, e.y, trimOf(e.v), 54, 10);
-            if (this.fxLocal) this.cameras.main.flash(60, 255, 255, 255, false);
+            if (this.fxLocal) this.flash(60, 255, 255, 255, false);
           } else this.addFx('ring', e.x, e.y, trimOf(e.v), 36, 12);
           break;
         case 'clash':
@@ -109,7 +140,7 @@ export class ArenaScene extends Phaser.Scene {
         case 'shieldbreak':
           this.fxLocal = mine(e.v);
           this.addFx('shards', e.x, e.y, trimOf(e.v), 60, 30);
-          if (this.fxLocal) this.cameras.main.shake(200, 0.01);
+          if (this.fxLocal) this.shake(200, 0.01);
           break;
         case 'guardbreak':
           // the guard meter filled: the guard shatters into white shards, then a glitch burst in the broken
@@ -118,30 +149,67 @@ export class ArenaScene extends Phaser.Scene {
           this.addFx('shards', e.x, e.y, WHITE, 56, 22);
           this.addFx('ring', e.x, e.y, trimOf(e.v), 40, 10);
           this.addFx('glitch', e.x, e.y, trimOf(e.v), 50, 12);
-          if (this.fxLocal) this.cameras.main.shake(140, 0.012);
+          if (this.fxLocal) this.shake(140, 0.012);
           break;
         case 'kill':
         case 'selfdestruct': {
-          const x = Math.max(30, Math.min(VIEW_W - 30, e.x));
-          const y = Math.max(30, Math.min(VIEW_H - 30, e.y));
+          const v = this.cameras.main.worldView; // the burst sits on the screen edge nearest the KO
+          const x = Math.max(v.x + 30, Math.min(v.right - 30, e.x));
+          const y = Math.max(v.y + 30, Math.min(v.bottom - 30, e.y));
           // A KO is big news for everyone, so it always gets a burst, but only a small shake unless it's you.
           this.fxLocal = e.k === 'kill' ? mine(e.killer, e.victim) : mine(e.victim);
           this.addFx('glitch', x, y, trimOf(e.victim), 90, 36);
-          this.cameras.main.shake(this.fxLocal ? 260 : 120, this.fxLocal ? 0.016 : 0.004);
+          this.shake(this.fxLocal ? 260 : 120, this.fxLocal ? 0.016 : 0.004);
           break;
         }
       }
     }
   }
 
+  private backdrop: Phaser.GameObjects.RenderTexture | null = null;
+  /**
+   * The grid and horizon glow are hundreds of shapes that Phaser would re-tessellate every frame. Bake them once
+   * per stage into a half-resolution texture (they're dark and soft, so half res is invisible). Platforms stay
+   * live vector so their edges stay crisp: they're gameplay.
+   */
+  private bakeBackdrop(st: Stage) {
+    this.backdrop?.destroy();
+    const r = backdropRect(st);
+    const tmp = this.make.graphics({}, false);
+    drawBackdrop(tmp, st);
+    tmp.setScale(BACKDROP_RES);
+    const rt = this.add.renderTexture(r.x0, r.y0, Math.ceil((r.x1 - r.x0) * BACKDROP_RES), Math.ceil((r.y1 - r.y0) * BACKDROP_RES));
+    rt.setOrigin(0, 0).setScale(1 / BACKDROP_RES).setDepth(-2);
+    rt.draw(tmp, -r.x0 * BACKDROP_RES, -r.y0 * BACKDROP_RES);
+    tmp.destroy();
+    this.backdrop = rt;
+  }
+
+  private shake(ms: number, k: number) {
+    if (!this.lowFx) this.cameras.main.shake(ms, k);
+  }
+
+  private flash(ms: number, r: number, g: number, b: number, force: boolean) {
+    if (!this.lowFx) this.cameras.main.flash(ms, r, g, b, force);
+  }
+
   private addFx(kind: Fx['kind'], x: number, y: number, color: number, size: number, life: number) {
+    if (this.lowFx && !this.fxLocal && this.myId >= 0 && kind !== 'glitch') return null; // KO bursts still show
+    if (this.fx.length >= MAX_FX) this.fx.shift();
     this.seed = (this.seed * 16807) % 2147483647;
     const local = this.fxLocal || this.myId < 0; // spectators see everything at full size
-    this.fx.push({ kind, x, y, t: 0, life, color, size: local ? size : size * OTHERS_FX, seed: this.seed, local });
+    const f: Fx = { kind, x, y, t: 0, life, color, size: local ? size : size * OTHERS_FX, seed: this.seed, local };
+    this.fx.push(f);
+    return f;
   }
 
   update(_time: number, deltaMs: number) {
-    const s = this.getState();
+    const raw = this.getState();
+    this.smoother?.decay(Math.min(0.1, deltaMs / 1000));
+    // draw (and frame the camera on) smoothed positions; the sim state itself is untouched
+    const s = raw && this.smoother ? this.smoother.view(raw, this.getAlpha()) : raw;
+    this.duelists.lowFx = this.lowFx;
+    this.duelists.myId = this.myId;
     const g = this.world;
     g.clear();
     this.fxg.clear();
@@ -149,8 +217,22 @@ export class ArenaScene extends Phaser.Scene {
       this.duelists.endFrame(null);
       return;
     }
+    const st = stageOf(s);
+    if (this.bgStage !== st.id) {
+      this.bg.clear();
+      this.bakeBackdrop(st);
+      drawPlatforms(this.bg, st);
+      this.bgStage = st.id;
+      this.camRig.reset(); // new stage: snap, don't sweep across from the old one
+    }
+    this.updateCamera(s, st, deltaMs / 1000);
+    const cam = this.cameras.main;
+    // this frame's view (cam.worldView only catches up at render time)
+    const view = new Phaser.Geom.Rectangle(cam.midPoint.x - VIEW_W / 2 / cam.zoom, cam.midPoint.y - VIEW_H / 2 / cam.zoom, VIEW_W / cam.zoom, VIEW_H / cam.zoom);
+    const inv = 1 / cam.zoom; // name tags keep their on-screen size whatever the zoom
+    const tagH = TAG_H * inv;
 
-    drawBlastZones(g, s);
+    drawBlastZones(g, s, view);
     for (const it of s.items) drawSword(g, it.x, it.y - 6, it.thrownBy >= 0 ? (s.frame * 0.6) % (Math.PI * 2) : 0, it.thrownBy >= 0 ? WHITE : 0x8fa3c7, 46);
 
     const seen = new Set<number>();
@@ -164,38 +246,47 @@ export class ArenaScene extends Phaser.Scene {
         continue;
       }
       const trim = TRIMS[p.trim % TRIMS.length];
+      // culling: a fighter fully outside the view (with room for a long swing) only gets its edge arrow
+      const onScreen = p.x > view.x - CULL_PAD && p.x < view.right + CULL_PAD && p.y > view.y - CULL_PAD && p.y - PLAYER_H < view.bottom + CULL_PAD;
+      drawOffscreenArrow(this.fxg, p, trim, view, inv);
+      if (!onScreen) {
+        if (p.arch === 'duelist' && this.duelists.draw(p, s, trim, deltaMs / 1000)) this.duelists.cull(p.id);
+        else this.trail(p);
+        label.setVisible(false);
+        continue;
+      }
       if (p.arch === 'duelist' && this.duelists.draw(p, s, trim, deltaMs / 1000)) drawOverlays(this.fxg, p, trim, false);
       else drawFighter(g, p, trim, s.frame, this.trail(p));
-      drawOffscreenArrow(g, p, trim);
-      label.setDepth(20).setVisible(true);
+      label.setDepth(20).setVisible(true).setScale(inv);
       label.setText((s.leader === p.id ? '♛ ' : '') + p.name);
       if (s.leader === p.id) drawLeaderGround(g, p, trim, s.frame);
-      tags.push({ l: label, x: Math.max(40, Math.min(VIEW_W - 40, p.x)), y: Math.max(TAG_H + 2, p.y - PLAYER_H - 24), p });
+      tags.push({ l: label, x: Math.max(view.x + 40 * inv, Math.min(view.right - 40 * inv, p.x)), y: Math.max(view.y + tagH + 2, p.y - PLAYER_H - 24), p });
     }
     // Your focus (combo assist): a thin ring in your trim under whoever you last hit. Only you see yours.
     const me = s.players.find((p) => p.id === this.myId);
     const foe = me && me.mode !== 'dead' && me.mode !== 'out' ? liveFocus(s, me) : null;
     if (me && foe) drawFocusRing(g, foe, TRIMS[me.trim % TRIMS.length], Math.abs(foe.x - me.x) <= FOCUS_RANGE, Math.min(1, (FOCUS_FRAMES - me.focusAge) / 30));
+    this.extraDraw?.(this.fxg, s);
     // Name tags never overlap: in a pile-up, later tags step up above earlier ones (your own tag stays lowest,
     // nearest your fighter). A thin tick links a raised tag back to its fighter.
     tags.sort((a, b) => (a.p.id === this.myId ? -1 : b.p.id === this.myId ? 1 : a.y - b.y || a.x - b.x));
     const placed: { x1: number; x2: number; y: number }[] = [];
     for (const t of tags) {
-      const w = t.l.width + 6;
+      const w = (t.l.width + 6) * inv;
       let y = t.y;
       for (let tries = 0; tries < 8; tries++) {
-        const hit = placed.find((q) => t.x - w / 2 < q.x2 && t.x + w / 2 > q.x1 && Math.abs(q.y - y) < TAG_H);
+        const hit = placed.find((q) => t.x - w / 2 < q.x2 && t.x + w / 2 > q.x1 && Math.abs(q.y - y) < tagH);
         if (!hit) break;
-        y = hit.y - TAG_H;
+        y = hit.y - tagH;
       }
-      y = Math.max(TAG_H + 2, y);
+      y = Math.max(view.y + tagH + 2, y);
       placed.push({ x1: t.x - w / 2, x2: t.x + w / 2, y });
       t.l.setPosition(t.x, y);
       const trim = TRIMS[t.p.trim % TRIMS.length];
       if (t.y - y > 4) this.fxg.lineStyle(1, trim, 0.5).lineBetween(t.x, y + 1, t.x, t.y + 4);
-      if (s.leader === t.p.id) drawLeaderChevrons(this.fxg, t.x, y - TAG_H + 2, trim, s.frame);
+      if (s.leader === t.p.id) drawLeaderChevrons(this.fxg, t.x, y - tagH + 2, trim, s.frame);
       // guard meter pips / broken-guard shield sit just above this fighter's tag (and its leader chevrons)
-      drawGuardMeter(this.fxg, t.p, trim, t.x, Math.max(14, y - TAG_H - (s.leader === t.p.id ? 26 : 10)));
+      drawGuardMeter(this.fxg, t.p, trim, t.x, Math.max(view.y + 14, y - tagH - (s.leader === t.p.id ? 26 : 10)));
     }
     for (const [id, l] of this.labels) if (!seen.has(id)) {
       l.destroy();
@@ -204,8 +295,25 @@ export class ArenaScene extends Phaser.Scene {
 
     this.duelists.endFrame(s);
 
-    this.fx = this.fx.filter((f) => f.t++ < f.life);
-    for (const f of this.fx) drawFx(this.fxg, f);
+    const ticks = Math.min(6, (deltaMs / 1000) * 60);
+    this.fx = this.fx.filter((f) => (f.t += ticks) < f.life);
+    for (const f of this.fx) if (f.x > view.x - CULL_PAD && f.x < view.right + CULL_PAD && f.y > view.y - CULL_PAD && f.y < view.bottom + CULL_PAD) drawFx(this.fxg, f);
+  }
+
+  /** Frame the live fighters (always including you), easing towards the target every render frame. */
+  private updateCamera(s: GameState, st: Stage, dt: number) {
+    const live = s.players.filter((p) => p.mode !== 'dead' && p.mode !== 'out');
+    const me = live.find((p) => p.id === this.myId);
+    const foe = me ? liveFocus(s, me) : null;
+    const pts = live.map((p) => ({ x: p.x, y: p.y, me: p === me, focus: p === foe }));
+    // combo nudge: you're trading with your focus target right now (a hit, block or parry in the last ~0.6 s)
+    const nudge = !!(me && foe && (me.focusAge < 36 || me.riposte > 0) && Math.abs(foe.x - me.x) < FOCUS_RANGE * 1.5);
+    const screenScale = this.scale.displaySize.width / VIEW_W;
+    const target = cameraTarget(pts, st, screenScale, nudge);
+    const c = this.camRig.update(target, Math.min(0.1, dt), st, pts.find((p) => p.me));
+    const cam = this.cameras.main;
+    cam.setZoom(c.zoom);
+    cam.centerOn(c.x, c.y);
   }
 
   private label(p: Player) {
@@ -238,16 +346,30 @@ export class ArenaScene extends Phaser.Scene {
 
 // ---------------------------------------------------------------- stage
 
-function drawBackground(g: Phaser.GameObjects.Graphics) {
-  g.fillStyle(0x07080d, 1).fillRect(0, 0, VIEW_W, VIEW_H);
-  g.lineStyle(1, 0x111a2e, 1);
-  for (let x = 0; x <= VIEW_W; x += 50) g.lineBetween(x, 0, x, VIEW_H);
-  for (let y = 0; y <= VIEW_H; y += 50) g.lineBetween(0, y, VIEW_W, y);
-  // Horizon glow behind the stage.
+const BACKDROP_RES = 0.5;
+
+/** Everything the camera can show (the blast zones) plus a margin for screen shake. */
+function backdropRect(st: Stage) {
+  const b = st.blast;
+  return { x0: Math.floor((b.l - 200) / 50) * 50, y0: Math.floor((b.t - 200) / 50) * 50, x1: b.r + 200, y1: b.b + 200 };
+}
+
+function drawBackdrop(g: Phaser.GameObjects.Graphics, st: Stage) {
+  const { x0, y0, x1, y1 } = backdropRect(st);
+  g.fillStyle(0x07080d, 1).fillRect(x0, y0, x1 - x0, y1 - y0);
+  g.lineStyle(1 / BACKDROP_RES, 0x111a2e, 1); // baked at half res: keep the grid 1 screen px wide
+  for (let x = x0; x <= x1; x += 50) g.lineBetween(x, y0, x, y1);
+  for (let y = y0; y <= y1; y += 50) g.lineBetween(x0, y, x1, y);
+  // Horizon glow behind the stage, sized to the main deck.
+  const deck = st.platforms[0];
+  const dw = deck.x2 - deck.x1;
   for (let i = 0; i < 12; i++) {
-    g.fillStyle(0x0b2a4a, 0.05).fillEllipse(800, 640, 1500 - i * 90, 500 - i * 30);
+    g.fillStyle(0x0b2a4a, 0.05).fillEllipse(st.centerX, deck.y, dw * 1.56 - i * dw * 0.094, 500 - i * 30);
   }
-  for (const pl of STAGE.platforms) {
+}
+
+function drawPlatforms(g: Phaser.GameObjects.Graphics, st: Stage) {
+  for (const pl of st.platforms) {
     if (pl.soft) {
       g.fillStyle(0x0c1220, 1).fillRect(pl.x1, pl.y, pl.x2 - pl.x1, 10);
       g.lineStyle(3, STAGE_EDGE, 0.9).lineBetween(pl.x1, pl.y, pl.x2, pl.y);
@@ -263,18 +385,19 @@ function drawBackground(g: Phaser.GameObjects.Graphics) {
   }
 }
 
-function drawBlastZones(g: Phaser.GameObjects.Graphics, s: GameState) {
+/** Sudden death: the closing blast zones, drawn wherever they cross the view. */
+function drawBlastZones(g: Phaser.GameObjects.Graphics, s: GameState, v: Phaser.Geom.Rectangle) {
   if (!s.suddenDeath) return;
   const b = s.blast;
   const a = 0.5 + 0.3 * Math.sin(s.frame * 0.2);
+  const L = v.x - 100, R = v.right + 100, T = v.y - 100, D = v.bottom + 100;
   g.lineStyle(3, 0xff3355, a);
-  if (b.l > 0) g.lineBetween(b.l, 0, b.l, VIEW_H);
-  if (b.r < VIEW_W) g.lineBetween(b.r, 0, b.r, VIEW_H);
-  if (b.t > 0) g.lineBetween(0, b.t, VIEW_W, b.t);
-  if (b.b < VIEW_H) g.lineBetween(0, b.b, VIEW_W, b.b);
+  g.strokeRect(b.l, b.t, b.r - b.l, b.b - b.t);
   g.fillStyle(0xff3355, 0.07);
-  if (b.l > 0) g.fillRect(0, 0, b.l, VIEW_H);
-  if (b.r < VIEW_W) g.fillRect(b.r, 0, VIEW_W - b.r, VIEW_H);
+  if (b.l > L) g.fillRect(L, T, b.l - L, D - T);
+  if (b.r < R) g.fillRect(b.r, T, R - b.r, D - T);
+  if (b.t > T) g.fillRect(Math.max(L, b.l), T, Math.min(R, b.r) - Math.max(L, b.l), b.t - T);
+  if (b.b < D) g.fillRect(Math.max(L, b.l), b.b, Math.min(R, b.r) - Math.max(L, b.l), D - b.b);
 }
 
 // ---------------------------------------------------------------- fighters
@@ -539,15 +662,17 @@ function drawLeaderChevrons(g: Phaser.GameObjects.Graphics, x: number, y: number
   }
 }
 
-function drawOffscreenArrow(g: Phaser.GameObjects.Graphics, p: Player, trim: number) {
+/** A fighter outside the camera's view gets an arrow in their trim on the screen edge, pointing at them. */
+function drawOffscreenArrow(g: Phaser.GameObjects.Graphics, p: Player, trim: number, v: Phaser.Geom.Rectangle, inv: number) {
   const cy = p.y - PLAYER_H / 2;
-  const off = p.x < 0 || p.x > VIEW_W || cy < 0 || cy > VIEW_H;
+  const off = p.x < v.x || p.x > v.right || cy < v.y || cy > v.bottom;
   if (!off) return;
-  const ax = Math.max(18, Math.min(VIEW_W - 18, p.x));
-  const ay = Math.max(18, Math.min(VIEW_H - 18, cy));
+  const m = 18 * inv;
+  const ax = Math.max(v.x + m, Math.min(v.right - m, p.x));
+  const ay = Math.max(v.y + m, Math.min(v.bottom - m, cy));
   const ang = Math.atan2(cy - ay, p.x - ax);
-  const c = Math.cos(ang);
-  const s = Math.sin(ang);
+  const c = Math.cos(ang) * inv;
+  const s = Math.sin(ang) * inv;
   g.fillStyle(trim, 0.95).fillTriangle(ax + c * 14, ay + s * 14, ax - s * 9, ay + c * 9, ax + s * 9, ay - c * 9);
 }
 
@@ -568,6 +693,21 @@ function drawFx(g: Phaser.GameObjects.Graphics, f: Fx) {
     case 'core':
       g.fillStyle(f.color, 1 - k).fillCircle(f.x, f.y, f.size * (1 - k * 0.5));
       break;
+    case 'slash': {
+      // thin hard-light blade-line: cuts across in 2 frames, holds, then fades. Trim glow under a white core.
+      const grow = Math.min(1, f.t / 2);
+      const half = f.size * grow;
+      const fade = k < 0.35 ? 1 : 1 - (k - 0.35) / 0.65;
+      const w = 2 * (1 - k) + 0.6;
+      const dx = Math.cos(f.dir ?? 0), dy = Math.sin(f.dir ?? 0);
+      const nx = -dy, ny = dx;
+      const ax = f.x - dx * half * 0.8, ay = f.y - dy * half * 0.8, bx = f.x + dx * half * 1.2, by = f.y + dy * half * 1.2;
+      const mx = f.x + dx * half * 0.2, my = f.y + dy * half * 0.2;
+      const quad = (q: number) => [new Phaser.Math.Vector2(ax, ay), new Phaser.Math.Vector2(mx + nx * w * q, my + ny * w * q), new Phaser.Math.Vector2(bx, by), new Phaser.Math.Vector2(mx - nx * w * q, my - ny * w * q)];
+      g.fillStyle(f.color, 0.55 * fade).fillPoints(quad(2.2), true);
+      g.fillStyle(WHITE, fade).fillPoints(quad(1), true);
+      break;
+    }
     case 'ring':
       g.lineStyle(4 * (1 - k) + 1, f.color, 1 - k).strokeCircle(f.x, f.y, f.size * (0.4 + k));
       break;
