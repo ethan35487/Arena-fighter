@@ -19,7 +19,7 @@ export interface TreeNode {
   link: number;
   /** Combo window: [open, cancel, close] in frames from the move's start. */
   win?: [number, number, number];
-  /** Sim move names (unarmed; the sword form is picked at run time). `finisher` means the player's finisher slot. */
+  /** Sim move names. `finisher` means the player's finisher slot. */
   routes?: { light?: string; heavy?: string };
   /** Minimum hit-stun the move causes, frames (the rig's hit.stun). */
   stun?: number;
