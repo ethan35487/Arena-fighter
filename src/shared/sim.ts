@@ -444,6 +444,7 @@ function updatePlayer(s: GameState, p: Player) {
       break;
     case 'parry':
       // Tap: the parry window stays live after L comes up (no guard behind it), then the whiff recovery.
+      turnGuard(p);
       p.vx *= 0.7;
       integrate(s, p);
       if (s.frame - p.shieldPressFrame > parryWindow(p)) endGuard(s, p);
@@ -459,6 +460,7 @@ function updatePlayer(s: GameState, p: Player) {
         break;
       }
       p.timer++; // frames held: the client shows the guard bubble once it's clearly a hold
+      turnGuard(p);
       p.shieldHp -= SHIELD_DRAIN;
       if (p.shieldHp <= 0) {
         shieldBreak(s, p);
@@ -497,6 +499,17 @@ function updatePlayer(s: GameState, p: Player) {
       }
       break;
   }
+}
+
+/** Directional guard: facing locks when guard starts (nothing auto-turns it); A/D turns it to cover the other side. */
+function turnGuard(p: Player) {
+  const d = dirX(p);
+  if (d !== 0) p.facing = d as 1 | -1;
+}
+
+/** Guard and parry cover only the side the fighter faces. A hit from directly on top counts as the front. */
+export function guardCovers(vic: Player, fromX: number) {
+  return (fromX - vic.x) * vic.facing >= 0;
 }
 
 function parryWindow(p: Player) {
@@ -1104,13 +1117,14 @@ function aimAtFocus(s: GameState, p: Player, d: number) {
 }
 
 /** Returns what happened so callers (thrown weapons) can react. */
-function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: number, creditId: number): 'miss' | 'block' | 'parry' | 'armor' | 'hit' {
+function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: number, creditId: number, fromX = att ? att.x : vic.x): 'miss' | 'block' | 'parry' | 'armor' | 'hit' {
   if (vic.invuln > 0) return 'miss';
+  const covered = guardCovers(vic, fromX); // attacks from behind go straight through guard and parry
   const cx = (vic.x + (att ? att.x : vic.x)) / 2;
   const cy = vic.y - PLAYER_H / 2;
 
   const inParry = (vic.mode === 'shield' || vic.mode === 'parry') && s.frame - vic.shieldPressFrame <= parryWindow(vic);
-  if (vic.mode === 'shield' || vic.mode === 'shieldstun' || inParry) {
+  if (covered && (vic.mode === 'shield' || vic.mode === 'shieldstun' || inParry)) {
     if (inParry) {
       // Melee parries report where the blade met the body (the hitbox centre, clamped to the
       // hurtbox), so the clash flash sits there and the rig can pick a low or high deflect.
@@ -1342,7 +1356,7 @@ function updateItems(s: GameState) {
         if (vic.id === it.thrownBy || vic.mode === 'dead' || vic.mode === 'out') continue;
         if (!overlap(box, hurtbox(vic))) continue;
         const thrower = s.players.find((p) => p.id === it.thrownBy) ?? null;
-        const r = applyHit(s, null, vic, SPECIAL_HITS.thrownSword, Math.sign(it.vx) || 1, it.thrownBy);
+        const r = applyHit(s, null, vic, SPECIAL_HITS.thrownSword, Math.sign(it.vx) || 1, it.thrownBy, vic.x - (Math.sign(it.vx) || 1));
         if (r === 'miss') continue;
         if (r === 'parry' && thrower) {
           it.vx = -it.vx; // parried projectiles fly back
