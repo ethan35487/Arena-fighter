@@ -9,6 +9,7 @@ import { Keyboard, ACTION_LABELS, keyName } from './keys';
 import { Predictor } from './predict';
 import { NetStats } from './netStats';
 import { RenderSmoother } from './smooth';
+import { RemoteInterp, eventIds } from './interp';
 import { applyPatch } from '../shared/delta';
 import { ArenaScene, TRIM_CSS } from './render';
 import { Training } from './training';
@@ -53,6 +54,8 @@ let myArch: Arch = (ARCHETYPES.includes(store('arena-fighter.arch') as Arch) ? s
 let predictor: Predictor | null = null;
 let scene: ArenaScene | null = null;
 const smoother = new RenderSmoother();
+/** Other fighters are drawn from server snapshots, slightly in the past (interp.ts). */
+const interp = new RemoteInterp();
 /** The last server snapshot, the base that delta snapshots patch. */
 let netBase: GameState | null = null;
 
@@ -271,10 +274,16 @@ net.onMsg = (m: ServerMsg) => {
       else break; // missed the base: wait for the next keyframe (at most a second)
       if (!predictor) startGame(state);
       predictor!.onSnapshot(state, m.ack);
+      interp.push(state, performance.now());
       netStats.snap(performance.now(), m.sv);
       if (m.ev.length) {
         matchEvents.push(...m.ev);
-        scene?.playEvents(m.ev, state);
+        // effects you are part of play now, in step with your predicted fighter; the rest wait until the
+        // interpolated fighters they belong to reach that frame (the scene releases them)
+        const mine = (e: GameEvent) => { const ids = eventIds(e); return !ids.length || ids.includes(myId); };
+        const ownFx = m.ev.filter(mine);
+        if (ownFx.length) scene?.playEvents(ownFx, state);
+        interp.queue(m.ev.filter((e) => !mine(e)), state.frame);
         feed(m.ev, state);
       }
       break;
@@ -289,6 +298,8 @@ function startGame(state: GameState) {
   predictor.reset(state);
   smoother.reset();
   smoother.onTick(state);
+  interp.reset();
+  interp.push(state, performance.now());
   lastEnded = false;
   matchEvents = [];
   $('results').classList.add('hidden');
@@ -305,6 +316,7 @@ function ensureGame(): ArenaScene {
     scene = new ArenaScene();
     scene.getState = () => (training.active ? training.state : predictor?.state ?? null);
     scene.smoother = smoother;
+    scene.getInterp = () => (training.active ? null : interp);
     scene.getAlpha = () => acc / STEP;
     scene.lowFx = lowFx;
     game = new Phaser.Game({
@@ -397,7 +409,8 @@ function updateStats(now: number) {
     if (showStats && predictor) {
       statsBox().textContent = `${fps} FPS · ${pingMs < 0 ? '…' : Math.round(pingMs) + ' ms'}${lowFx ? ' · Low FX' : ''}`;
       const net2 = netStats.line(pingMs);
-      if (net2) statsBox().textContent += `\n${net2}`;
+      // buf: how far behind the newest snapshot other fighters are drawn (interpolation buffer, grows with jitter)
+      if (net2) statsBox().textContent += `\n${net2} · buf ${Math.round(interp.delay * STEP)} ms`;
     }
   }
   if (showStats && predictor && now - lastPing > 1000) {
