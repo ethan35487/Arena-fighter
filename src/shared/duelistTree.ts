@@ -47,7 +47,7 @@ export const DUELIST_TREE: Record<string, TreeNode> = {
   hll: { ends: true, clip: 'hll', f: [11, 4, 15], link: 0, stun: 24 },
   hlh: { ends: true, clip: 'hlh', f: [18, 5, 21], link: 0, stun: 30 },
   hh: { clip: 'hh', f: [20, 6, 20], link: 0, win: [21, 26, 38], routes: { light: 'hhl', heavy: 'hhh' }, stun: 30 },
-  hhl: { ends: true, clip: 'hhl', f: [13, 6, 17], link: 0, stun: 25, hb: { x: 0, y: -64, w: 150, h: 80, centred: true } }, // Reversing cut: front, over the head, down behind
+  hhl: { ends: true, clip: 'hhl', f: [13, 6, 17], link: 0, stun: 25, hb: { x: 0, y: -30, w: 150, h: 56, centred: true } }, // Reversing cut: continues H→H's turn: falls behind, wheels under, up the front (low sweep, both sides)
   hhh: { ends: true, clip: 'hhh', f: [24, 6, 22], link: 0, stun: 36 },
   // Dash attacks start a branch: the light one acts as L, the heavy one as H.
   ghostStep: { clip: 'dashLight', f: [8, 4, 15], link: 0, win: [9, 12, 23], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 18 },

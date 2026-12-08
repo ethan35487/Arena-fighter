@@ -385,14 +385,14 @@ const HH: Key[] = [ // H→H rising crescent: blade sunk low past the front foot
   { t: F(46), still: true, pose: P({ world: { katana: 334 } }) }, // keeps turning: the blade falls behind and swings under into guard
 ];
 
-const HHL: Key[] = [ // H→H→L reversing cut: two hands raise the blade in front, then carry it back over the head and down behind you (hits front, then back)
+const HHL: Key[] = [ // H→H→L reversing cut: keeps the rising crescent's turn going: the blade falls down behind you and wheels under, up the front (hits behind, then in front). Angles run past 360 so the wheel never unwinds
   { t: 0, still: true, pose: GUARD },
-  { t: F(9), pose: P({ root: { x: -2, y: 16 }, local: { torso: -8, head: 6, arm_f_upper: 134, arm_f_lower: 30, hand_f: 0 }, world: { katana: 52 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -30, y: ANKLE }, arm_b: { ...GRIP } } }) },
-  { t: F(12), still: true, pose: P({ root: { x: -2, y: 17 }, local: { torso: -10, head: 8, arm_f_upper: 130, arm_f_lower: 32, hand_f: 0 }, world: { katana: 46 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -30, y: ANKLE }, arm_b: { ...GRIP } } }) },
-  { t: F(14), pose: P({ root: { x: -3, y: 14 }, local: { torso: -2, head: 2, arm_f_upper: 172, arm_f_lower: 18, hand_f: 0 }, world: { katana: 104 }, ik: { leg_f: { x: 28, y: ANKLE }, leg_b: { x: -34, y: ANKLE }, arm_b: { ...GRIP } } }) },
-  { t: F(16), pose: P({ root: { x: -6, y: 16 }, local: { torso: 8, head: -4, arm_f_upper: 214, arm_f_lower: 14, hand_f: 0 }, world: { katana: 172 }, ik: { leg_f: { x: 26, y: ANKLE }, leg_b: { x: -40, y: ANKLE }, arm_b: { ...GRIP } } }) },
-  { t: F(19), still: true, pose: P({ root: { x: -9, y: 22 }, local: { torso: 14, head: -8, arm_f_upper: 236, arm_f_lower: 10, hand_f: 0 }, world: { katana: 232 }, ik: { leg_f: { x: 24, y: ANKLE }, leg_b: { x: -44, y: ANKLE }, arm_b: { ...GRIP } } }) },
-  { t: F(36), still: true, pose: GUARD },
+  { t: F(9), pose: P({ root: { x: -9, y: 22 }, local: { torso: 14, head: -8, arm_f_upper: 236, arm_f_lower: 10, hand_f: 0 }, world: { katana: 236 }, ik: { leg_f: { x: 24, y: ANKLE }, leg_b: { x: -44, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(12), still: true, pose: P({ root: { x: -10, y: 24 }, local: { torso: 15, head: -9, arm_f_upper: 240, arm_f_lower: 10, hand_f: 0 }, world: { katana: 244 }, ik: { leg_f: { x: 24, y: ANKLE }, leg_b: { x: -44, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(14), pose: P({ root: { x: -4, y: 30 }, local: { torso: 6, head: -2, arm_f_upper: 300, arm_f_lower: 14, hand_f: 0 }, world: { katana: 290 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -40, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(16), pose: P({ root: { x: 4, y: 34 }, local: { torso: -12, head: 12, arm_f_upper: 380, arm_f_lower: 10, hand_f: 0 }, world: { katana: 335 }, ik: { leg_f: { x: 40, y: ANKLE }, leg_b: { x: -38, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(19), still: true, pose: P({ root: { x: 10, y: 30 }, local: { torso: -24, head: 22, arm_f_upper: 432, arm_f_lower: 6, hand_f: 0 }, world: { katana: 372 }, ik: { leg_f: { x: 46, y: ANKLE }, leg_b: { x: -34, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(36), still: true, pose: P({ local: { arm_f_upper: 382 }, world: { katana: 334 } }) }, // guard, one full turn on
 ];
 
 const HHH: Key[] = [ // H→H→H rending leap: blade wound over the shoulder behind the back, hop, chop straight down into the floor
@@ -731,6 +731,6 @@ export const DUELIST_TREE: ComboNode[] = [
   { input: 'HLL', clip: 'hll', name: 'Floor sweep', role: 'Safe-on-block ender: the tip skims the floor and pops them off their feet', cost: 'Low damage, short reach' },
   { input: 'HLH', clip: 'hlh', name: 'Passing moon-cut', role: 'Gap closer / escape: slides 56 px through behind one wide one-handed wheel over the top', cost: 'Very unsafe on block, long recovery (21f)' },
   { input: 'HH', clip: 'hh', name: 'Rising crescent', role: 'Anti-air + guard damage: carries the blade up and over the head', cost: 'Slow, leans you back' },
-  { input: 'HHL', clip: 'hhl', name: 'Reversing cut', role: 'Crowd clear: hits in front, then carries over the head and down behind you', cost: 'Medium damage, 17f recovery' },
+  { input: 'HHL', clip: 'hhl', name: 'Reversing cut', role: 'Crowd clear: the blade falls behind you and wheels under, up the front (hits behind, then in front)', cost: 'Medium damage, 17f recovery' },
   { input: 'HHH', clip: 'hhh', name: 'Rending leap', role: 'Max-damage finisher: hop and chop into the floor', cost: 'Longest tell (f24), 22f recovery, never breaks guard' },
 ];
