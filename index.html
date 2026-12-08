@@ -139,6 +139,51 @@
     <div id="banner"></div>
     <div id="hud"></div>
     <div id="help-hint">H: controls</div>
+    <!-- Training (local drills, see src/client/training.ts) -->
+    <div id="tr-hud" class="hidden">
+      <div id="tr-prog"></div>
+      <div id="tr-card">
+        <div id="tr-chapter"></div>
+        <div id="tr-name"></div>
+        <ul id="tr-goals"></ul>
+        <p id="tr-why"></p>
+      </div>
+      <div id="tr-keys"></div>
+      <div id="tr-hint"></div>
+      <div id="tr-legend">R restart · N skip · F show me · Esc drills · M sound</div>
+      <div id="tr-tools">
+        <button id="tr-showme">Show me <kbd>F</kbd></button>
+        <button id="tr-restart">Restart <kbd>R</kbd></button>
+        <button id="tr-skip">Skip <kbd>N</kbd></button>
+        <button id="tr-drills">Drills <kbd>Esc</kbd></button>
+      </div>
+      <div id="tr-demo">DEMO · press any key to take over</div>
+      <div id="tr-toast"></div>
+      <div id="tr-title"></div>
+      <div id="tr-banner"></div>
+    </div>
+    <div id="tr-menu" class="tr-screen hidden">
+      <div class="panel tr-panel">
+        <div>
+          <div class="tr-eyebrow">OPTIONAL · ABOUT 4 MIN</div>
+          <h2>TRAINING</h2>
+          <p class="muted">Learn the Duelist in nine short drills, then spar two bots. Goals tick off as you play. Skip anything you already know.</p>
+          <div class="row"><button id="tr-start" class="primary">Start <kbd>Enter</kbd></button><button id="tr-quit">Back to menu</button></div>
+        </div>
+        <ol id="tr-list" aria-label="Drills"></ol>
+      </div>
+    </div>
+    <div id="tr-done" class="tr-screen hidden">
+      <div class="panel tr-panel">
+        <div>
+          <div class="tr-eyebrow">TRAINING COMPLETE</div>
+          <div id="tr-total"></div>
+          <p class="muted">You've seen every system in the game. Next: Play, then create a room or join with a code.</p>
+          <div class="row"><button id="tr-again" class="primary">Run it again</button><button id="tr-pick">Pick a drill</button><button id="tr-quit2">Back to menu</button></div>
+        </div>
+        <ul id="tr-times"></ul>
+      </div>
+    </div>
     <div id="netstats-box" class="hidden" style="position:absolute;top:8px;left:10px;font:600 13px Rajdhani,system-ui,sans-serif;color:#9fb3d9;background:#05060acc;padding:2px 8px;border-radius:4px;pointer-events:none;z-index:5"></div>
     <div id="results" class="hidden">
       <div class="panel">

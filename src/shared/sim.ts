@@ -488,7 +488,11 @@ function updatePlayer(s: GameState, p: Player) {
       integrate(s, p, true, p.mode === 'hitstun' ? MAX_FALL_HITSTUN : MAX_FALL);
       if (p.timer <= 0) {
         if (p.mode === 'shieldbreak') p.shieldHp = 40;
-        p.mode = p.grounded ? 'idle' : 'air';
+        // Still holding L after a blocked hit: stay in guard (a hold means a hold). The parry window
+        // doesn't reopen: that needs a fresh press, and shieldContact stops a release from becoming a tap.
+        const keepGuard = p.mode === 'shieldstun' && p.grounded && held(p, B.SHIELD) && p.guardBroken === 0 && p.shieldHp > 0;
+        p.mode = keepGuard ? 'shield' : p.grounded ? 'idle' : 'air';
+        if (keepGuard) p.timer = 30; // already a clear hold: the client shows the guard bubble straight away
         p.move = null;
       }
       break;
