@@ -484,6 +484,8 @@ export interface ClipCtx {
   vx: number;
   /** Vertical speed in px/s (negative = rising). */
   vy: number;
+  /** Standing on a surface: the weapon can't pass below the feet (rig y = 0). */
+  floor?: boolean;
 }
 
 /** What a hit does to the defender (consumed by game code). */
@@ -555,6 +557,8 @@ export interface FrameState {
   z: Record<string, number>;
   /** Root motion this frame, rig units (positive = forward). */
   moveDelta: number;
+  /** The weapon tip met the floor this frame and was held on it (for scrape sparks). */
+  floorContact?: boolean;
 }
 
 const wrap180 = (a: number) => ((((a + 180) % 360) + 360) % 360) - 180;
@@ -746,6 +750,29 @@ export class RigPlayer {
   }
 
 
+  /**
+   * Floor contact: a blade can't cut through the ground. If the weapon tip would sink below the feet,
+   * the weapon turns about the hands just far enough that the tip rests on the floor (it rides along it
+   * instead), so every chop, sweep and follow-through bottoms out on the ground like a real blade.
+   */
+  private floorClamp(root: Xf, local: Record<string, number>, scale: Record<string, number>, world: Record<string, Xf>) {
+    const tb = this.rig.trail;
+    const W = tb && this.rig.bones.find((b) => b.id === 'katana');
+    if (!tb || !W) return { local, world, contact: false };
+    const tipY = (w: Record<string, Xf>) => toWorld(w[tb.bone], tb.tip)[1];
+    const y0 = tipY(world);
+    const FL = -3; // the blade's edge has width: keep the tip line just above the floor
+    if (y0 <= FL) return { local, world, contact: y0 > FL - 2 };
+    const at = (d: number) => fk(this.rig, root, { ...local, katana: (local.katana ?? 0) + d }, scale);
+    const dir = tipY(at(4)) < y0 ? 1 : -1; // turn the way that lifts the tip
+    let lo = 0, hi = 0;
+    for (let d = 10; d <= 120; d += 10) { if (tipY(at(dir * d)) <= FL) { hi = d; break; } lo = d; }
+    if (!hi) return { local, world, contact: true }; // hands are on the floor: nothing to do
+    for (let i = 0; i < 10; i++) { const m = (lo + hi) / 2; if (tipY(at(dir * m)) > FL) lo = m; else hi = m; }
+    const nl = { ...local, katana: (local.katana ?? 0) + dir * hi };
+    return { local: nl, world: fk(this.rig, root, nl, scale), contact: true };
+  }
+
   update(dt: number, ctx: ClipCtx = { vx: 0, vy: 0 }): FrameState {
     const c = this.clips[this.clip];
     const sdt = dt * this.speed;
@@ -802,6 +829,14 @@ export class RigPlayer {
       world = fk(this.rig, root, local, scale);
     }
 
+    let floorContact = false;
+    if (ctx.floor) {
+      const f = this.floorClamp(root, local, scale, world);
+      local = f.local;
+      world = f.world;
+      floorContact = f.contact;
+    }
+
     const inHot = (x: number) => !!c.hot && x >= c.hot[0] && x < c.hot[1];
     const hot = inHot(t);
     const hbActive = !!c.hitbox && t >= c.hitbox.window[0] && t < c.hitbox.window[1];
@@ -818,7 +853,8 @@ export class RigPlayer {
       for (let k = 1; k <= S; k++) {
         const tk = this.prevT + ((t - this.prevT) * k) / S;
         if (!inHot(tk)) continue;
-        const xf = solve(this.rig, this.poseAt(c, tk, ctx)).world[tb.bone];
+        const ss = solve(this.rig, this.poseAt(c, tk, ctx));
+        const xf = (ctx.floor ? this.floorClamp(ss.root, ss.local, ss.scale, ss.world).world : ss.world)[tb.bone];
         this.trail.unshift({ base: toWorld(xf, tb.base), tip: toWorld(xf, tb.tip), age: ((S - k) / S) * sdt });
       }
       if (this.trail.length > 40) this.trail.length = 40;
@@ -855,6 +891,7 @@ export class RigPlayer {
       trail: this.trail,
       events,
       moveDelta,
+      floorContact,
       scale,
       yaw,
       z: s.z,
