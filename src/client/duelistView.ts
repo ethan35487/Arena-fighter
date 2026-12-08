@@ -405,6 +405,9 @@ export class DuelistViews {
 
   private sparks: Sparks;
   private dt = 0;
+  /** Low FX: only your own blade throws sparks. */
+  lowFx = false;
+  myId = -1;
 
   constructor(private scene: Phaser.Scene) {
     this.sparks = new Sparks(scene.add.graphics().setDepth(10)); // above the rigs (depth 5), with the hit effects
@@ -424,7 +427,7 @@ export class DuelistViews {
       v = new DuelistView(this.scene, r.rig, trim, p);
       this.views.set(p.id, v);
     }
-    v.sparks = this.sparks;
+    v.sparks = this.lowFx && p.id !== this.myId ? undefined : this.sparks;
     this.dt = Math.max(this.dt, Math.min(dtSec, 0.1));
     v.seenAt = this.tick;
     v.update(p, s, Math.min(dtSec, 0.1));

@@ -7,6 +7,7 @@ import { VIEW_H, VIEW_W } from '../shared/stage';
 import { Net } from './net';
 import { Keyboard, ACTION_LABELS, keyName } from './keys';
 import { Predictor } from './predict';
+import { RenderSmoother } from './smooth';
 import { ArenaScene, TRIM_CSS } from './render';
 import { loadProfile, saveProfile, exportCode, importCode } from './profile';
 import { PERK_UNLOCKS, sanitizePerks } from '../shared/perks';
@@ -48,6 +49,19 @@ let lobbyPlayers: LobbyPlayer[] = [];
 let myArch: Arch = (ARCHETYPES.includes(store('arena-fighter.arch') as Arch) ? store('arena-fighter.arch') : 'duelist') as Arch;
 let predictor: Predictor | null = null;
 let scene: ArenaScene | null = null;
+const smoother = new RenderSmoother();
+
+// ---- performance settings (saved per browser)
+let lowFx = localStorage.getItem('af.lowFx') === '1';
+let showStats = localStorage.getItem('af.netStats') === '1';
+const statsBox = () => document.getElementById('netstats-box')!;
+function setShowStats(v: boolean) {
+  showStats = v;
+  localStorage.setItem('af.netStats', v ? '1' : '0');
+  statsBox().classList.toggle('hidden', !v);
+  const cb = document.getElementById('netstats') as HTMLInputElement | null;
+  if (cb) cb.checked = v;
+}
 let game: Phaser.Game | null = null;
 let lastEnded = false;
 let profile: Profile = loadProfile();
@@ -240,6 +254,9 @@ net.onMsg = (m: ServerMsg) => {
     case 'start':
       startGame(m.state);
       break;
+    case 'pong':
+      pingMs = pingMs < 0 ? performance.now() - m.c : pingMs * 0.7 + (performance.now() - m.c) * 0.3;
+      break;
     case 'snap':
       if (!predictor) startGame(m.state);
       predictor!.onSnapshot(m.state, m.ack);
@@ -257,6 +274,8 @@ net.onMsg = (m: ServerMsg) => {
 function startGame(state: GameState) {
   predictor = new Predictor(myId);
   predictor.reset(state);
+  smoother.reset();
+  smoother.onTick(state);
   lastEnded = false;
   matchEvents = [];
   $('results').classList.add('hidden');
@@ -266,6 +285,9 @@ function startGame(state: GameState) {
   if (!game) {
     scene = new ArenaScene();
     scene.getState = () => predictor?.state ?? null;
+    scene.smoother = smoother;
+    scene.getAlpha = () => acc / STEP;
+    scene.lowFx = lowFx;
     game = new Phaser.Game({
       type: Phaser.AUTO,
       parent: 'game',
@@ -299,12 +321,34 @@ function loop(now: number) {
     if (predictor) {
       const input = predictor.tick(keys.mask());
       if (input) net.send({ t: 'in', s: input.s, b: input.b });
+      if (predictor.state) smoother.onTick(predictor.state, predictor.corrections ?? undefined);
     }
   }
   if (predictor?.state) updateHud(predictor.state);
+  updateStats(now);
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
+
+// ---- FPS + ping overlay: tells a slow laptop (low FPS) apart from a slow connection (high ping)
+let pingMs = -1;
+let lastPing = 0;
+let frames = 0;
+let fpsT = 0;
+let fps = 0;
+function updateStats(now: number) {
+  frames++;
+  if (now - fpsT >= 500) {
+    fps = Math.round((frames * 1000) / (now - fpsT));
+    frames = 0;
+    fpsT = now;
+    if (showStats && predictor) statsBox().textContent = `${fps} FPS · ${pingMs < 0 ? '…' : Math.round(pingMs) + ' ms'}${lowFx ? ' · Low FX' : ''}`;
+  }
+  if (showStats && predictor && now - lastPing > 1000) {
+    lastPing = now;
+    net.send({ t: 'ping', c: now });
+  }
+}
 
 keys.onBlur = () => {
   // Make sure the server sees the release even if the tab stops ticking.
@@ -429,6 +473,19 @@ $('reset-binds').addEventListener('click', () => {
   renderBindings();
 });
 $<HTMLInputElement>('tapjump').addEventListener('change', (e) => keys.setTapJump((e.target as HTMLInputElement).checked));
+$<HTMLInputElement>('lowfx').checked = lowFx;
+$<HTMLInputElement>('lowfx').addEventListener('change', (e) => {
+  lowFx = (e.target as HTMLInputElement).checked;
+  localStorage.setItem('af.lowFx', lowFx ? '1' : '0');
+  if (scene) scene.lowFx = lowFx;
+});
+setShowStats(showStats);
+$<HTMLInputElement>('netstats').addEventListener('change', (e) => setShowStats((e.target as HTMLInputElement).checked));
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'F3') return;
+  e.preventDefault();
+  setShowStats(!showStats);
+});
 keys.onKey = (code) => {
   if (code === 'KeyH' && !keys.isBound('KeyH') && $('menu').classList.contains('hidden')) {
     if ($('controls').classList.contains('hidden')) openControls();

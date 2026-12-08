@@ -8,6 +8,10 @@ import { moveByName } from '../shared/moves';
 import { PLAYER_H, Stage, VIEW_H, VIEW_W } from '../shared/stage';
 import { stageOf } from '../shared/sim';
 import { cameraTarget, CameraRig } from './camera';
+import type { RenderSmoother } from './smooth';
+
+/** Hard cap on live hit effects, so an 8-player pile-up can't snowball the draw cost. */
+const MAX_FX = 60;
 import { DuelistViews } from './duelistView';
 
 // Trim colours live in the shared cosmetics list; the sim gives each player a unique one (Player.trim).
@@ -53,6 +57,11 @@ export class ArenaScene extends Phaser.Scene {
   /** Stage the background was drawn for; a new match on another stage redraws it and snaps the camera. */
   private bgStage = '';
   private camRig = new CameraRig();
+  /** Visual smoothing of fighter positions (interpolation + snapshot-correction easing). Set by main. */
+  smoother: RenderSmoother | null = null;
+  getAlpha: () => number = () => 1;
+  /** Low FX setting: no shake/flash, no effects between other fighters. */
+  lowFx = false;
 
   constructor() {
     super('arena');
@@ -83,11 +92,11 @@ export class ArenaScene extends Phaser.Scene {
             const atk = s.players.find((p) => p.id === e.a);
             const vic = s.players.find((p) => p.id === e.v);
             if (atk && vic && atk.arch === 'duelist' && atk.move?.replace('sword_', '') === 'dashThrust') {
-              this.addFx('slash', vic.x, (e.y + vic.y - PLAYER_H * 0.55) / 2, trimOf(e.a), 30, 18);
-              this.fx[this.fx.length - 1].dir = Math.atan2(-Math.sin(SLASH_ANGLE), atk.facing * Math.cos(SLASH_ANGLE));
+              const f = this.addFx('slash', vic.x, (e.y + vic.y - PLAYER_H * 0.55) / 2, trimOf(e.a), 30, 18);
+              if (f) f.dir = Math.atan2(-Math.sin(SLASH_ANGLE), atk.facing * Math.cos(SLASH_ANGLE));
             }
           }
-          if (e.kb > 14 && this.fxLocal) this.cameras.main.shake(80 + e.kb * 3, Math.min(0.018, e.kb * 0.0005));
+          if (e.kb > 14 && this.fxLocal) this.shake(80 + e.kb * 3, Math.min(0.018, e.kb * 0.0005));
           break;
         }
         case 'block':
@@ -102,7 +111,7 @@ export class ArenaScene extends Phaser.Scene {
             // covered everyone nearby). The screen flash is only for the two fighters involved. Late: a thin trim ring.
             this.addFx('ring', e.x, e.y, WHITE, 44, 16);
             this.addFx('glitch', e.x, e.y, trimOf(e.v), 54, 10);
-            if (this.fxLocal) this.cameras.main.flash(60, 255, 255, 255, false);
+            if (this.fxLocal) this.flash(60, 255, 255, 255, false);
           } else this.addFx('ring', e.x, e.y, trimOf(e.v), 36, 12);
           break;
         case 'clash':
@@ -126,7 +135,7 @@ export class ArenaScene extends Phaser.Scene {
         case 'shieldbreak':
           this.fxLocal = mine(e.v);
           this.addFx('shards', e.x, e.y, trimOf(e.v), 60, 30);
-          if (this.fxLocal) this.cameras.main.shake(200, 0.01);
+          if (this.fxLocal) this.shake(200, 0.01);
           break;
         case 'guardbreak':
           // the guard meter filled: the guard shatters into white shards, then a glitch burst in the broken
@@ -135,7 +144,7 @@ export class ArenaScene extends Phaser.Scene {
           this.addFx('shards', e.x, e.y, WHITE, 56, 22);
           this.addFx('ring', e.x, e.y, trimOf(e.v), 40, 10);
           this.addFx('glitch', e.x, e.y, trimOf(e.v), 50, 12);
-          if (this.fxLocal) this.cameras.main.shake(140, 0.012);
+          if (this.fxLocal) this.shake(140, 0.012);
           break;
         case 'kill':
         case 'selfdestruct': {
@@ -145,21 +154,38 @@ export class ArenaScene extends Phaser.Scene {
           // A KO is big news for everyone, so it always gets a burst, but only a small shake unless it's you.
           this.fxLocal = e.k === 'kill' ? mine(e.killer, e.victim) : mine(e.victim);
           this.addFx('glitch', x, y, trimOf(e.victim), 90, 36);
-          this.cameras.main.shake(this.fxLocal ? 260 : 120, this.fxLocal ? 0.016 : 0.004);
+          this.shake(this.fxLocal ? 260 : 120, this.fxLocal ? 0.016 : 0.004);
           break;
         }
       }
     }
   }
 
+  private shake(ms: number, k: number) {
+    if (!this.lowFx) this.cameras.main.shake(ms, k);
+  }
+
+  private flash(ms: number, r: number, g: number, b: number, force: boolean) {
+    if (!this.lowFx) this.cameras.main.flash(ms, r, g, b, force);
+  }
+
   private addFx(kind: Fx['kind'], x: number, y: number, color: number, size: number, life: number) {
+    if (this.lowFx && !this.fxLocal && this.myId >= 0 && kind !== 'glitch') return null; // KO bursts still show
+    if (this.fx.length >= MAX_FX) this.fx.shift();
     this.seed = (this.seed * 16807) % 2147483647;
     const local = this.fxLocal || this.myId < 0; // spectators see everything at full size
-    this.fx.push({ kind, x, y, t: 0, life, color, size: local ? size : size * OTHERS_FX, seed: this.seed, local });
+    const f: Fx = { kind, x, y, t: 0, life, color, size: local ? size : size * OTHERS_FX, seed: this.seed, local };
+    this.fx.push(f);
+    return f;
   }
 
   update(_time: number, deltaMs: number) {
-    const s = this.getState();
+    const raw = this.getState();
+    this.smoother?.decay(Math.min(0.1, deltaMs / 1000));
+    // draw (and frame the camera on) smoothed positions; the sim state itself is untouched
+    const s = raw && this.smoother ? this.smoother.view(raw, this.getAlpha()) : raw;
+    this.duelists.lowFx = this.lowFx;
+    this.duelists.myId = this.myId;
     const g = this.world;
     g.clear();
     this.fxg.clear();
@@ -235,7 +261,8 @@ export class ArenaScene extends Phaser.Scene {
 
     this.duelists.endFrame(s);
 
-    this.fx = this.fx.filter((f) => f.t++ < f.life);
+    const ticks = Math.min(6, (deltaMs / 1000) * 60);
+    this.fx = this.fx.filter((f) => (f.t += ticks) < f.life);
     for (const f of this.fx) drawFx(this.fxg, f);
   }
 
