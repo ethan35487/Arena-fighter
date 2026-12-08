@@ -184,6 +184,7 @@
         <ul id="tr-times"></ul>
       </div>
     </div>
+    <div id="netstats-box" class="hidden" style="position:absolute;top:8px;left:10px;font:600 13px Rajdhani,system-ui,sans-serif;color:#9fb3d9;background:#05060acc;padding:2px 8px;border-radius:4px;pointer-events:none;z-index:5"></div>
     <div id="results" class="hidden">
       <div class="panel">
         <h2 id="winner"></h2>
@@ -243,6 +244,8 @@
       <p class="muted">Click a key to rebind it, then press the new key (Esc cancels).</p>
       <table id="bind-table"></table>
       <label class="check"><input type="checkbox" id="tapjump" /> W (Up) also jumps. Press W+attack together for a grounded up-attack.</label>
+      <label class="check"><input type="checkbox" id="lowfx" /> Low FX: no screen shake or flashes, no blade sparks or hit effects between other fighters (swing smears stay, they're the tell). Try this if the game stutters.</label>
+      <label class="check"><input type="checkbox" id="netstats" /> Show FPS and ping in a match (F3 toggles it too). Low FPS = your laptop; high ping = the connection.</label>
       <div class="tips">
         <b>Tips.</b> Direction + attack picks the move: W+K up-heavy launches, S+J in the air is a down-air.
         On hit, cancel <i>light → heavy → special</i>. Up+I (special) is your recovery. Tap L (shield) just before a hit to parry.

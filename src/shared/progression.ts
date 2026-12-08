@@ -158,7 +158,7 @@ export interface MoveUnlock extends Unlock {
 export const MOVE_SLOTS: Partial<Record<Arch, MoveSlot[]>> = {
   duelist: [
     { slot: 'finisher', name: 'Finisher (L3)', input: 'Third light in a chain', defaultName: 'Stepping Thrust', defaultDesc: 'Long straight thrust that sends sideways. Your best KO light.' },
-    { slot: 'dashAttack', name: 'Dash attack', input: 'Heavy during a ground dash', defaultName: 'Lunging Thrust', defaultDesc: 'Brake and lunge. Big hit, slow, punishable if blocked.' },
+    { slot: 'dashAttack', name: 'Dash attack', input: 'Heavy during a ground dash', defaultName: 'Run-up Uppercut', defaultDesc: 'Two quick strides, then a cut from the floor that pops them up. Slow, punishable if blocked.' },
     { slot: 'riposte', name: 'Parry follow-up', input: 'Successful parry', defaultName: 'Deflect', defaultDesc: 'A perfect parry knocks their blade away and stuns them long enough for the riposte (a light).' },
   ],
 };

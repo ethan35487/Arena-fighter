@@ -186,6 +186,7 @@ const MAX_FALL = 17; // 1020 px/s
 const FAST_FALL = 26; // 1560 px/s
 const MAX_FALL_HITSTUN = 30;
 const RUN_SPEED = 6; // 360 px/s (Ethan, 2026-12-08: was 420, 15% slower)
+const DASH_HEAVY_RUNUP = 0.5; // Run-up Uppercut windup speed, share of run speed (matches the Duelist preview)
 const RUN_ACCEL = 0.25; // fraction of the gap to top speed closed per frame (~0.13 s to full run)
 // Duelist attacking on the move (Ethan, 2026-12-07): lights move with you, heavies commit.
 const LIGHT_MOVE = 0.7; // grounded lights keep up to 70% of run speed, either way, and A/D steers them
@@ -413,7 +414,7 @@ function updatePlayer(s: GameState, p: Player) {
       break;
     case 'dash':
       p.timer++;
-      // Duelist dash attack: heavy during a ground dash (Lunging Thrust, or Ghost Step if equipped).
+      // Duelist dash attack: heavy during a ground dash (Run-up Uppercut, or Ghost Step if equipped).
       if (p.arch === 'duelist' && p.grounded && p.dashY === 0 && p.timer >= 3 && p.buffer & B.HEAVY) {
         consume(p, B.HEAVY);
         p.facing = (p.dashX >= 0 ? 1 : -1);
@@ -853,7 +854,7 @@ function updateAttack(s: GameState, p: Player) {
   if (base === 'finisherRecoil' && f === 1) p.vx = -p.facing * 8;
   if (base === 'riposte' && f === 5) p.vx = p.facing * 8; // the lunge in (rig root motion f5-f11)
   if (base === 'ghostStep' && f > p.mvStartup && f <= p.mvStartup + p.mvActive) p.vx = p.facing * 13; // passes through them
-  // Duelist string moves that travel: Passing iai runs through, Sky-piercer and Rending leap hop.
+  // Duelist string moves that travel: Passing moon-cut slides through, Sky-piercer and Rending leap hop.
   if (p.arch === 'duelist' && p.grounded) {
     if (base === 'hlh' && f === p.mvStartup) p.vx = p.facing * 11;
     if ((base === 'lhl' && f === p.mvStartup - 2) || (base === 'hhh' && f === p.mvStartup - 8)) {
@@ -890,6 +891,12 @@ function updateAttack(s: GameState, p: Player) {
       if (Math.abs(room) < Math.abs(p.vx)) p.vx = room; // a swing never carries you off a ledge
     } else if (p.lunge > 0 && f < p.mvStartup) {
       p.vx *= HEAVY_GLIDE; // carried heavy: glide through the windup instead of a dead stop
+    } else if (base === 'dashThrust' && f < p.mvStartup) {
+      // Run-up Uppercut: the dash bleeds off as usual, but the two strides of the windup never drop below
+      // half-run (no dead stop), then the cut surges at the strike. Never off a ledge.
+      p.vx = p.facing * Math.max(p.vx * p.facing * 0.8, RUN_SPEED * DASH_HEAVY_RUNUP);
+      const room = ledgeRoom(s, p, p.vx);
+      if (Math.abs(room) < Math.abs(p.vx)) p.vx = room;
     } else p.vx *= 0.8;
   }
   // swing at your focus: the nudge eases in over the windup

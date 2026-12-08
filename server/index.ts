@@ -116,6 +116,10 @@ wss.on('connection', (ws: WebSocket) => {
     } catch {
       return;
     }
+    if (msg.t === 'ping') {
+      if (ws.readyState === 1 && typeof msg.c === 'number') ws.send(`{"t":"pong","c":${msg.c}}`);
+      return;
+    }
     if (msg.t === 'in') {
       room?.input(id, msg.s, msg.b);
       return;
