@@ -4,28 +4,86 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Arena Fighter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/src/client/style.css" />
 </head>
 <body>
-  <!-- Title / join screen -->
-  <section id="menu" class="screen">
-    <div class="panel">
-      <h1>ARENA<span>//</span>FIGHTER</h1>
-      <p class="sub">2–8 players. Knock everyone off. Last one standing wins.</p>
-      <label class="field">Your name <input id="name" maxlength="16" placeholder="Name" /></label>
-      <div class="field">Archetype</div>
-      <div id="archs" class="archs"></div>
-      <div class="row">
-        <button id="create" class="primary">Create room</button>
-        <span class="or">or</span>
-        <input id="code" maxlength="4" placeholder="CODE" class="code-input" />
-        <button id="join">Join</button>
+  <!-- Main menu -->
+  <section id="menu" class="screen menu-screen">
+    <div class="menu-grid" aria-hidden="true"></div>
+    <div class="menu-slab" aria-hidden="true"></div>
+    <div class="menu-body">
+      <div class="menu-left">
+        <div class="menu-kicker"><span></span>LAN BRAWLER · 2 TO 8 PLAYERS</div>
+        <h1 class="menu-title">ARENA<span>//</span><br />FIGHTER</h1>
+
+        <nav id="menu-main" class="menu-nav" aria-label="Main menu">
+          <button id="open-play" class="nav-item primary">
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20"><polygon points="3,1 19,10 3,19" fill="currentColor" /></svg>
+            <span class="nav-text"><b>PLAY</b><small>Create, join or practise</small></span><kbd>Enter</kbd>
+          </button>
+          <button id="training" class="nav-item">
+            <span class="nav-text"><b>TRAINING <em>NEW PLAYERS</em></b><small>Learn the basics in a few minutes</small></span><kbd>T</kbd>
+          </button>
+          <button id="open-fighter" class="nav-item">
+            <span class="nav-text"><b>FIGHTER</b><small>Mastery, moves, perks and look</small></span><kbd>F</kbd>
+          </button>
+          <button id="open-controls" class="nav-item">
+            <span class="nav-text"><b>SETTINGS</b><small>Controls and key bindings</small></span><kbd>S</kbd>
+          </button>
+          <button id="open-howto" class="nav-item">
+            <span class="nav-text"><b>HOW TO PLAY</b><small>Rules and moves</small></span><kbd>H</kbd>
+          </button>
+        </nav>
+
+        <div id="menu-play" class="menu-play hidden">
+          <button id="close-play" class="back"><kbd>Esc</kbd>BACK</button>
+          <label class="field">Your name <input id="name" maxlength="16" placeholder="Name" /></label>
+          <div class="field">Fighter</div>
+          <div id="archs" class="archs compact"></div>
+          <div class="play-cards">
+            <div class="play-card">
+              <div class="kicker">HOST</div>
+              <button id="create" class="primary">Create room</button>
+              <small>You get a 4-letter code to share.</small>
+            </div>
+            <div class="play-card">
+              <div class="kicker">JOIN</div>
+              <div class="join-row"><input id="code" maxlength="4" placeholder="CODE" class="code-input" aria-label="Room code" /><button id="join">Join</button></div>
+              <small>Type the code on the host's screen.</small>
+            </div>
+            <div class="play-card">
+              <div class="kicker">SOLO</div>
+              <button id="practice">Practice vs 3 bots</button>
+              <small>A private room. Bots give half XP.</small>
+            </div>
+          </div>
+        </div>
+        <p id="menu-error" class="error" role="alert"></p>
       </div>
-      <p id="menu-error" class="error"></p>
-      <div class="row small">
-        <button id="open-controls" class="link">Controls and key bindings</button>
+
+      <div class="menu-hero">
+        <div id="hero-frame" class="hero-frame">
+          <div class="hero-pool"></div><div class="hero-plat"></div>
+          <svg id="menu-fighter" width="480" height="520" viewBox="0 0 480 520" role="img" aria-label="Your fighter"></svg>
+          <div class="hero-scan"></div>
+        </div>
+        <button id="open-fighter-2" class="hero-plate">
+          <b id="hero-name">DUELIST</b>
+          <small id="hero-sub"></small>
+          <span>CHANGE LOADOUT</span>
+        </button>
       </div>
     </div>
+    <div id="profile-chip" class="profile-chip">
+      <b id="profile-name"></b>
+      <small id="profile-lv"></small>
+    </div>
+    <footer class="menu-foot">
+      <span><kbd>↑</kbd><kbd>↓</kbd>Move</span><span><kbd>Enter</kbd>Select</span><span><kbd>Esc</kbd>Back</span>
+      <span class="tip"><b>TIP</b> Parry the same fighter three times to break their guard for 1.5 s.</span>
+    </footer>
   </section>
 
   <!-- Room lobby -->
@@ -53,22 +111,7 @@
         <div>
           <div class="label">Your archetype</div>
           <div id="lobby-archs" class="archs compact"></div>
-          <div id="mastery"><!-- filled by main.ts -->
-            <div class="label">Mastery</div>
-            <div id="mastery-head"></div>
-            <div class="xpbar"><div id="mastery-fill"></div></div>
-            <div id="move-slots" class="slots"></div>
-            <div class="label">Perks <span id="perks-note" class="muted"></span></div>
-            <div id="perk-slots"></div>
-            <div class="label">Look <span class="muted">unlocked by mastery · trims are free, the lobby keeps them unique</span></div>
-            <div id="cosmetic-slots" class="slots"></div>
-            <details class="save">
-              <summary class="muted">Progress is saved in this browser only. Back it up</summary>
-              <textarea id="save-code" rows="2" spellcheck="false" placeholder="Paste a save code here to load it"></textarea>
-              <div class="row small"><button id="save-export">Show my save code</button><button id="save-import">Load code</button></div>
-              <small id="save-note" class="muted"></small>
-            </details>
-          </div>
+          <button id="open-fighter-lobby" class="loadout-btn">Loadout: moves, perks and look</button>
           <div class="label">Match rules <span id="rules-note" class="muted"></span></div>
           <div class="rules">
             <label>Lives <select id="cfg-lives"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
@@ -103,6 +146,47 @@
         <div id="xp-result"></div>
         <button id="back-lobby" class="primary">Back to lobby</button>
         <p id="results-wait" class="muted">Waiting for the host to go back to the lobby…</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Fighter: mastery, moves, perks, look -->
+  <section id="fighter" class="overlay hidden">
+    <div class="panel wide">
+      <div class="overlay-head"><h2>Fighter</h2><button id="close-fighter" class="back"><kbd>Esc</kbd>DONE</button></div>
+      <div class="label">Fighter</div>
+      <div id="fighter-archs" class="archs compact"></div>
+      <div id="mastery"><!-- filled by main.ts -->
+        <div class="label">Mastery</div>
+        <div id="mastery-head"></div>
+        <div class="xpbar"><div id="mastery-fill"></div></div>
+        <div id="move-slots" class="slots"></div>
+        <div class="label">Perks <span id="perks-note" class="muted"></span></div>
+        <div id="perk-slots"></div>
+        <div class="label">Look <span class="muted">unlocked by mastery · trims are free, the lobby keeps them unique</span></div>
+        <div id="cosmetic-slots" class="slots"></div>
+        <details class="save">
+          <summary class="muted">Progress is saved in this browser only. Back it up</summary>
+          <textarea id="save-code" rows="2" spellcheck="false" placeholder="Paste a save code here to load it"></textarea>
+          <div class="row small"><button id="save-export">Show my save code</button><button id="save-import">Load code</button></div>
+          <small id="save-note" class="muted"></small>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- How to play -->
+  <section id="howto" class="overlay hidden">
+    <div class="panel wide">
+      <div class="overlay-head"><h2>How to play</h2><button id="close-howto" class="back"><kbd>Esc</kbd>DONE</button></div>
+      <div class="howto">
+        <div><h3>Win</h3><p>Knock everyone off the stage. Each fighter has a few lives, and the last one standing wins. A kill gives you back a life, and the leader glows.</p></div>
+        <div><h3>Move</h3><p><kbd>A</kbd> <kbd>D</kbd> run, <kbd>Space</kbd> or <kbd>W</kbd> jump (twice for a double jump), <kbd>S</kbd> drops through thin platforms. <kbd>Shift</kbd> or <kbd>O</kbd> dashes.</p></div>
+        <div><h3>Attack</h3><p><kbd>J</kbd> light, <kbd>K</kbd> heavy, <kbd>I</kbd> special. Hold a direction to change the move: <kbd>W</kbd>+<kbd>K</kbd> launches. Press the next attack mid-swing to chain a combo, up to three deep.</p></div>
+        <div><h3>Defend</h3><p>Hold <kbd>L</kbd> to block, tap <kbd>L</kbd> just before a hit to parry. A perfect parry gives a free riposte: press <kbd>J</kbd> straight away.</p></div>
+        <div><h3>Break guards</h3><p>Every parry you land fills a pip on that fighter's guard meter. At three their guard breaks: for 1.5 s they can't block or parry.</p></div>
+        <div><h3>Pick a target</h3><p>The last fighter you hit gets a ring under their feet, and your swings turn toward them. Hold a direction toward someone else to switch.</p></div>
+        <div><h3>Recover</h3><p><kbd>W</kbd>+<kbd>I</kbd> carries you back when you're knocked off. Hold a direction while launched to bend your angle. <kbd>U</kbd> picks up a sword.</p></div>
       </div>
     </div>
   </section>
