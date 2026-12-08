@@ -20,7 +20,7 @@ import {
   Loadout, MOVE_SLOTS, moveUnlocksFor, MOVE_UNLOCKS, Profile, xpForLevel,
 } from '../shared/progression';
 import { CosmeticSlot, DEFAULT_LOADOUT, SLOTS, TRIMS, cosmeticsFor, lockedCosmeticsRemoved } from '../shared/cosmetics';
-import { mountHero, runHero, setHero } from './menuHero';
+import { HeroView } from './menuHero';
 
 const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string }> = {
   duelist: { name: 'Duelist', style: 'Fast, technical combos', trait: 'Longer cancel windows; can chain light into light and cancel on block.' },
@@ -30,6 +30,8 @@ const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string }> = 
 };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const menuHero = new HeroView($('menu-fighter') as unknown as SVGSVGElement, $('hero-frame'));
+const lobbyHero = new HeroView($('lobby-fighter') as unknown as SVGSVGElement, $('lobby-hero-frame'));
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 function store(key: string, v?: string): string {
@@ -90,7 +92,8 @@ function show(id: 'menu' | 'lobby' | 'game-screen') {
   for (const s of ['menu', 'lobby', 'game-screen']) $(s).classList.toggle('hidden', s !== id);
   keys.enabled = id === 'game-screen';
   if (id === 'menu') showMenuPanel(menuPanel);
-  runHero(id === 'menu');
+  menuHero.run(id === 'menu');
+  lobbyHero.run(id === 'lobby');
 }
 
 /** Every archetype picker (menu Play panel, lobby, Fighter overlay). */
@@ -759,7 +762,7 @@ window.addEventListener('keydown', (e) => {
 
 function refreshHero() {
   const l = myLoadout();
-  setHero(myArch, l.cosmetics, (c) => isUnlocked(profile, c));
+  for (const h of [menuHero, lobbyHero]) h.set(myArch, l.cosmetics, (c) => isUnlocked(profile, c));
   $('hero-name').textContent = ARCH_INFO[myArch].name.toUpperCase();
   $('hero-sub').textContent = `Mastery Lv ${fighterLevel(profile, myArch)} · ${ARCH_INFO[myArch].style}${myArch === 'duelist' ? '' : ' · rig coming soon'}`;
   $('profile-name').textContent = nameInput.value.trim() || 'New player';
@@ -767,6 +770,5 @@ function refreshHero() {
 }
 nameInput.addEventListener('input', refreshHero);
 
-mountHero($('menu-fighter') as unknown as SVGSVGElement, $('hero-frame'));
 refreshHero();
 show('menu');
