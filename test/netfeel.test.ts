@@ -1,4 +1,5 @@
-// Lag that FPS and ping don't show: own-fighter rubber-banding from the server's input queue.
+// Lag that FPS and ping don't show: own-fighter rubber-banding from the server's input queue, and other fighters
+// popping when they were extrapolated (now interpolated, src/client/interp.ts).
 // Virtual-time model of the real Room + Predictor with Wi-Fi jitter and server stalls (test/netfeel.harness.ts).
 import assert from 'node:assert/strict';
 import { runNet } from './netfeel.harness';
@@ -45,6 +46,24 @@ console.log(`  ok  300 ms server stalls: worst snap ${stall.worst.toFixed(1)} px
 const clean = runNet({ oneWay: 15, jitter: 0, seconds: 10, players: 2 });
 assert.equal(clean.corrPerSec, 0, 'a clean connection never snaps');
 console.log('  ok  clean connection: no snaps');
+
+// other fighters: interpolated vs the old extrapolation, scored against the server's real path (4 players, attacks on)
+{
+  const r = runNet({ oneWay: 10, jitter: 15, seconds: 20, players: 4, remote: true, attacks: true }).remote!;
+  const { old, interp } = r;
+  assert.ok(interp.popsPerSec < old.popsPerSec / 4, `remote pops ${interp.popsPerSec.toFixed(2)}/s vs ${old.popsPerSec.toFixed(2)}/s before`);
+  assert.ok(interp.worstPop < 30, `worst remote pop ${interp.worstPop.toFixed(0)} px (was ${old.worstPop.toFixed(0)})`);
+  assert.ok(interp.avgErr < 2, `drawn ${interp.avgErr.toFixed(1)} px off the server's path (was ${old.avgErr.toFixed(1)})`);
+  assert.ok(interp.windupSkipped < 1.5, `attacks show from their first windup frames (${interp.windupSkipped.toFixed(1)} skipped, was ${old.windupSkipped.toFixed(1)})`);
+  assert.ok(interp.attackSeenMs - old.attackSeenMs < 70, `attacks show ${(interp.attackSeenMs - old.attackSeenMs).toFixed(0)} ms later than before`);
+  console.log(`  ok  15 ms jitter, others: ${interp.popsPerSec.toFixed(2)} pops/s (was ${old.popsPerSec.toFixed(2)}), worst ${interp.worstPop.toFixed(0)} px (was ${old.worstPop.toFixed(0)}), buffer ${r.delay.toFixed(1)} frames`);
+}
+{
+  const r = runNet({ oneWay: 5, jitter: 0, seconds: 10, players: 3, remote: true }).remote!;
+  assert.ok(r.delay < 2.5, `a clean LAN keeps the buffer at about 2 frames (${r.delay.toFixed(2)})`);
+  assert.ok(r.interp.leadMs > -50, `others drawn ${-r.interp.leadMs.toFixed(0)} ms behind the server on a clean LAN`);
+  console.log(`  ok  clean LAN, others: ${-r.interp.leadMs.toFixed(0)} ms behind the server, ${r.interp.popsPerSec.toFixed(2)} pops/s`);
+}
 
 // overlay line
 {

@@ -9,6 +9,7 @@ import { PLAYER_H, Stage, VIEW_H, VIEW_W } from '../shared/stage';
 import { stageOf } from '../shared/sim';
 import { cameraTarget, CameraRig } from './camera';
 import type { RenderSmoother } from './smooth';
+import type { RemoteInterp } from './interp';
 
 /** Hard cap on live hit effects, so an 8-player pile-up can't snowball the draw cost. */
 const MAX_FX = 60;
@@ -67,6 +68,8 @@ export class ArenaScene extends Phaser.Scene {
   /** Visual smoothing of fighter positions (interpolation + snapshot-correction easing). Set by main. */
   smoother: RenderSmoother | null = null;
   getAlpha: () => number = () => 1;
+  /** Snapshot interpolation for other fighters (online only; Training has none). Set by main. */
+  getInterp: () => RemoteInterp | null = () => null;
   /** Low FX setting: no shake/flash, no effects between other fighters. */
   lowFx = false;
 
@@ -237,7 +240,12 @@ export class ArenaScene extends Phaser.Scene {
     const raw = this.getState();
     this.smoother?.decay(Math.min(0.1, deltaMs / 1000));
     // draw (and frame the camera on) smoothed positions; the sim state itself is untouched
-    const s = raw && this.smoother ? this.smoother.view(raw, this.getAlpha()) : raw;
+    const smoothed = raw && this.smoother ? this.smoother.view(raw, this.getAlpha()) : raw;
+    const interp = this.getInterp();
+    interp?.advance(performance.now());
+    const s = smoothed && interp ? interp.apply(smoothed, this.myId, Math.min(0.1, deltaMs / 1000)) : smoothed;
+    const due = interp?.due();
+    if (s && due?.length) this.playEvents(due, s);
     this.duelists.lowFx = this.lowFx;
     this.duelists.myId = this.myId;
     const g = this.world;
@@ -293,11 +301,14 @@ export class ArenaScene extends Phaser.Scene {
     }
     // Parry tell (Ethan, 8 Dec): a brief white glint on a foe's blade 8 to 2 frames before its hitbox comes out,
     // the moment to tap L for a perfect parry. Not on your own swings.
-    for (const p of s.players) {
+    // Timing comes from the predicted state, not the interpolated one: others are drawn a few frames in the past,
+    // and the glint must still mark the moment to press. It is drawn on the blade where it is on screen.
+    for (const p of (raw ?? s).players) {
       if (p.id === this.myId || p.mode !== 'attack') continue;
       const left = p.mvStartup - p.moveFrame;
       if (left > GLINT_LEAD[0] || left < GLINT_LEAD[1]) continue;
-      const tip = (p.arch === 'duelist' && this.duelists.tip(p.id)) || [p.x + p.facing * 30, p.y - PLAYER_H * 0.6];
+      const d = s.players.find((q) => q.id === p.id) ?? p;
+      const tip = (p.arch === 'duelist' && this.duelists.tip(p.id)) || [d.x + d.facing * 30, d.y - PLAYER_H * 0.6];
       drawGlint(this.fxg, tip[0], tip[1], TRIMS[p.trim % TRIMS.length], (GLINT_LEAD[0] - left) / (GLINT_LEAD[0] - GLINT_LEAD[1]));
     }
     // Your focus (combo assist): a thin ring in your trim under whoever you last hit. Only you see yours.
