@@ -10,7 +10,7 @@
     "build": "vite build",
     "dev": "concurrently -k -n server,client \"tsx watch server/index.ts\" \"vite\"",
     "typecheck": "tsc --noEmit",
-    "test": "tsx test/sim.test.ts && tsx test/arena.test.ts && tsx test/parry.test.ts && tsx test/guardMeter.test.ts && tsx test/comboAssist.test.ts && tsx test/perks.test.ts && tsx test/duelistTree.test.ts && tsx test/progression.test.ts && tsx test/cosmetics.test.ts && tsx test/smooth.test.ts && tsx test/delta.test.ts && tsx test/net.test.ts && tsx test/training.test.ts",
+    "test": "tsx test/sim.test.ts && tsx test/arena.test.ts && tsx test/parry.test.ts && tsx test/guardMeter.test.ts && tsx test/streak.test.ts && tsx test/comboAssist.test.ts && tsx test/perks.test.ts && tsx test/duelistTree.test.ts && tsx test/progression.test.ts && tsx test/cosmetics.test.ts && tsx test/smooth.test.ts && tsx test/delta.test.ts && tsx test/net.test.ts && tsx test/training.test.ts",
     "tunnel": "npx -y cloudflared@0.9.0 tunnel --url http://localhost:3000"
   },
   "dependencies": {
