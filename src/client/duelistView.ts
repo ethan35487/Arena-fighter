@@ -14,7 +14,7 @@ import { moveByName } from '../shared/moves';
 import { B } from '../shared/input';
 import { PLAYER_H } from '../shared/stage';
 import { ClipDef, FrameState, Pose, RigDef, mix, toWorld } from '../rig/core';
-import { Locomotion, LocoTuning, follow } from '../rig/locomotion';
+import { Locomotion, LocoTuning, StepGait, follow } from '../rig/locomotion';
 import { loadRigTextures, PhaserRig } from '../rig/phaserRig';
 import { DUELIST_CLIPS, DUELIST_RIG } from '../fighters/duelist';
 import { duelistNode } from '../shared/duelistTree';
@@ -30,8 +30,12 @@ const F = 1 / 60;
 const SIM_DASH_FRAMES = 11; // sim.ts DASH_FRAMES
 /** Light-input clips: the sim lets these move at up to 70% of run speed (sim.ts LIGHT_MOVE), so the legs step under them. */
 const LIGHT_CLIPS = new Set(['l1', 'l2', 'l3', 'hl', 'lhl', 'hll', 'hhl']);
-const LIGHT_TOP = 360 * 0.7; // px/s (sim RUN_SPEED x LIGHT_MOVE)
-const STEP_STANCE = 0.62; // share of the stride cycle a foot is planted
+/** Legs stepping under a light on the move: the run's cadence at the same speed (never faster, so no
+ *  shuffle), a stride capped for attack stances, hips at the rig's pelvis, 88 of the leg's 91 units of reach. */
+const STEP_GAIT = { maxStride: 30, minStance: 0.26, maxLift: 16, reach: 88, legs: [
+  { ik: 'leg_f', foot: 'foot_f', hip: [3, -98] as [number, number] },
+  { ik: 'leg_b', foot: 'foot_b', hip: [-3, -98] as [number, number] },
+] };
 
 /** Moves whose blade throws sparks while live (the floor-scrape sparks come from any blade that drags on the ground). */
 const SPARK_CLIPS = new Set(['dashHeavy']);
@@ -151,9 +155,7 @@ class DuelistView {
   private tilt = { x: 0, v: 0 };
   private bladeAlpha = -1;
   private dark = false; // broken guard: the rig's neon is dimmed
-  private stepPhase = 0; // stride phase of the legs stepping under a light swung on the move
-  private stepW = 0; // how much the stepping legs show (follows ground speed)
-  private stepU = 0; // ground speed as a share of a light's top speed
+  private step = new StepGait(GAME_TUNING, STEP_GAIT); // legs stepping under a light swung on the move
   seenAt = 0;
 
   sparks?: Sparks;
@@ -167,26 +169,7 @@ class DuelistView {
 
   /** Legs step under a light swung on the move (the sim keeps up to 70% of run speed), so the feet don't skate. */
   private stepLegs(pose: Pose, clip: string): Pose {
-    if (this.stepW < 0.01 || !LIGHT_CLIPS.has(clip)) return pose;
-    const w = this.stepW;
-    const A = 8 + 12 * this.stepU; // half stride, rig units
-    const lift = (6 + 10 * this.stepU) * w;
-    const foot = (q: number) => {
-      if (q < STEP_STANCE) return { x: A - 2 * A * (q / STEP_STANCE), y: 0, rot: 0 };
-      const u = (q - STEP_STANCE) / (1 - STEP_STANCE);
-      return { x: -A + 2 * A * u * u * (3 - 2 * u), y: -lift * Math.sin(Math.PI * u), rot: -18 * Math.sin(Math.PI * u) };
-    };
-    const ik = { ...pose.ik };
-    const world = { ...pose.world };
-    const legs: [string, string, number][] = [['leg_f', 'foot_f', this.stepPhase], ['leg_b', 'foot_b', (this.stepPhase + 0.5) % 1]];
-    for (const [leg, ft, q] of legs) {
-      const tg = ik[leg];
-      if (!tg || tg.x === undefined || tg.y === undefined) continue;
-      const f = foot(q);
-      ik[leg] = { ...tg, x: tg.x + f.x * w, y: tg.y + f.y };
-      if (world[ft] !== undefined) world[ft] = world[ft] + f.rot * w;
-    }
-    return { ...pose, ik, world };
+    return LIGHT_CLIPS.has(clip) ? this.step.apply(pose) : pose;
   }
 
   /** Played when this player lands a parry. Movement input cancels it. A strike met below the
@@ -235,16 +218,9 @@ class DuelistView {
     const vx = p.vx * 60;
     const vy = p.vy * 60;
     const loco = this.loco.update({ vx, vy, grounded: p.grounded, facing: p.facing, inputDir, dt, scale: RIG_SCALE, fastFall: p.fastFall });
-    {
-      // stepping legs under a light on the move: phase advances with distance (backwards when backing off)
-      const moving = p.mode === 'attack' && p.grounded && LIGHT_CLIPS.has(rp.clip);
-      const v = vx * p.facing;
-      this.stepU = Math.min(1, Math.abs(v) / LIGHT_TOP);
-      const A = 8 + 12 * this.stepU;
-      if (moving) this.stepPhase = (((this.stepPhase + (v * dt / RIG_SCALE) * STEP_STANCE / (2 * A)) % 1) + 1) % 1;
-      const target = moving ? Math.min(1, Math.max(0, (Math.abs(v) - 40) / 120)) : 0;
-      this.stepW += (target - this.stepW) * Math.min(1, dt * 14);
-    }
+    // legs stepping under a light on the move: the run's stride cycle carries on through the swing
+    // (backwards when backing off) and is handed back to the run when the swing ends
+    this.step.update(vx * p.facing, dt, RIG_SCALE, p.mode === 'attack' && p.grounded && LIGHT_CLIPS.has(rp.clip), loco);
 
     // ---- pick the clip for the sim state
     let clipDt = dt;
