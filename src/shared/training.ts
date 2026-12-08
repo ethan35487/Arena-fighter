@@ -235,7 +235,7 @@ export const DRILLS: DrillDef[] = [
   },
   {
     id: 'parry', chapter: 'Defend', title: 'Parry and riposte', keys: ['L', 'J'],
-    why: 'A parry staggers the attacker and opens a riposte. Mashing L leaves you wide open.',
+    why: 'A parry staggers the attacker and opens a riposte that hits everyone in front of you. Chain parries within 1 s for up to 3 stacks: wider window, faster riposte. Mashing L leaves you wide open.',
     hint: 'Tap L when the ring turns white and the blade glints',
     ring: true,
     me: 700, bots: [{ id: CYAN, x: 800, mode: 'attack', btn: 'heavy', every: 125, gap: 62 }],
