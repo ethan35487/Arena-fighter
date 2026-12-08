@@ -25,11 +25,14 @@ export type ClientMsg =
   | { t: 'removeBot' }
   | { t: 'start' }
   | { t: 'toLobby' }
-  | { t: 'in'; s: number; b: number };
+  | { t: 'in'; s: number; b: number }
+  /** Latency probe for the FPS/ping overlay; the server echoes c back. */
+  | { t: 'ping'; c: number };
 
 export type ServerMsg =
   | { t: 'joined'; code: string; you: number; lanUrls: string[]; publicUrl: string | null }
   | { t: 'lobby'; players: LobbyPlayer[]; host: number; phase: 'lobby' | 'playing'; config: GameConfig }
   | { t: 'start'; state: GameState }
   | { t: 'snap'; state: GameState; ack: number; ev: GameEvent[] }
+  | { t: 'pong'; c: number }
   | { t: 'error'; msg: string };

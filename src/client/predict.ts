@@ -10,6 +10,8 @@ export class Predictor {
   private seq = 0;
   private pending: { s: number; b: number }[] = [];
   private dirty = false;
+  /** Set by tick() when a snapshot moved fighters: new - old position at the same tick (for render smoothing). */
+  corrections: Map<number, { dx: number; dy: number }> | null = null;
 
   constructor(public myId: number) {}
 
@@ -43,9 +45,20 @@ export class Predictor {
     const input = { s: ++this.seq, b };
     this.pending.push(input);
     if (this.pending.length > 120) this.pending.shift();
+    this.corrections = null;
     if (this.dirty || !this.state) {
+      const old = this.state;
       this.state = cloneState(this.server);
-      for (const i of this.pending) this.advance(i.b);
+      // replay up to the tick `old` was at, measure the correction, then take this tick's step
+      for (let k = 0; k < this.pending.length - 1; k++) this.advance(this.pending[k].b);
+      if (old) {
+        this.corrections = new Map();
+        for (const p of this.state.players) {
+          const o = old.players.find((q) => q.id === p.id);
+          if (o) this.corrections.set(p.id, { dx: p.x - o.x, dy: p.y - o.y });
+        }
+      }
+      this.advance(b);
       this.dirty = false;
     } else {
       this.advance(b);
