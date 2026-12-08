@@ -235,10 +235,10 @@ const STICK_GAP = 46; // after a link the attacker slides toward this distance (
 const STICK_MAX = 16; // ...by at most this many px...
 const STICK_FRAMES = 6; // ...over this many frames once the hit-stop ends
 const GROUND_HITSTUN_SLIDE = 1 / (1 - 0.82); // how far a grounded flinch slides, per px/frame of knockback
-export const FOCUS_RANGE = 160; // feet-to-feet distance within which your next swing turns to your focus
+export const FOCUS_RANGE = 200; // (was 160) feet-to-feet distance within which your next swing turns to your focus
 const FOCUS_DROP = 420; // focus is lost past this distance...
-export const FOCUS_FRAMES = 180; // ...or 3 s after your last contact with them
-const NUDGE_MAX = 24; // a swing at your focus closes up to this many px over its windup, if they're just out of reach
+export const FOCUS_FRAMES = 240; // ...or 4 s after your last contact with them
+const NUDGE_MAX = 36; // a swing at your focus closes up to this many px over its windup, if they're just out of reach
 const CANCEL_WINDOW = 6;
 const DUELIST_CANCEL_WINDOW = 12;
 const BRAWLER_ARMOR = 8;
@@ -309,6 +309,9 @@ export function step(s: GameState, inputs: Record<number, number>): void {
       p.buffer |= pressed & bufferable;
       p.bufferTimer = s.config.inputBufferFrames;
     }
+    // A fresh tap of A/D pointing away from your focus moves the focus to the nearest fighter that way.
+    const tap = pressed & (B.LEFT | B.RIGHT);
+    if (tap === B.LEFT || tap === B.RIGHT) tapSwitch(s, p, tap === B.RIGHT ? 1 : -1);
     if (pressed & B.SHIELD) {
       // Anti-mash remembers the previous press, unless that one met an attack (a parry or a block).
       p.parryPrev = p.shieldContact ? -9999 : p.shieldPressFrame;
@@ -1066,6 +1069,20 @@ export function liveFocus(s: GameState, p: Player): Player | null {
 function setFocus(p: Player, target: Player) {
   p.focus = target.id;
   p.focusAge = 0;
+}
+
+/** Tap-to-switch: works mid-swing too (the next link or swing then turns to the new focus). */
+function tapSwitch(s: GameState, p: Player, dir: number) {
+  if (p.mode === 'dead' || p.mode === 'out') return;
+  const f = liveFocus(s, p);
+  if (!f || f.x === p.x || (f.x > p.x ? 1 : -1) === dir) return;
+  let best: Player | null = null;
+  let bd = FOCUS_DROP;
+  for (const q of s.players) {
+    const d = (q.x - p.x) * dir;
+    if (q !== p && q.mode !== 'dead' && q.mode !== 'out' && d > 0 && d < bd) { bd = d; best = q; }
+  }
+  if (best) setFocus(p, best);
 }
 
 /** Turn p to face their focus for a new swing, unless a held direction points away from them. */
