@@ -20,10 +20,13 @@ const WHITE = 0xffffff;
 const STAGE_EDGE = 0x5d7396;
 /** Readability caps for crowded matches (8 players). Effects must never be bigger than a fighter. */
 const SPARK_MAX = 24; // hit spark radius cap (a fighter is ~77 px tall)
+const SLASH_ANGLE = (40 * Math.PI) / 180; // Run-up Uppercut slash mark, above forward
 const OTHERS_FX = 0.7; // effects between two other players are drawn smaller and fainter than your own
 
 interface Fx {
-  kind: 'spark' | 'core' | 'ring' | 'glitch' | 'shards';
+  kind: 'spark' | 'core' | 'ring' | 'glitch' | 'shards' | 'slash';
+  /** Slash direction (radians, screen space) for 'slash'. */
+  dir?: number;
   x: number;
   y: number;
   t: number;
@@ -75,6 +78,15 @@ export class ArenaScene extends Phaser.Scene {
           this.addFx('spark', e.x, e.y, trimOf(e.a), Math.min(SPARK_MAX, 12 + e.kb * 0.5), 12);
           this.addFx('core', e.x, e.y, WHITE, Math.min(14, 6 + e.kb * 0.2), 5);
           if (e.riposte) this.addFx('glitch', e.x, e.y, trimOf(e.a), 46, 12); // the riposte lands: hard-light glitch burst
+          {
+            // Run-up Uppercut lands: a clean white slash line across them, along the cut's rising diagonal
+            const atk = s.players.find((p) => p.id === e.a);
+            const vic = s.players.find((p) => p.id === e.v);
+            if (atk && vic && atk.arch === 'duelist' && atk.move?.replace('sword_', '') === 'dashThrust') {
+              this.addFx('slash', vic.x, (e.y + vic.y - PLAYER_H * 0.55) / 2, trimOf(e.a), 30, 18);
+              this.fx[this.fx.length - 1].dir = Math.atan2(-Math.sin(SLASH_ANGLE), atk.facing * Math.cos(SLASH_ANGLE));
+            }
+          }
           if (e.kb > 14 && this.fxLocal) this.cameras.main.shake(80 + e.kb * 3, Math.min(0.018, e.kb * 0.0005));
           break;
         }
@@ -614,6 +626,21 @@ function drawFx(g: Phaser.GameObjects.Graphics, f: Fx) {
     case 'core':
       g.fillStyle(f.color, 1 - k).fillCircle(f.x, f.y, f.size * (1 - k * 0.5));
       break;
+    case 'slash': {
+      // thin hard-light blade-line: cuts across in 2 frames, holds, then fades. Trim glow under a white core.
+      const grow = Math.min(1, f.t / 2);
+      const half = f.size * grow;
+      const fade = k < 0.35 ? 1 : 1 - (k - 0.35) / 0.65;
+      const w = 2 * (1 - k) + 0.6;
+      const dx = Math.cos(f.dir ?? 0), dy = Math.sin(f.dir ?? 0);
+      const nx = -dy, ny = dx;
+      const ax = f.x - dx * half * 0.8, ay = f.y - dy * half * 0.8, bx = f.x + dx * half * 1.2, by = f.y + dy * half * 1.2;
+      const mx = f.x + dx * half * 0.2, my = f.y + dy * half * 0.2;
+      const quad = (q: number) => [new Phaser.Math.Vector2(ax, ay), new Phaser.Math.Vector2(mx + nx * w * q, my + ny * w * q), new Phaser.Math.Vector2(bx, by), new Phaser.Math.Vector2(mx - nx * w * q, my - ny * w * q)];
+      g.fillStyle(f.color, 0.55 * fade).fillPoints(quad(2.2), true);
+      g.fillStyle(WHITE, fade).fillPoints(quad(1), true);
+      break;
+    }
     case 'ring':
       g.lineStyle(4 * (1 - k) + 1, f.color, 1 - k).strokeCircle(f.x, f.y, f.size * (0.4 + k));
       break;
