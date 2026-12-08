@@ -32,7 +32,7 @@ export interface TreeNode {
 /** Keyed by sim move name. */
 export const DUELIST_TREE: Record<string, TreeNode> = {
   // L branch
-  jab: { clip: 'l1', f: [11, 4, 13], link: 2, win: [12, 15, 24], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 18 },
+  jab: { clip: 'l1', f: [14, 4, 13], link: 2, win: [15, 18, 27], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 18 },
   sideLight: { clip: 'l2', f: [11, 4, 14], link: 2, win: [12, 16, 25], routes: { light: 'finisher', heavy: 'downHeavy' }, stun: 18 },
   finisher: { ends: true, clip: 'l3', f: [12, 5, 18], link: 1, stun: 25 },
   finisherRise: { ends: true, clip: 'l3', f: [12, 5, 18], link: 1, stun: 25 },
@@ -50,11 +50,11 @@ export const DUELIST_TREE: Record<string, TreeNode> = {
   hhl: { ends: true, clip: 'hhl', f: [13, 6, 17], link: 0, stun: 25, hb: { x: 0, y: -30, w: 150, h: 56, centred: true } }, // Reversing cut: continues H→H's turn: falls behind, wheels under, up the front (low sweep, both sides)
   hhh: { ends: true, clip: 'hhh', f: [24, 6, 22], link: 0, stun: 36 },
   // Dash attacks start a branch: the light one acts as L, the heavy one as H.
-  ghostStep: { clip: 'dashLight', f: [8, 4, 15], link: 0, win: [9, 12, 23], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 18 },
+  ghostStep: { clip: 'dashLight', f: [11, 4, 15], link: 0, win: [12, 15, 26], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 18 },
   dashThrust: { clip: 'dashHeavy', f: [14, 6, 20], link: 0, win: [15, 19, 32], routes: { light: 'hl', heavy: 'hh' }, stun: 27 },
   // Moves outside the strings, slowed to the rig's parryable timings.
   downLight: { clip: 'l2', f: [11, 4, 14], link: 0, stun: 18 },
-  upLight: { clip: 'l1', f: [11, 4, 13], link: 0, stun: 18 },
+  upLight: { clip: 'l1', f: [14, 4, 13], link: 0, stun: 18 },
   airLight: { clip: 'jumpLight', f: [8, 5, 8], link: 0, stun: 18, hb: { x: 38, y: -40, w: 92, h: 92 } }, // Aerial crescent: over the top, down the front diagonal
   upAirLight: { clip: 'jumpLight', f: [8, 5, 8], link: 0, stun: 18 },
   // Overheads (Ethan, 8 Dec): every Duelist air attack comes down over a held guard; the air heavies are the

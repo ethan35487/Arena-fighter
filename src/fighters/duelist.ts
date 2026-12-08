@@ -679,9 +679,10 @@ export const DUELIST_CLIPS: Record<string, ClipDef> = {
 /**
  * Readability pass (Ethan, 2026-12-04): every attack must be parryable, so lights get extra windup.
  * Frames are added before the hitbox only (the anticipation hold stretches); active and recovery keep their timing.
- * Ground lights hit at f11-12, movement lights at f8. Heavies stay at f16-20. Tune here, not in the key arrays.
+ * Ground lights hit at f11-12, movement lights at f8. Heavies stay at f16-20. Solo vs crowd (Ethan, 8 Dec): the
+ * opening light (l1) hits at f14 and the dash light at f11, so an opener can be parried on reaction. Tune here, not in the key arrays.
  */
-export const WINDUP_EXTRA: Record<string, number> = { l1: 4, l2: 4, l3: 3, dashLight: 3, jumpLight: 3 };
+export const WINDUP_EXTRA: Record<string, number> = { l1: 7, l2: 4, l3: 3, dashLight: 6, jumpLight: 3 };
 
 function slowWindup(c: ClipDef, extra: number): ClipDef {
   const H = c.hitbox!.window[0];
