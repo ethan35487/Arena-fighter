@@ -32,7 +32,7 @@ export const MAX_FIGHTER_PX = 130;
 /** Space kept around the framed fighters, in world px (more above for name tags and guard pips). */
 export const PAD_X = 220;
 export const PAD_TOP = 180;
-export const PAD_BOTTOM = 120;
+export const PAD_BOTTOM = 170; // the HUD cards cover the bottom of the screen
 /** Fighters this close to you (px) always count fully: they're the threats. */
 export const NEAR = 450;
 /** ...and from here on a straggler only pulls the frame STRAGGLER_PULL of the way towards itself. */
