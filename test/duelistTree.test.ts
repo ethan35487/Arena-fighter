@@ -171,6 +171,8 @@ test('parry-cancel beats a queued route, and air attacks cannot be cancelled', (
   assert.equal(q.mode, 'attack', 'aerial keeps going');
 });
 
+const RUN = 6; // sim RUN_SPEED in px/frame (360 px/s since 2026-12-08)
+
 test('lights move with you: up to 70% of run speed, steered, either way', () => {
   const run = (attack: number) => {
     const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
@@ -182,11 +184,11 @@ test('lights move with you: up to 70% of run speed, steered, either way', () => 
   };
   const { p, s } = run(B.LIGHT | B.RIGHT);
   assert.equal(p.mode, 'attack');
-  assert.ok(p.vx > 7 * 0.6 && p.vx <= 7 * 0.7 + 1e-9, `light keeps ~70% (${p.vx})`);
+  assert.ok(p.vx > RUN * 0.6 && p.vx <= RUN * 0.7 + 1e-9, `light keeps ~70% (${p.vx})`);
   const x0 = p.x;
   for (let i = 0; i < 10; i++) step(s, { 1: B.RIGHT });
   assert.equal(p.mode, 'attack');
-  assert.ok(p.x - x0 > 10 * 7 * 0.6, `still travelling mid-swing (${p.x - x0} px)`);
+  assert.ok(p.x - x0 > 10 * RUN * 0.6, `still travelling mid-swing (${p.x - x0} px)`);
   // steer backwards mid-swing: the body reverses, the blade keeps facing
   for (let i = 0; i < 8; i++) step(s, { 1: B.LEFT });
   assert.equal(p.facing, 1, 'facing stays locked through the swing');
@@ -194,7 +196,7 @@ test('lights move with you: up to 70% of run speed, steered, either way', () => 
   // letting go stops without a plant
   const back = run(B.LIGHT | B.LEFT).p;
   assert.equal(back.facing, -1, 'held direction sets facing on the press');
-  assert.ok(back.vx > 0 && back.vx <= 7 * 0.7 + 1e-9, 'a light swung the other way keeps moving (backing off)');
+  assert.ok(back.vx > 0 && back.vx <= RUN * 0.7 + 1e-9, 'a light swung the other way keeps moving (backing off)');
 });
 
 test('a light on the move stops at the ledge instead of carrying you off', () => {
@@ -230,7 +232,7 @@ test('heavies commit: 40% carry along the swing, glide, then lunge into the stri
     return { p, s };
   };
   const { p, s } = run(B.HEAVY | B.RIGHT, 30);
-  assert.ok(p.vx > 0 && p.vx <= 7 * 0.4 + 1e-9, `heavy keeps at most 40% (${p.vx})`);
+  assert.ok(p.vx > 0 && p.vx <= RUN * 0.4 + 1e-9, `heavy keeps at most 40% (${p.vx})`);
   assert.ok(p.lunge > 30, `carried speed becomes a lunge (${p.lunge} px)`);
   const x0 = p.x;
   while (p.moveFrame < p.mvStartup - 2) step(s, { 1: B.LEFT });
@@ -250,7 +252,7 @@ test('heavies commit: 40% carry along the swing, glide, then lunge into the stri
   step(d, { 1: B.DASH | B.RIGHT });
   for (let i = 0; i < 3; i++) step(d, { 1: B.RIGHT });
   step(d, { 1: B.HEAVY | B.RIGHT });
-  assert.ok(Math.abs(d.players[0].vx) > 7 * 0.4, `dash attack keeps speed (${d.players[0].vx})`);
+  assert.ok(Math.abs(d.players[0].vx) > RUN * 0.4, `dash attack keeps speed (${d.players[0].vx})`);
 });
 
 console.log(`\n${passed} combo tree tests passed`);

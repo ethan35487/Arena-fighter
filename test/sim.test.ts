@@ -311,9 +311,9 @@ test('movement uses the Duelist rig timing: run-up, variable jump height, platfo
   run(s, 5);
   const a = P(s, 1);
   run(s, 4, () => ({ 1: B.RIGHT }));
-  assert.ok(a.vx > 3.5 && a.vx < 6.5, `still accelerating after 4 frames (${a.vx})`);
+  assert.ok(a.vx > 3 && a.vx < 5.6, `still accelerating after 4 frames (${a.vx})`);
   run(s, 12, () => ({ 1: B.RIGHT }));
-  assert.ok(a.vx > 6.9, `at top speed after ~0.25 s (${a.vx})`);
+  assert.ok(a.vx > 5.9, `at top speed (run 6 px/f = 360 px/s) after ~0.25 s (${a.vx})`);
   run(s, 5, () => ({ 1: 0 }));
   assert.ok(a.vx > 1 && a.vx < 3.5, `stop slides a little for the brake skid (${a.vx})`);
 
