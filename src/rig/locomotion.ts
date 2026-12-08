@@ -200,7 +200,10 @@ export class Locomotion {
     const u = clamp(speed, 0, 1);
     const A = lerp(T.stride[0], T.stride[1], u);
     const sf = lerp(T.stance[0], T.stance[1], u);
-    if (i.grounded && vxRel > 0) st.phase = (st.phase + (vxRel * dt / i.scale) * sf / (2 * A)) % 1;
+    // above top run speed (a dash exit, a knockback) the cadence holds at the top-speed run's and the
+    // planted feet skid the extra distance, instead of the legs spinning up into a shuffle
+    const vStep = Math.min(vxRel, T.runSpeed * 1.05);
+    if (i.grounded && vStep > 0) st.phase = (st.phase + (vStep * dt / i.scale) * sf / (2 * A)) % 1;
     this.stillT = speed < 0.04 && i.grounded ? this.stillT + dt : 0;
     if (this.stillT > 0.15) st.phase = 0;
 
@@ -247,4 +250,134 @@ export function locoFromVelocity(vx: number, vy: number, tune: LocoTuning, t: nu
     accel: 0, brake: 0, pivot: 0, turn: 0, air: grounded ? 0 : 1, vy, rise: clamp(-vy / tune.jumpV, -1.5, 1.2),
     takeoff: 0, land: 0, squat: 0, flip: 0, drift: 0, fastFall: 0, carry: grounded ? clamp(speed * 2, 0, 1) : 0,
   };
+}
+
+export interface StepGaitOptions {
+  /** Longest half stride on top of an attack stance, rig units. */
+  maxStride: number;
+  /** Shortest planted share of a cycle; below it planted feet slide instead of the cadence rising. */
+  minStance?: number;
+  /** Foot lift at a light's top speed, rig units. */
+  maxLift?: number;
+  /** Legs to step: IK chain, foot bone, hip position relative to the pose root (rig units). Back leg is half a cycle behind. */
+  legs: { ik: string; foot: string; hip: [number, number] }[];
+  /** Hip-to-ankle reach the step may use (a little under the leg's full length, so the knee never locks). */
+  reach: number;
+}
+
+/** The parts of a rig pose the step touches (structural, so this file stays framework-free). */
+export interface StepPose {
+  root?: { x?: number; y?: number };
+  world?: Record<string, number>;
+  ik?: Record<string, { x?: number; y?: number }>;
+}
+
+/**
+ * Legs stepping under an attack swung on the move (lights keep part of the run speed), so the feet
+ * don't skate. Fighter-agnostic: the attack clip poses the legs, this adds the stride on top.
+ *
+ * Cadence is the run's cadence at the same ground speed (from the same LocoTuning), never faster,
+ * so a swing on the move steps at the rhythm the run had and never patters. The stride is the
+ * run's stride capped at `maxStride` (attack stances are wider than a run), and the stance
+ * fraction shrinks with it so planted feet still match the ground; past `minStance` the feet
+ * slide the rest instead of the cadence rising. The phase is handed over from and back to the
+ * Locomotion phase, so run -> swing -> run is one unbroken stride cycle.
+ */
+export class StepGait {
+  /** Stride phase 0..1 for the front leg (back leg is +0.5); same convention as the run. */
+  phase = 0;
+  /** How much the stepping shows, 0..1 (critically damped, follows ground speed). */
+  w = 0;
+  /** Half stride (rig units), stance fraction and foot lift of the current step. */
+  A = 0;
+  stance = 0.5;
+  lift = 0;
+  private wc = { x: 0, v: 0 };
+  private uc = { x: 0, v: 0 };
+  private wasActive = false;
+
+  constructor(public tune: LocoTuning, public opt: StepGaitOptions) {}
+
+  /**
+   * @param v ground speed along facing, px/s (negative = backing off)
+   * @param active a stepping attack is playing on the ground
+   * @param loco the fighter's Locomotion state: its phase is taken on entry and kept in step while active
+   */
+  update(v: number, dt: number, scale: number, active: boolean, loco?: LocoState) {
+    if (dt <= 0) return this;
+    const T = this.tune;
+    const sp = Math.abs(v);
+    const wT = active ? clamp((sp - 30) / 150, 0, 1) : 0;
+    if (active && !this.wasActive && loco) {
+      // swung out of a run: carry on the run's stride cycle at full weight, so the clip crossfade
+      // goes straight from the running legs into the stepping ones (no stop-start in between)
+      this.phase = loco.phase;
+      if (loco.grounded && loco.speed > 0.2) { this.wc.x = Math.max(this.wc.x, wT); this.uc.x = Math.max(this.uc.x, clamp(sp / T.runSpeed, 0, 1)); }
+    }
+    this.wasActive = active;
+    const uT = clamp(sp / T.runSpeed, 0, 1);
+    follow(this.uc, active ? uT : 0, 18, dt);
+    const u = clamp(this.uc.x, 0, 1);
+    const Arun = lerp(T.stride[0], T.stride[1], u);
+    const sfRun = lerp(T.stance[0], T.stance[1], u);
+    this.A = Math.min(Arun, this.opt.maxStride);
+    this.stance = clamp(sfRun * (this.A / Arun), this.opt.minStance ?? 0.28, 0.75);
+    if (active) {
+      // run cadence at this speed, in cycles per second; capped at the top-speed run's cadence
+      const cad = (Math.min(sp, T.runSpeed) / scale) * sfRun / (2 * Arun);
+      this.phase = (((this.phase + Math.sign(v) * cad * dt) % 1) + 1) % 1;
+      if (loco) loco.phase = this.phase;
+    }
+    // fades in over ~5 frames from a run, and out as the swing slows or ends; no step below a drift
+    follow(this.wc, wT, 22, dt);
+    this.w = clamp(this.wc.x, 0, 1);
+    this.lift = lerp(5, this.opt.maxLift ?? 14, u) * Math.min(1, this.A / 20);
+    return this;
+  }
+
+  /** Stride offset for one foot at phase q: planted for `stance` of the cycle, then a smooth swing. */
+  foot(q: number) {
+    const A = this.A;
+    const sf = this.stance;
+    if (q < sf) return { x: A - 2 * A * (q / sf), y: 0, rot: 0 };
+    const s = (q - sf) / (1 - sf);
+    const e = s * s * (3 - 2 * s);
+    return { x: -A + 2 * A * e, y: -this.lift * Math.sin(Math.PI * s), rot: -18 * Math.sin(Math.PI * s) };
+  }
+
+  /** The pose with the step added to each leg (feet only; the attack's body and blade are untouched). */
+  apply<P extends StepPose>(pose: P): P {
+    const w = this.w;
+    if (w < 0.01) return pose;
+    const ik = { ...pose.ik };
+    const world = { ...pose.world };
+    const rx = pose.root?.x ?? 0;
+    const ry = pose.root?.y ?? 0;
+    this.opt.legs.forEach((leg, i) => {
+      const tg = ik[leg.ik];
+      if (!tg || tg.x === undefined || tg.y === undefined) return;
+      const f = this.foot((this.phase + i * 0.5) % 1);
+      const y = tg.y + f.y * w;
+      // keep the stepping foot inside the leg's reach: in a wide attack stance the step shortens there
+      // rather than straightening the knee (exact for most of the room, then eases into the limit)
+      const dy = y - (ry + leg.hip[1]);
+      const R = Math.sqrt(Math.max(0, this.opt.reach * this.opt.reach - dy * dy));
+      const hx = rx + leg.hip[0];
+      const room = f.x >= 0 ? hx + R - tg.x : tg.x - (hx - R);
+      const d = f.x * w;
+      const x = tg.x + (room > 0.5 ? kneeLimit(d, room) : 0);
+      ik[leg.ik] = { ...tg, x, y };
+      if (world[leg.foot] !== undefined) world[leg.foot] = world[leg.foot] + f.rot * w;
+    });
+    return { ...pose, ik, world };
+  }
+}
+
+/** Identity for |d| up to 60% of `room`, then eases (C1) towards `room` without reaching past it. */
+function kneeLimit(d: number, room: number) {
+  const a = Math.abs(d);
+  const k = 0.6 * room;
+  if (a <= k) return d;
+  const r = room - k;
+  return Math.sign(d) * (k + r * Math.tanh((a - k) / r));
 }
