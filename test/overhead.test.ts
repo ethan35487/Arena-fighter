@@ -35,6 +35,9 @@ function jumpIn(gap: number, atk: number, bBtn: number) {
   b.x = a.x + gap;
   a.facing = 1;
   b.facing = -1;
+  // A held guard is raised well before the jump, so the swing meets a hold, not a fresh parry press
+  // (the Duelist parry window plus grace now runs 20 frames after the press).
+  if (bBtn) run(s, 30, { 2: bBtn });
   const ev = run(s, 4, { 1: B.JUMP, 2: bBtn });
   ev.push(...run(s, 6, { 1: 0, 2: bBtn }));
   ev.push(...run(s, 1, { 1: atk, 2: bBtn }));
