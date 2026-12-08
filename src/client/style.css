@@ -258,4 +258,16 @@ body.training #hud, body.training #hud-top, body.training #feed, body.training #
 #tr-total { font-size: 48px; font-weight: 900; }
 #tr-times { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 14px; }
 #tr-times li { display: flex; justify-content: space-between; border-bottom: 1px solid var(--edge); padding: 2px 0; }
+/* Training reward: the progress line on the menu and done screens, and the pick screen. */
+.tr-reward-box { margin-top: 18px; padding: 10px 12px; border: 1px solid var(--edge); border-left: 3px solid #ff2e63; border-radius: 6px; font-size: 13px; color: var(--muted); }
+.tr-reward-box b { color: var(--text); }
+.tr-reward-box .bar { height: 4px; margin-top: 7px; background: #070a12; border-radius: 2px; overflow: hidden; }
+.tr-reward-box .bar i { display: block; height: 100%; background: #ff2e63; }
+.tr-reward-box button { margin-top: 9px; }
+.tr-rw-lists { align-self: stretch; max-height: min(70vh, 560px); overflow: auto; padding-right: 4px; }
+.tr-rw-lists h3 { margin: 0 0 6px; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: #ff2e63; }
+.tr-rw-opts { display: grid; gap: 5px; margin-bottom: 14px; }
+.tr-rw-opts button { text-align: left; padding: 7px 10px; }
+.tr-rw-opts button small { display: block; color: var(--muted); font-size: 11px; }
+.tr-rw-opts button.sel { border-color: #fff; box-shadow: inset 3px 0 0 #fff; }
 @media (max-width: 700px) { .tr-panel { grid-template-columns: 1fr; } #tr-card { width: 46%; } }

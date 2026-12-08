@@ -331,6 +331,14 @@ const training = new Training({
     return ensureGame();
   },
   exit: () => show('menu'),
+  profile: () => profile,
+  setProfile: (p) => {
+    profile = p;
+    saveProfile(profile);
+    renderAllArchs();
+    renderMastery();
+  },
+  arch: () => myArch,
 });
 // The main menu's Training button asks for this; cancelling tells it Training is here.
 window.addEventListener('arena:open-training', (e) => {
