@@ -97,7 +97,7 @@ export class ArenaScene extends Phaser.Scene {
             // (the uppercut keeps its fixed rising diagonal; the pommel strike has no blade, so no slash).
             const atk = s.players.find((p) => p.id === e.a);
             const vic = s.players.find((p) => p.id === e.v);
-            const base = atk?.move?.replace('sword_', '');
+            const base = atk?.move;
             if (atk && vic && atk.arch === 'duelist' && base && base !== 'hl') {
               const dir = base === 'dashThrust' ? Math.atan2(-Math.sin(SLASH_ANGLE), atk.facing * Math.cos(SLASH_ANGLE)) : this.duelists.cutDir(atk.id);
               if (dir !== null) {
@@ -238,7 +238,6 @@ export class ArenaScene extends Phaser.Scene {
     const tagH = TAG_H * inv;
 
     drawBlastZones(g, s, view);
-    for (const it of s.items) drawSword(g, it.x, it.y - 6, it.thrownBy >= 0 ? (s.frame * 0.6) % (Math.PI * 2) : 0, it.thrownBy >= 0 ? WHITE : 0x8fa3c7, 46);
 
     const seen = new Set<number>();
     const tags: { l: Phaser.GameObjects.Text; x: number; y: number; p: Player }[] = [];
@@ -547,13 +546,6 @@ function drawFighter(g: Phaser.GameObjects.Graphics, p: Player, trim: number, fr
     }
   }
 
-  // Held sword.
-  if (p.weapon === 'sword') {
-    const dx = pose.handF.x - pose.shoulder.x;
-    const dy = pose.handF.y - pose.shoulder.y;
-    const ang = p.mode === 'attack' || p.mode === 'dash' ? Math.atan2(dy, dx) : f > 0 ? -1.0 : Math.PI + 1.0;
-    drawSword(g, pose.handF.x, pose.handF.y, ang, activeHit(p) ? WHITE : trim, 50, true);
-  }
   drawOverlays(g, p, trim, true);
 }
 
@@ -584,21 +576,6 @@ function drawOverlays(g: Phaser.GameObjects.Graphics, p: Player, trim: number, s
     g.fillStyle(trim, 0.18).slice(p.x, cy, r, a0, a0 + Math.PI, false).fillPath();
     g.lineStyle(2, trim, 0.9).beginPath().arc(p.x, cy, r, a0, a0 + Math.PI, false).strokePath();
   }
-}
-
-function drawSword(g: Phaser.GameObjects.Graphics, x: number, y: number, ang: number, edge: number, len: number, inHand = false) {
-  const c = Math.cos(ang);
-  const s = Math.sin(ang);
-  const start = inHand ? 4 : -len / 2;
-  const x1 = x + c * start;
-  const y1 = y + s * start;
-  const x2 = x + c * (start + len);
-  const y2 = y + s * (start + len);
-  g.lineStyle(7, CHASSIS, 1).lineBetween(x1, y1, x2, y2);
-  g.lineStyle(2.5, edge, 1).lineBetween(x1, y1, x2, y2);
-  // Crossguard.
-  g.lineStyle(4, edge, 1).lineBetween(x1 - s * 8, y1 + c * 8, x1 + s * 8, y1 - c * 8);
-  if (!inHand) g.lineStyle(10, edge, 0.15).lineBetween(x1, y1, x2, y2);
 }
 
 // ---------------------------------------------------------------- guard meter

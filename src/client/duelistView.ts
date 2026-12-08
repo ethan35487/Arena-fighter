@@ -95,13 +95,12 @@ function rigFor(scene: Phaser.Scene, trim: number) {
 
 /** Which rig clip shows a sim move. Unknown names (new moves) fall back on tier and air/ground. */
 function clipForMove(name: string): string {
-  const base = name.replace('sword_', '');
+  const base = name;
   if (base === 'finisherRise') return 'l1h'; // Crescent Rise reads as a rising cut
   const node = duelistNode(base); // combo-tree moves name their own clip
   if (node && DUELIST_CLIPS[node.clip]) return node.clip;
   switch (base) {
     case 'jab':
-    case 'throw':
       return 'l1';
     case 'sideLight':
     case 'downLight':
@@ -155,7 +154,6 @@ class DuelistView {
   private footY = 0; // feet y at the last update, to tell low from high deflects
   private lowDeflect = false; // the last deflect was low, so the riposte rips upward
   private tilt = { x: 0, v: 0 };
-  private bladeAlpha = -1;
   private dark = false; // broken guard: the rig's neon is dimmed
   private step = new StepGait(GAME_TUNING, STEP_GAIT); // legs stepping under a light swung on the move
   seenAt = 0;
@@ -312,15 +310,6 @@ class DuelistView {
     const fs = this.rig.tick(clipDt, ctx);
     this.bladeFx(fs, p, dt);
 
-    // Hard-light blade: a faint projection unarmed, solid once the sword pickup is held.
-    const ba = p.weapon === 'sword' ? 1 : 0.38;
-    if (ba !== this.bladeAlpha) {
-      this.bladeAlpha = ba;
-      for (const o of this.rig.list) {
-        const key = (o as Phaser.GameObjects.Image).texture?.key ?? '';
-        if (/\.(katana|blade)(\.hot)?$/.test(key)) (o as Phaser.GameObjects.Image).setAlpha(ba);
-      }
-    }
     // Broken guard: the neon goes dark for the whole break, relighting briefly every 8 frames, so everyone sees who's open.
     const dark = p.guardBroken > 0 && s.frame % 8 < 6;
     if (dark !== this.dark) {

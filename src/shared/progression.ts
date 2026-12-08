@@ -166,7 +166,6 @@ export const MOVE_SLOTS: Partial<Record<Arch, MoveSlot[]>> = {
 export const MOVE_UNLOCKS: MoveUnlock[] = [
   { id: 'move:duelist.finisher.rise', fighter: 'duelist', level: 3, slot: 'finisher', variant: 'finisherRise', name: 'Crescent Rise', desc: 'Rising cut that launches upward for air juggles. Less reach and no sideways KO power.' },
   { id: 'move:duelist.dashAttack.ghost', fighter: 'duelist', level: 6, slot: 'dashAttack', variant: 'ghostStep', name: 'Ghost Step', desc: 'Fast passing cut that carries you through and behind them. Less damage and knockback.' },
-  { id: 'move:duelist.riposte.disarm', fighter: 'duelist', level: 10, slot: 'riposte', variant: 'disarm', name: 'Disarm', desc: 'Flicks their sword out of their hands, but the stun is much shorter. Same as Deflect if they are unarmed.' },
   { id: 'move:duelist.finisher.recoil', fighter: 'duelist', level: 14, slot: 'finisher', variant: 'finisherRecoil', name: 'Recoil Cut', desc: 'Cut while hopping back out of range. Safe even if blocked, but low damage and knockback.' },
 ];
 

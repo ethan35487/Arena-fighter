@@ -15,10 +15,10 @@ export interface PerkPickerOpts {
 }
 
 const TAG_LABEL: Record<PerkDef['tag'], string> = {
-  dash: 'Dash', guard: 'Guard', weight: 'Weight', output: 'Output', target: 'Target', combo: 'Combo', weapon: 'Weapon', heavy: 'Heavy',
+  dash: 'Dash', guard: 'Guard', weight: 'Weight', output: 'Output', target: 'Target', combo: 'Combo', heavy: 'Heavy',
 };
 // Mirrored pairs sit next to each other in the grid.
-const TAG_ORDER: PerkDef['tag'][] = ['dash', 'guard', 'weight', 'combo', 'heavy', 'weapon', 'target', 'output'];
+const TAG_ORDER: PerkDef['tag'][] = ['dash', 'guard', 'weight', 'combo', 'heavy', 'target', 'output'];
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 

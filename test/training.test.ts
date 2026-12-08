@@ -72,7 +72,6 @@ test('ten drills, every goal has text, ids are unique', () => {
 
 test('enderOf names the three kinds of string ender', () => {
   assert.equal(enderOf('finisher'), 'LLL');
-  assert.equal(enderOf('sword_finisherRise'), 'LLL');
   assert.equal(enderOf('downHeavy'), 'LLH');
   assert.equal(enderOf('hll'), 'other');
   assert.equal(enderOf('jab'), '');

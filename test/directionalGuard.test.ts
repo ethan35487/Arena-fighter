@@ -90,13 +90,4 @@ test('A/D turns the guard to cover the other side, and it stays in guard', () =>
   assert.ok(!kinds(ev).includes('hit'), kinds(ev).join());
 });
 
-test('a thrown sword from behind goes through guard', async () => {
-  const { s, b } = duel();
-  b.facing = -1;
-  step(s, { 1: 0, 2: B.SHIELD });
-  s.items.push({ id: 99, kind: 'sword', x: b.x + 60, y: b.y - 40, vx: -20, vy: 0, grounded: false, thrownBy: 1 } as any);
-  const ev = run(s, 6, { 1: 0, 2: B.SHIELD });
-  assert.deepEqual(kinds(ev), ['hit']);
-});
-
 console.log(`directional guard: ${passed} passed`);

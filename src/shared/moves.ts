@@ -73,42 +73,12 @@ const UNARMED: Record<string, Move> = {
   // Perfect-parry counter, picked by the sim (a light inside the riposte window). Guaranteed on the full
   // parry stagger: 20f window + 8f startup < 36f stun. Hits at f8, the movement-light floor.
   riposte: m('riposte', 1, false, [8, 4, 20], 9, 8, 0.12, 40, { x: 44, y: -40, w: 80, h: 50 }),
-  // Throwing the held weapon. The weapon leaves the hand on the last startup frame.
-  throw: m('throw', 1, true, [5, 0, 10], 0, 0, 0, 0, { x: 0, y: 0, w: 0, h: 0 }),
-};
-
-/** The sword makes every normal reach further and hit harder. Same base moveset for everyone. */
-function swordify(mv: Move): Move {
-  if (mv.tier === 3 || mv.name === 'throw') return mv;
-  const heavy = mv.tier === 2;
-  return {
-    ...mv,
-    name: 'sword_' + mv.name,
-    startup: mv.startup + (heavy ? 1 : 0),
-    dmg: mv.dmg + (heavy ? 4 : 2),
-    growth: mv.growth * 1.08,
-    hb: mv.centred
-      ? { ...mv.hb, w: mv.hb.w + 50, h: mv.hb.h + 10 }
-      : { x: mv.hb.x + 16, y: mv.hb.y, w: mv.hb.w + 32, h: mv.hb.h + 10 },
-  };
-}
-
-const SWORD: Record<string, Move> = Object.fromEntries(Object.entries(UNARMED).map(([k, v]) => [k, swordify(v)]));
-
-/** Moves that are triggered by the sim rather than chosen by input. */
-export const SPECIAL_HITS = {
-  /** Skirmisher + Sword: the dash is a cut that passes through enemies. */
-  dashSlash: m('dashSlash', 2, false, [1, 9, 0], 7, 6, 0.1, 30, { x: 0, y: -36, w: 76, h: 62 }, { centred: true }),
-  /** Warden + Sword: a successful parry triggers this guaranteed punish. */
-  counterEdge: m('counterEdge', 2, false, [0, 1, 12], 12, 9, 0.2, 42, { x: 40, y: -40, w: 80, h: 50 }),
-  /** A thrown sword. */
-  thrownSword: m('thrownSword', 2, true, [0, 1, 0], 9, 7, 0.14, 32, { x: 0, y: 0, w: 46, h: 22 }),
 };
 
 export type Dir = 'neutral' | 'side' | 'up' | 'down';
 
-export function pickMove(tier: Tier, dir: Dir, aerial: boolean, sword: boolean): Move {
-  const set = sword ? SWORD : UNARMED;
+export function pickMove(tier: Tier, dir: Dir, aerial: boolean): Move {
+  const set = UNARMED;
   if (tier === 3) return set[dir === 'up' ? 'upSpecial' : 'sideSpecial'];
   const light = tier === 1;
   if (aerial) {
@@ -122,7 +92,7 @@ export function pickMove(tier: Tier, dir: Dir, aerial: boolean, sword: boolean):
   return set[light ? 'jab' : 'sideHeavy'];
 }
 
-const ALL: Record<string, Move> = Object.fromEntries([...Object.values(UNARMED), ...Object.values(SWORD), ...Object.values(SPECIAL_HITS)].map((mv) => [mv.name, mv]));
+const ALL: Record<string, Move> = Object.fromEntries(Object.values(UNARMED).map((mv) => [mv.name, mv]));
 export function moveByName(name: string): Move {
   return ALL[name];
 }

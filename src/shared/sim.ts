@@ -3,9 +3,9 @@
 // depends only on the current state and the input masks for this frame.
 
 import { B } from './input';
-import { DEFAULT_CONFIG, FEATURES, GameConfig } from './config';
+import { DEFAULT_CONFIG, GameConfig } from './config';
 import { STAGES, StageId, stageFor, PLAYER_H, PLAYER_HW, Platform, Stage } from './stage';
-import { Dir, Move, Tier, moveByName, pickMove, SPECIAL_HITS } from './moves';
+import { Dir, Move, Tier, moveByName, pickMove } from './moves';
 import { duelistNode } from './duelistTree';
 import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
 import { emptyLoadout, Loadout, moveVariants } from './progression';
@@ -68,7 +68,6 @@ export interface Player {
   hitstop: number;
   shieldHp: number;
   shieldPressFrame: number;
-  weapon: 'sword' | null;
   /** Duelist Blade Dance stacks (consecutive combo hits). */
   combo: number;
   comboTimer: number;
@@ -117,16 +116,6 @@ export interface Player {
   struck: boolean;
 }
 
-export interface Item {
-  id: number;
-  kind: 'sword';
-  x: number; y: number; vx: number; vy: number;
-  grounded: boolean;
-  /** Player id while it is flying as a thrown projectile, otherwise -1. */
-  thrownBy: number;
-  flyTimer: number;
-}
-
 export type GameEvent =
   | { k: 'hit'; a: number; v: number; dmg: number; x: number; y: number; kb: number; riposte?: boolean }
   | { k: 'block'; a: number; v: number; x: number; y: number }
@@ -143,7 +132,6 @@ export type GameEvent =
   | { k: 'kill'; killer: number; victim: number; x: number; y: number; lifeGained: boolean }
   | { k: 'selfdestruct'; victim: number; x: number; y: number }
   | { k: 'eliminated'; id: number }
-  | { k: 'pickup'; id: number }
   | { k: 'suddendeath' }
   | { k: 'end'; winner: number };
 
@@ -152,10 +140,6 @@ export interface GameState {
   phase: 'playing' | 'ended';
   winner: number;
   players: Player[];
-  items: Item[];
-  nextItemId: number;
-  itemSpawnTimer: number;
-  itemSpawnIdx: number;
   suddenDeath: boolean;
   /** Which stage this match is on (picked from the player count when it starts). */
   stage: StageId;
@@ -225,7 +209,6 @@ const PARRY_TAP = 24; // released this soon after the press with nothing hitting
 const CLASH_STUN = 16; // both fighters' recoil when their live hitboxes meet
 const CLASH_STOP = 6;
 const CLASH_PUSH = 4;
-const DISARM_STUN = 18; // Duelist 'Disarm' riposte: their sword goes flying, but the stun is short
 const DUELIST_FINISHER_CHAIN = 2; // lights already chained before the finisher comes out
 const SHIELDBREAK_STUN = 150;
 // Guard meter (Ethan, 2026-12-07, like Dueling Grounds): every parry you suffer fills a pip; a full meter breaks
@@ -250,7 +233,6 @@ const BRAWLER_ARMOR = 8;
 const COMBO_RESET = 60;
 const HITSTUN_MAX = 60;
 const DI_DEGREES = 15;
-const SWORD_THROW_SPEED = 20;
 
 // ---------------------------------------------------------------- setup
 
@@ -273,7 +255,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       dashCd: 0, dashX: 0, dashY: 0,
       damage: 0, lives: config.startingLives, kills: 0, streak: 0, lastHitBy: -1, lastHitFrame: -9999,
       invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: shield, shieldPressFrame: -9999,
-      weapon: null, combo: 0, comboTimer: 0,
+      combo: 0, comboTimer: 0,
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, lunge: 0,
@@ -282,8 +264,8 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
     };
   });
   return {
-    frame: 0, phase: 'playing', winner: -1, players, items: [], nextItemId: 1,
-    itemSpawnTimer: 120, itemSpawnIdx: 0, suddenDeath: false,
+    frame: 0, phase: 'playing', winner: -1, players,
+    suddenDeath: false,
     stage: stage.id, blast: { ...stage.blast }, leader: -1, config: { ...config }, events: [],
   };
 }
@@ -310,7 +292,7 @@ export function step(s: GameState, inputs: Record<number, number>): void {
     if (next !== undefined) p.btn = next;
     if (p.guardBroken > 0) p.btn &= ~B.SHIELD; // broken guard: L does nothing
     const pressed = p.btn & ~p.prev;
-    const bufferable = B.JUMP | B.LIGHT | B.HEAVY | B.SPECIAL | B.SHIELD | B.DASH | B.PICKUP | (p.tapJump ? B.UP : 0);
+    const bufferable = B.JUMP | B.LIGHT | B.HEAVY | B.SPECIAL | B.SHIELD | B.DASH | (p.tapJump ? B.UP : 0);
     if (pressed & bufferable) {
       p.buffer |= pressed & bufferable;
       p.bufferTimer = s.config.inputBufferFrames;
@@ -338,7 +320,6 @@ export function step(s: GameState, inputs: Record<number, number>): void {
   }
 
   resolveHits(s);
-  updateItems(s);
   checkBlastZones(s);
   updateMatch(s);
 }
@@ -546,24 +527,6 @@ function actionable(s: GameState, p: Player) {
 
   if (tryAttack(s, p, !p.grounded)) return;
 
-  if (p.buffer & B.PICKUP) {
-    if (p.weapon) {
-      consume(p, B.PICKUP);
-      // Throwing off: U with a sword in hand does nothing.
-      if (FEATURES.throwing) {
-        startMove(s, p, moveByName('throw'));
-        return;
-      }
-    }
-    const it = p.weapon ? undefined : s.items.find((i) => i.thrownBy < 0 && Math.abs(i.x - p.x) < PLAYER_HW + 34 && i.y > p.y - PLAYER_H - 20 && i.y < p.y + 24);
-    if (it) {
-      consume(p, B.PICKUP);
-      p.weapon = it.kind;
-      s.items = s.items.filter((i) => i !== it);
-      s.events.push({ k: 'pickup', id: p.id });
-    }
-  }
-
   if (p.grounded && p.buffer & B.SHIELD && held(p, B.SHIELD)) {
     consume(p, B.SHIELD);
     setMode(p, 'shield', 0);
@@ -687,7 +650,7 @@ function tryAttack(s: GameState, p: Player, aerial: boolean, fromCancel = false)
   // Lights chained on hit count up; the Duelist's third grounded light is its finisher slot.
   const prevTier = fromCancel && p.move ? moveByName(p.move).tier : 0;
   const chain = tier === 1 && prevTier === 1 ? p.chain + 1 : 0;
-  let mv = pickMove(tier, dir, aerial, p.weapon === 'sword');
+  let mv = pickMove(tier, dir, aerial);
   if (p.arch === 'duelist' && !aerial && tier === 1 && (dir === 'neutral' || dir === 'side')) {
     // Combo tree: J always opens with l1; the rest of the string comes from routes (updateAttack).
     mv = slotMove(p, 'jab');
@@ -708,12 +671,12 @@ function finisherSlot(p: Player): Move {
   return slotMove(p, v === 'finisherRise' || v === 'finisherRecoil' ? v : 'finisher');
 }
 
-/** A sim-picked move, in its sword form if the player is holding one. */
-function slotMove(p: Player, name: string): Move {
-  return moveByName(p.weapon === 'sword' ? 'sword_' + name : name);
+/** A sim-picked move (a combo-tree slot or the mastery variant in it). */
+function slotMove(_p: Player, name: string): Move {
+  return moveByName(name);
 }
 
-/** Archetype and weapon twists that change a move's timing when it starts. */
+/** Archetype twists that change a move's timing when it starts. */
 function startMove(s: GameState, p: Player, mv: Move) {
   let startup = mv.startup;
   let active = mv.active;
@@ -730,7 +693,7 @@ function startMove(s: GameState, p: Player, mv: Move) {
   // and stays locked until the attack ends (or a parry-cancel); a light route can turn it (updateAttack).
   // Lights keep up to 70% of run speed in either direction and steer through the swing.
   // Heavies keep at most 40%, only along the swing, and turn it into a lunge at the strike.
-  const base = mv.name.replace('sword_', '');
+  const base = mv.name;
   p.lunge = 0;
   if (p.arch === 'duelist' && p.grounded && !mv.aerial && base !== 'dashThrust' && base !== 'ghostStep') {
     if (isDuelistLight(mv.name)) {
@@ -741,14 +704,6 @@ function startMove(s: GameState, p: Player, mv: Move) {
       if (Math.abs(p.vx) > 1) p.lunge = Math.abs(p.vx) * HEAVY_LUNGE;
     }
   }
-  // Duelist + Sword, Blade Dance: each hit in the current combo makes the next attack faster.
-  if (p.arch === 'duelist' && p.weapon === 'sword' && p.combo > 0) {
-    const bonus = Math.min(3, p.combo);
-    startup = Math.max(1, startup - bonus);
-    recovery = Math.max(2, recovery - bonus * 2);
-  }
-  // Brawler + Sword, Greatsword Grip: heavy swings are slower.
-  if (p.arch === 'brawler' && p.weapon === 'sword' && mv.tier === 2) startup += 4;
   if (mv.tier === 2) startup += modsOf(p).heavyStartupAdd; // Iron Frame
   p.mode = 'attack';
   p.move = mv.name;
@@ -793,12 +748,10 @@ function isDuelistLight(moveName: string) {
 
 function moveArmor(p: Player, mv: Move): number {
   if (p.arch !== 'brawler' || mv.tier !== 2) return Math.max(mv.armor ?? 0, mv.tier === 2 ? modsOf(p).heavyArmor : 0);
-  if (p.weapon === 'sword') return 999; // Greatsword Grip: fully armoured heavy swings
   return BRAWLER_ARMOR; // Brawler base trait: super armour on heavy attacks
 }
 
 function moveShieldDmg(p: Player, mv: Move): number {
-  if (p.arch === 'brawler' && p.weapon === 'sword' && mv.tier === 2) return 999; // breaks shields
   return mv.shieldDmg ?? mv.dmg * 1.4;
 }
 
@@ -813,7 +766,7 @@ function updateAttack(s: GameState, p: Player) {
   // Duelist parry-cancel: L during your own grounded attack turns it into a parry, either as a feint
   // before the hitbox comes out, or in recovery from the cancel frame (string enders: 4 frames after
   // the hitbox ends). Active frames always commit, and the parry beats a queued route.
-  if (p.arch === 'duelist' && p.grounded && mv.name !== 'throw' && p.buffer & B.SHIELD && held(p, B.SHIELD)) {
+  if (p.arch === 'duelist' && p.grounded && p.buffer & B.SHIELD && held(p, B.SHIELD)) {
     const from = node?.win ? node.win[1] + (p.mvStartup - node.f[0]) : p.mvStartup + p.mvActive + 4;
     if (f <= p.mvStartup || f >= from) {
       consume(p, B.SHIELD);
@@ -846,7 +799,7 @@ function updateAttack(s: GameState, p: Player) {
   // Cancels: on hit, a higher-tier attack can interrupt the rest of this move.
   // Duelist combo-tree moves only cancel into specials this way; their strings use the routes above.
   const window = (p.arch === 'duelist' ? DUELIST_CANCEL_WINDOW : CANCEL_WINDOW) + modsOf(p).cancelWindowAdd;
-  if (p.moveHit && f > p.mvStartup && f <= p.mvStartup + p.mvActive + window && mv.name !== 'throw') {
+  if (p.moveHit && f > p.mvStartup && f <= p.mvStartup + p.mvActive + window) {
     const next: Tier | 0 = p.buffer & B.SPECIAL ? 3 : p.buffer & B.HEAVY ? 2 : p.buffer & B.LIGHT ? 1 : 0;
     const inString = !!node && (!!node.routes || !!node.ends);
     const allowed = inString ? next === 3 : next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3);
@@ -857,7 +810,7 @@ function updateAttack(s: GameState, p: Player) {
   }
 
   // Move-specific motion.
-  const base = mv.name.replace('sword_', '');
+  const base = mv.name;
   if (base === 'upSpecial' && f === mv.startup) {
     p.vy = -19;
     p.vx = dirX(p) * 4;
@@ -880,15 +833,6 @@ function updateAttack(s: GameState, p: Player) {
   if (base === 'sideSpecial' && f === p.mvStartup) {
     p.vx = p.facing * 13;
     if (!p.grounded) p.vy = Math.min(p.vy, -3);
-  }
-  if (base === 'throw' && f === p.mvStartup && p.weapon) {
-    const up = held(p, B.UP);
-    s.items.push({
-      id: s.nextItemId++, kind: p.weapon, x: p.x + p.facing * 24, y: p.y - 40,
-      vx: up ? p.facing * 6 : p.facing * SWORD_THROW_SPEED * modsOf(p).throwSpeedMul, vy: up ? -18 : -2,
-      grounded: false, thrownBy: p.id, flyTimer: 45,
-    });
-    p.weapon = null;
   }
 
   if (mv.aerial && !p.grounded) {
@@ -1038,9 +982,6 @@ export function activeHit(p: Player): Move | null {
     const f = p.moveFrame;
     if (f > p.mvStartup && f <= p.mvStartup + p.mvActive) return moveByName(p.move);
   }
-  if (p.mode === 'dash' && p.arch === 'skirmisher' && p.weapon === 'sword' && p.timer >= 1 && p.timer <= 9) {
-    return SPECIAL_HITS.dashSlash; // Dash-Slash
-  }
   return null;
 }
 
@@ -1124,7 +1065,7 @@ function aimAtFocus(s: GameState, p: Player, d: number) {
   p.facing = toward;
 }
 
-/** Returns what happened so callers (thrown weapons) can react. */
+/** Returns what happened (hit, block, parry or miss). */
 function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: number, creditId: number, fromX = att ? att.x : vic.x): 'miss' | 'block' | 'parry' | 'armor' | 'hit' {
   if (vic.invuln > 0) return 'miss';
   const covered = guardCovers(vic, fromX); // attacks from behind go straight through guard and parry
@@ -1195,7 +1136,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     ly = ny;
   }
   // Combo links push only a little and keep a grounded target on the ground; the attacker slides after them.
-  const sticky = !!att && att.grounded && vic.grounded && STICKY_MOVES.has(mv.name.replace('sword_', ''));
+  const sticky = !!att && att.grounded && vic.grounded && STICKY_MOVES.has(mv.name);
   if (sticky) {
     vic.vx = lx * kb * COMBO_KB;
     vic.vy = 0;
@@ -1238,8 +1179,6 @@ function perkDamage(src: Player | null, vic: Player, mv: Move): number {
   if (src) {
     const m = modsOf(src);
     if (mv.tier === 1) d += m.lightDmgAdd;
-    if (mv.name.startsWith('sword_')) d += m.swordDmgAdd;
-    if (mv === SPECIAL_HITS.thrownSword) d += m.thrownDmgAdd;
     d = Math.max(1, d) * m.dmgDealtMul;
   }
   return Math.max(1, d * modsOf(vic).dmgTakenMul);
@@ -1286,100 +1225,17 @@ function parry(s: GameState, vic: Player, att: Player | null, x: number, y: numb
     att.hitstop = Math.max(att.hitstop, stop);
     vic.hitstop = Math.max(vic.hitstop, stop);
   }
-  if (att && !perfect && !(vic.arch === 'warden' && vic.weapon === 'sword')) {
+  if (att && !perfect) {
     setMode(att, 'stunned', LATE_PARRY_STUN);
     att.vx = (att.x >= vic.x ? 1 : -1) * LATE_PARRY_PUSH;
     return;
   }
   setMode(vic, vic.grounded ? 'idle' : 'air', 0);
   if (!att) return;
-  if (vic.arch === 'warden' && vic.weapon === 'sword') {
-    // Counter-Edge: parrying with the sword triggers a guaranteed punish (any parry tier: the Warden's trait).
-    vic.facing = att.x >= vic.x ? 1 : -1;
-    att.invuln = 0;
-    setMode(att, 'idle', 0);
-    applyHit(s, vic, att, SPECIAL_HITS.counterEdge, vic.facing, vic.id);
-    vic.mode = 'attack';
-    vic.move = 'counterEdge';
-    vic.moveFrame = 1;
-    vic.mvStartup = 0;
-    vic.mvActive = 1;
-    vic.mvTotal = 13;
-    vic.hitIds = [att.id];
-    return;
-  }
-  let stun = PARRY_STUN;
-  if (vic.arch === 'duelist' && vic.variants.riposte === 'disarm' && att.weapon) {
-    // Disarm: their sword flies away from you; trade most of the punish window for it.
-    const away = att.x >= vic.x ? 1 : -1;
-    s.items.push({ id: s.nextItemId++, kind: att.weapon, x: att.x, y: att.y - 50, vx: away * 7, vy: -12, grounded: false, thrownBy: -1, flyTimer: 0 });
-    att.weapon = null;
-    stun = DISARM_STUN;
-  }
-  setMode(att, 'stunned', stun);
+  setMode(att, 'stunned', PARRY_STUN);
   att.vx = 0;
   vic.riposte = RIPOSTE_WINDOW;
   vic.riposteTarget = att.id;
-}
-
-// ---------------------------------------------------------------- items
-
-function updateItems(s: GameState) {
-  const held = s.players.filter((p) => p.weapon === 'sword').length;
-  const alive = s.players.filter((p) => !p.eliminated).length;
-  const cap = Math.max(1, Math.floor(alive / 2));
-  if (held + s.items.length < cap) {
-    if (--s.itemSpawnTimer <= 0) {
-      const spawns = stageOf(s).weaponSpawns;
-      const sp = spawns[s.itemSpawnIdx++ % spawns.length];
-      s.items.push({ id: s.nextItemId++, kind: 'sword', x: sp.x, y: sp.y, vx: 0, vy: 0, grounded: false, thrownBy: -1, flyTimer: 0 });
-      s.itemSpawnTimer = 360;
-    }
-  }
-
-  for (const it of s.items) {
-    const prevY = it.y;
-    if (it.thrownBy >= 0) {
-      it.vy += 0.25;
-      if (--it.flyTimer <= 0) it.thrownBy = -1;
-    } else {
-      it.vy = Math.min(14, it.vy + 0.6);
-      if (it.grounded) it.vx *= 0.8;
-    }
-    it.x += it.vx;
-    it.y += it.vy;
-    it.grounded = false;
-    for (const pl of stageOf(s).platforms) {
-      if (it.x < pl.x1 || it.x > pl.x2) continue;
-      if (it.vy >= 0 && prevY <= pl.y && it.y >= pl.y) {
-        it.y = pl.y;
-        it.vy = 0;
-        it.grounded = true;
-        it.thrownBy = -1;
-      }
-    }
-    if (it.thrownBy >= 0) {
-      const box: Rect = { x1: it.x - 24, y1: it.y - 12, x2: it.x + 24, y2: it.y + 12 };
-      for (const vic of s.players) {
-        if (vic.id === it.thrownBy || vic.mode === 'dead' || vic.mode === 'out') continue;
-        if (!overlap(box, hurtbox(vic))) continue;
-        const thrower = s.players.find((p) => p.id === it.thrownBy) ?? null;
-        const r = applyHit(s, null, vic, SPECIAL_HITS.thrownSword, Math.sign(it.vx) || 1, it.thrownBy, vic.x - (Math.sign(it.vx) || 1));
-        if (r === 'miss') continue;
-        if (r === 'parry' && thrower) {
-          it.vx = -it.vx; // parried projectiles fly back
-          it.thrownBy = vic.id;
-          it.flyTimer = 45;
-        } else {
-          it.vx *= -0.2;
-          it.vy = -6;
-          it.thrownBy = -1;
-        }
-        break;
-      }
-    }
-  }
-  s.items = s.items.filter((it) => it.y < s.blast.b && it.x > s.blast.l && it.x < s.blast.r);
 }
 
 // ---------------------------------------------------------------- deaths and match flow
@@ -1398,7 +1254,6 @@ function kill(s: GameState, p: Player) {
   const y = Math.max(s.blast.t, Math.min(s.blast.b, p.y));
   p.lives--;
   p.streak = 0;
-  p.weapon = null;
   p.combo = 0;
   const killer = s.players.find((k) => k.id === p.lastHitBy && k !== p);
   if (killer && s.frame - p.lastHitFrame <= s.config.killCreditFrames) {
@@ -1452,7 +1307,6 @@ export function forfeit(s: GameState, id: number) {
   p.lives = 0;
   p.eliminated = true;
   p.mode = 'out';
-  p.weapon = null;
   p.placement = s.players.filter((o) => !o.eliminated).length + 1;
   s.events.push({ k: 'eliminated', id: p.id });
   updateMatch(s);

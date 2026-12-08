@@ -308,7 +308,7 @@ const BOT_NAMES: Record<number, { name: string; trim: string }> = { [CYAN]: { na
 
 /** Which tree string a move ends: LLL (any finisher), LLH, or another depth-3 move, or '' if it doesn't end one. */
 export function enderOf(move: string): string {
-  const name = move.replace('sword_', '');
+  const name = move;
   const node = duelistNode(name);
   if (!node?.ends) return '';
   if (name.startsWith('finisher')) return 'LLL';
@@ -319,7 +319,7 @@ export function enderOf(move: string): string {
 function routesTo(prev: string, next: string) {
   const r = duelistNode(prev)?.routes;
   if (!r) return false;
-  const n = next.replace('sword_', '');
+  const n = next;
   return [r.light, r.heavy].some((x) => x === n || (x === 'finisher' && n.startsWith('finisher')));
 }
 
@@ -371,7 +371,6 @@ export class TrainingRun {
       this.place(this.player(b.id), b.x);
       this.bots.set(b.id, { spec: { ...b }, home: b.x, cool: 60, idle: 0, last: 0, brain: { last: 0, cooldown: 0 } });
     }
-    this.state.itemSpawnTimer = 1e9; // no sword pickups in Training (pickup is a first-match tip)
     this.prev = this.snap(this.me);
   }
 

@@ -53,8 +53,8 @@ test('every XL platform is one full jump above the one below it', () => {
   for (let i = 1; i < ys.length; i++) assert.ok(ys[i - 1] - ys[i] <= JUMP_RISE - 15, `tier gap ${ys[i - 1] - ys[i]}`);
 });
 
-test('respawn and weapon spawns sit on XL platforms, inside the sudden-death minimum', () => {
-  for (const sp of [...XL.respawn, ...XL.weaponSpawns]) {
+test('respawn points sit on XL platforms, inside the sudden-death minimum', () => {
+  for (const sp of XL.respawn) {
     assert.ok(XL.platforms.some((p) => sp.x > p.x1 && sp.x < p.x2 && sp.y <= p.y && p.y - sp.y <= 10), `${sp.x},${sp.y}`);
     assert.ok(sp.x > XL.blastMin.l && sp.x < XL.blastMin.r && sp.y > XL.blastMin.t);
   }

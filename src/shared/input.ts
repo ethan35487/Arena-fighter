@@ -10,7 +10,6 @@ export const B = {
   SPECIAL: 1 << 7,
   SHIELD: 1 << 8,
   DASH: 1 << 9,
-  PICKUP: 1 << 10,
 } as const;
 
 export type Action = keyof typeof B;
