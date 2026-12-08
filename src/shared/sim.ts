@@ -221,7 +221,7 @@ const WARDEN_PARRY_WINDOW = 19; // was 14; Warden keeps the widest window
 const PARRY_GRACE = 4; // the window runs this much longer: a tap pressed a touch early still deflects (counts as late)
 const PARRY_STUN = 36;
 // Parry depth (Ethan, 2026-12-07), mirrored from the Duelist preview. Starting numbers, tune by feel.
-const PERFECT_PARRY = 5; // frames after the press (0-5, so 6 frames; was 4) that count as a perfect parry
+export const PERFECT_PARRY = 5; // frames after the press (0-5, so 6 frames; was 4) that count as a perfect parry
 const LATE_PARRY_STUN = 16; // a late parry only deflects: short stagger, the parrier keeps guarding
 const LATE_PARRY_PUSH = 4;
 const RIPOSTE_WINDOW = 20; // after a perfect parry, a light press within this many frames is the riposte

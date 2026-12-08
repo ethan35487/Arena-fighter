@@ -36,6 +36,14 @@ export interface Profile {
   name: string;
   fighters: Partial<Record<Arch, FighterMastery>>;
   loadouts: Partial<Record<Arch, Loadout>>;
+  /** Training progress. Optional, so older profiles and save codes still load. */
+  training?: TrainingProgress;
+}
+
+/** Cleared drill ids, and the reward picked for clearing them all (unlock ids it opens early). */
+export interface TrainingProgress {
+  cleared: string[];
+  picks: UnlockId[];
 }
 
 export const emptyProfile = (name = ''): Profile => ({ v: 1, name, fighters: {}, loadouts: {} });
@@ -67,6 +75,7 @@ export function accountLevel(p: Profile, archs: Arch[] = ['duelist', 'brawler', 
 }
 
 export function isUnlocked(p: Profile, u: Unlock): boolean {
+  if (p.training?.picks.includes(u.id)) return true; // the Training reward opens one option early
   return u.fighter === 'any' ? accountLevel(p) >= u.level : fighterLevel(p, u.fighter) >= u.level;
 }
 
@@ -223,5 +232,27 @@ export function sanitizeProfile(input: unknown): Profile {
     }
     if (raw.loadouts?.[a]) p.loadouts[a] = sanitizeLoadout(a, raw.loadouts[a]);
   }
+  if (raw.training && typeof raw.training === 'object') p.training = sanitizeTraining(raw.training);
   return p;
+}
+
+const MAX_DRILL_IDS = 40;
+const isShortString = (x: unknown, max: number): x is string => typeof x === 'string' && x.length > 0 && x.length <= max;
+
+/**
+ * Keeps the shape of Training progress: unique short drill ids, and at most one cosmetic pick plus one
+ * perk-or-move pick. Whether the picks were earned is checked when they are claimed (trainingReward.ts).
+ */
+function sanitizeTraining(raw: Partial<TrainingProgress>): TrainingProgress {
+  const cleared = Array.isArray(raw.cleared) ? [...new Set(raw.cleared.filter((x) => isShortString(x, 24)))].slice(0, MAX_DRILL_IDS) : [];
+  const picks: UnlockId[] = [];
+  const kinds = new Set<string>();
+  for (const id of Array.isArray(raw.picks) ? raw.picks : []) {
+    if (!isShortString(id, 64)) continue;
+    const kind = id.startsWith('cosmetic:') ? 'look' : id.startsWith('perk:') || id.startsWith('move:') ? 'ability' : '';
+    if (!kind || kinds.has(kind)) continue;
+    kinds.add(kind);
+    picks.push(id as UnlockId);
+  }
+  return { cleared, picks };
 }

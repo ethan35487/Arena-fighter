@@ -165,10 +165,11 @@
     <div id="tr-menu" class="tr-screen hidden">
       <div class="panel tr-panel">
         <div>
-          <div class="tr-eyebrow">OPTIONAL · ABOUT 4 MIN</div>
+          <div class="tr-eyebrow">OPTIONAL · ABOUT 7 MIN</div>
           <h2>TRAINING</h2>
-          <p class="muted">Learn the Duelist in nine short drills, then spar two bots. Goals tick off as you play. Skip anything you already know.</p>
+          <p class="muted">Learn the Duelist in twelve short drills, then spar two bots. Goals tick off as you play. Skip anything you already know.</p>
           <div class="row"><button id="tr-start" class="primary">Start <kbd>Enter</kbd></button><button id="tr-quit">Back to menu</button></div>
+          <div class="tr-reward-box" data-reward></div>
         </div>
         <ol id="tr-list" aria-label="Drills"></ol>
       </div>
@@ -180,8 +181,23 @@
           <div id="tr-total"></div>
           <p class="muted">You've seen every system in the game. Next: Play, then create a room or join with a code.</p>
           <div class="row"><button id="tr-again" class="primary">Run it again</button><button id="tr-pick">Pick a drill</button><button id="tr-quit2">Back to menu</button></div>
+          <div class="tr-reward-box" data-reward></div>
         </div>
         <ul id="tr-times"></ul>
+      </div>
+    </div>
+    <div id="tr-reward" class="tr-screen hidden">
+      <div class="panel tr-panel">
+        <div>
+          <div class="tr-eyebrow">TRAINING REWARD</div>
+          <h2>PICK TWO</h2>
+          <p class="muted">One cosmetic and one perk or move, unlocked now instead of at its mastery level. Every option is a sidegrade. Your pick is permanent and goes in your save code.</p>
+          <div class="row"><button id="tr-rw-ok" class="primary" disabled>Claim</button><button id="tr-rw-back">Back</button></div>
+        </div>
+        <div class="tr-rw-lists">
+          <h3>Cosmetic</h3><div id="tr-rw-looks" class="tr-rw-opts" role="radiogroup" aria-label="Cosmetic"></div>
+          <h3>Perk or move</h3><div id="tr-rw-abil" class="tr-rw-opts" role="radiogroup" aria-label="Perk or move"></div>
+        </div>
       </div>
     </div>
     <div id="netstats-box" class="hidden" style="position:absolute;top:8px;left:10px;font:600 13px Rajdhani,system-ui,sans-serif;color:#9fb3d9;background:#05060acc;padding:2px 8px;border-radius:4px;pointer-events:none;z-index:5;white-space:pre"></div>
@@ -232,6 +248,8 @@
         <div><h3>Defend</h3><p>Hold <kbd>L</kbd> to block hits from any side (a block from behind costs more guard, so face the threat with <kbd>A</kbd>/<kbd>D</kbd>). Tap <kbd>L</kbd> just before a hit to parry, from any side. A perfect parry gives a free riposte: press <kbd>J</kbd> straight away. Air attacks come down over a block.</p></div>
         <div><h3>Break guards</h3><p>Every parry you land fills a pip on that fighter's guard meter, and every hit they block fills part of one. At three their guard breaks: for 1.5 s they can't block or parry. A jumping <kbd>K</kbd> breaks a block on contact.</p></div>
         <div><h3>Pick a target</h3><p>The last fighter you hit gets a ring under their feet, and your swings turn toward them. Tap <kbd>A</kbd> or <kbd>D</kbd> toward someone else to switch.</p></div>
+        <div><h3>Streaks</h3><p>Two KOs without dying make you a little faster and let you dash sooner. Four give you a shell that soaks one hit. Dying ends it, and KOing someone on four jumps you straight to two.</p></div>
+        <div><h3>Stuck in a combo?</h3><p>Nobody stays in hit-stun for more than 1.5 s. Then you burst out with a shockwave that pushes everyone nearby away.</p></div>
         <div><h3>Recover</h3><p><kbd>W</kbd>+<kbd>I</kbd> carries you back when you're knocked off. Hold a direction while launched to bend your angle.</p></div>
       </div>
     </div>

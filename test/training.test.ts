@@ -62,8 +62,9 @@ const parryBrain = (p: Pilot) => {
   return inc ? p.tap(B.SHIELD) : 0;
 };
 
-test('ten drills, every goal has text, ids are unique', () => {
-  assert.equal(DRILLS.length, 10);
+test('thirteen drills, every goal has text, ids are unique', () => {
+  assert.equal(DRILLS.length, 13);
+  assert.equal(new Set(DRILLS.map((d) => d.id)).size, DRILLS.length);
   for (const d of DRILLS) {
     assert.equal(new Set(d.goals.map((g) => g.id)).size, d.goals.length, d.id);
     for (const g of d.goals) if (g.after) assert.ok(d.goals.some((x) => x.id === g.after), `${d.id}.${g.id} unlocks after a missing goal`);
@@ -223,6 +224,72 @@ test('parry drill: the timing ring sees the swing coming', () => {
   let seen = false;
   for (let f = 0; f < 400 && !seen; f++) { run.tick(0); seen = run.incoming().some((i) => i.p.id === CYAN && i.left > 0); }
   assert.ok(seen);
+});
+
+test('turtle drill: punish two blocks, then block until your own guard breaks', () => {
+  const run = new TrainingRun(idx('turtle'));
+  play(run, (p) => {
+    const cy = run.player(CYAN);
+    if (!run.done('punish')) {
+      // hold L while Cyan swings; once the swing is blocked and you're free, let go and jab
+      if (p.me.mode === 'shieldstun') return B.SHIELD;
+      const blockedRecently = run.frames - ((run.flags.blockAt as number) || -999) <= 50;
+      if (!blockedRecently) return B.SHIELD;
+      if (p.me.mode !== 'idle') return 0;
+      return Math.abs(cy.x - p.me.x) > 55 ? p.toward(cy) : p.tap(B.LIGHT);
+    }
+    return B.SHIELD;
+  });
+});
+
+test('overhead drill: air lights over the block, a Leaping slash breaks it, then parry Cyan\'s leap', () => {
+  const run = new TrainingRun(idx('overhead'));
+  let t = 0;
+  play(run, (p) => {
+    const cy = run.player(CYAN);
+    if (run.done('leap')) return parryBrain(p);
+    const gap = Math.abs(cy.x - p.me.x);
+    if (p.me.grounded && p.me.mode === 'idle') {
+      const [near, far] = run.done('air') ? [95, 125] : [70, 110];
+      if (gap > far) return p.toward(cy);
+      if (gap < near) return p.toward(cy) === B.RIGHT ? B.LEFT : B.RIGHT;
+      t = 0;
+      return p.tap(B.UP);
+    }
+    t++;
+    return t === 10 ? (run.done('air') ? B.HEAVY : B.LIGHT) : 0;
+  });
+});
+
+test('overhead demo jumps in and lands an air light on the block', () => {
+  const run = new TrainingRun(idx('overhead'));
+  for (let f = 0; f < 30; f++) run.tick(0); // Cyan's guard settles
+  run.startDemo();
+  let hit = false;
+  for (let f = 0; f < 200; f++) { run.tick(0); if (run.state.events.some((e) => e.k === 'hit' && e.a === ME && e.v === CYAN)) hit = true; }
+  assert.ok(hit, 'demo never hit Cyan');
+  assert.deepEqual(run.prog, {});
+});
+
+test('switch drill: focus, tap to switch, hit, then switch mid-string', () => {
+  const run = new TrainingRun(idx('switch'));
+  play(run, (p) => {
+    const cy = run.player(CYAN), am = run.player(AMBER);
+    const me = p.me;
+    if (!run.done('focus')) return me.mode === 'idle' ? p.tap(B.LIGHT) | (me.facing > 0 ? 0 : B.RIGHT) : 0;
+    if (!run.done('tap')) return me.mode === 'idle' && !(p.last & p.toward(am)) ? p.toward(am) : 0;
+    if (!run.done('hit')) return me.mode === 'idle' ? p.tap(B.LIGHT) : 0;
+    // one string: jab whoever is focused, tap toward the other mid-swing, chain the next light
+    if (me.mode === 'idle') return p.tap(B.LIGHT);
+    if (me.mode === 'attack') {
+      const other = me.focus === CYAN ? am : cy;
+      if (!run.flags.tapped && run.stringLen >= 1) { run.flags.tapped = true; return p.toward(other); }
+      const c = p.chain(B.LIGHT);
+      if (c) run.flags.tapped = false;
+      return c;
+    }
+    return 0;
+  });
 });
 
 test('crowd drill: focus, switch, and a heavy that catches both', () => {

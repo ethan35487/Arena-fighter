@@ -1,15 +1,20 @@
 // Training screen: drill select, the coach HUD over the game canvas, and the 60 Hz local run.
-// The drills themselves (goals, bots, demos) live in src/shared/training.ts.
+// The drills themselves (goals, bots, demos) live in src/shared/training.ts; cleared drills and the
+// completion reward are saved in the profile (src/shared/trainingReward.ts).
 
 import type Phaser from 'phaser';
-import type { GameEvent, GameState } from '../shared/sim';
+import type { Arch, GameEvent, GameState } from '../shared/sim';
+import type { Profile } from '../shared/progression';
+import { claimReward, clearedCount, markCleared, rewardClaimed, rewardNames, rewardOptions, trainingComplete, TRAINING_IDS } from '../shared/trainingReward';
 import { PLAYER_H } from '../shared/stage';
+import { PERFECT_PARRY } from '../shared/sim';
 import { DRILLS, TrainingRun, GATES, LOW_PLATFORMS, ME } from '../shared/training';
 import { TRIMS, TRIM_CSS } from './render';
 import type { Keyboard } from './keys';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const pad = (n: number) => String(n).padStart(2, '0');
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const NAME_CSS: Record<string, string> = { Cyan: TRIM_CSS[1], Amber: TRIM_CSS[4] };
 /** Goal text tokens like {Cyan} become the bot's name in its trim colour. */
 const rich = (t: string) => t.replace(/\{(\w+)\}/g, (_, n: string) => `<b style="color:${NAME_CSS[n] ?? '#fff'}">${n}</b>`);
@@ -27,6 +32,10 @@ export interface TrainingDeps {
   enterGame: () => { extraDraw: ((g: Phaser.GameObjects.Graphics, s: GameState) => void) | null; myId: number; playEvents(ev: GameEvent[], s: GameState): void };
   /** Back to the main menu. */
   exit: () => void;
+  /** The saved profile (cleared drills and the reward live in it), the setter saves it, and the fighter picked. */
+  profile: () => Profile;
+  setProfile: (p: Profile) => void;
+  arch: () => Arch;
 }
 
 export class Training {
@@ -41,6 +50,7 @@ export class Training {
   private audio: AudioContext | null = null;
   private muted = false;
   private scene: ReturnType<TrainingDeps['enterGame']> | null = null;
+  private pick: { look: string | null; ability: string | null } = { look: null, ability: null };
 
   constructor(private deps: TrainingDeps) {
     window.addEventListener('keydown', (e) => this.onKey(e));
@@ -55,6 +65,8 @@ export class Training {
     $('tr-restart').addEventListener('click', () => this.restart());
     $('tr-skip').addEventListener('click', () => this.next());
     $('tr-drills').addEventListener('click', () => this.openMenu());
+    $('tr-rw-back').addEventListener('click', () => this.openMenu());
+    $('tr-rw-ok').addEventListener('click', () => this.claim());
   }
 
   get state(): GameState | null { return this.run?.state ?? null; }
@@ -78,6 +90,7 @@ export class Training {
     document.body.classList.remove('training');
     $('tr-menu').classList.add('hidden');
     $('tr-done').classList.add('hidden');
+    $('tr-reward').classList.add('hidden');
     if (location.hash === '#training') history.replaceState(null, '', location.pathname + location.search);
     this.deps.exit();
     window.dispatchEvent(new CustomEvent('arena:training-closed'));
@@ -88,8 +101,11 @@ export class Training {
     this.run?.stopDemo();
     $('tr-hud').classList.add('hidden');
     $('tr-done').classList.add('hidden');
+    $('tr-reward').classList.add('hidden');
     $('tr-menu').classList.remove('hidden');
-    $('tr-list').innerHTML = DRILLS.map((d, i) => `<li><button data-drill="${i}"><span class="num">${pad(i + 1)}</span><span>${d.title}<small>${d.chapter}${this.times[i] !== undefined ? ' · cleared' : ''}</small></span></button></li>`).join('');
+    const cleared = this.deps.profile().training?.cleared ?? [];
+    $('tr-list').innerHTML = DRILLS.map((d, i) => `<li><button data-drill="${i}"><span class="num">${pad(i + 1)}</span><span>${d.title}<small>${d.chapter}${cleared.includes(d.id) ? ' · cleared' : ''}</small></span></button></li>`).join('');
+    this.renderRewardBoxes();
     $('tr-list').querySelectorAll<HTMLButtonElement>('[data-drill]').forEach((b) => b.addEventListener('click', () => this.start(+b.dataset.drill!)));
     $('tr-start').focus();
   }
@@ -125,7 +141,56 @@ export class Training {
     $('tr-total').textContent = `${Math.floor(total / 60)}:${pad(Math.round(total % 60))}`;
     $('tr-times').innerHTML = DRILLS.map((d, i) => `<li><span>${pad(i + 1)} ${d.title}</span><b>${this.times[i] !== undefined ? this.times[i]!.toFixed(1) + ' s' : 'skipped'}</b></li>`).join('');
     $('tr-done').classList.remove('hidden');
+    this.renderRewardBoxes();
     $('tr-again').focus();
+  }
+
+  /** The reward line on the menu and done screens: progress, a Claim button, or what was picked. */
+  private renderRewardBoxes() {
+    const p = this.deps.profile();
+    const n = clearedCount(p), total = TRAINING_IDS.length;
+    const html = rewardClaimed(p)
+      ? `<b>Reward claimed:</b> ${rewardNames(p).map(esc).join(' + ')}`
+      : trainingComplete(p)
+        ? `<b>Every drill cleared.</b> Pick one cosmetic and one perk or move.<br><button class="primary" data-claim>Pick your reward</button>`
+        : `<b>Reward:</b> clear every drill (${n}/${total}) to pick one cosmetic and one perk or move.<div class="bar"><i style="width:${(100 * n) / total}%"></i></div>`;
+    document.querySelectorAll<HTMLElement>('[data-reward]').forEach((el) => {
+      el.innerHTML = html;
+      el.querySelector('[data-claim]')?.addEventListener('click', () => this.openReward());
+    });
+  }
+
+  private openReward() {
+    const o = rewardOptions(this.deps.profile(), this.deps.arch());
+    this.pick = { look: null, ability: null };
+    const opt = (kind: 'look' | 'ability', u: { id: string; name: string; desc: string; level: number }) =>
+      `<button role="radio" aria-checked="false" data-kind="${kind}" data-id="${esc(u.id)}">${esc(u.name)}<small>${esc(u.desc)} · normally Lv ${u.level}</small></button>`;
+    $('tr-rw-looks').innerHTML = o.cosmetics.map((c) => opt('look', c)).join('') || '<p class="muted">You already own every cosmetic.</p>';
+    $('tr-rw-abil').innerHTML = o.abilities.map((u) => opt('ability', u)).join('') || '<p class="muted">You already own every perk and move.</p>';
+    if (!o.cosmetics.length) this.pick.look = '';
+    if (!o.abilities.length) this.pick.ability = '';
+    document.querySelectorAll<HTMLButtonElement>('#tr-reward [data-kind]').forEach((b) => b.addEventListener('click', () => {
+      const kind = b.dataset.kind as 'look' | 'ability';
+      this.pick[kind] = b.dataset.id!;
+      b.parentElement!.querySelectorAll('button').forEach((x) => { x.classList.toggle('sel', x === b); x.setAttribute('aria-checked', String(x === b)); });
+      this.updateClaim();
+    }));
+    this.updateClaim();
+    $('tr-menu').classList.add('hidden');
+    $('tr-done').classList.add('hidden');
+    $('tr-reward').classList.remove('hidden');
+  }
+
+  private updateClaim() {
+    $<HTMLButtonElement>('tr-rw-ok').disabled = this.pick.look === null || this.pick.ability === null || (!this.pick.look && !this.pick.ability);
+  }
+
+  private claim() {
+    const next = claimReward(this.deps.profile(), this.deps.arch(), this.pick.look || null, this.pick.ability || null);
+    if (!next) return;
+    this.deps.setProfile(next);
+    this.sfx('clear');
+    this.openMenu();
   }
 
   private onKey(e: KeyboardEvent) {
@@ -178,10 +243,14 @@ export class Training {
     const run = this.run!;
     const secs = run.frames / 60;
     this.times[run.index] = secs;
+    const before = this.deps.profile();
+    const after = markCleared(before, run.drill.id);
+    if (after !== before) this.deps.setProfile(after);
+    const unlocked = !trainingComplete(before) && trainingComplete(after);
     this.clearing = 1.5;
     this.sfx('clear');
     const last = run.index === DRILLS.length - 1;
-    this.flash('tr-banner', `<span class="big">${last ? 'TRAINING CLEAR' : 'CLEAR'}</span><span class="sub">${run.drill.title} · ${secs.toFixed(1)} s</span>`);
+    this.flash('tr-banner', `<span class="big">${last ? 'TRAINING CLEAR' : 'CLEAR'}</span><span class="sub">${run.drill.title} · ${secs.toFixed(1)} s${unlocked ? ' · REWARD UNLOCKED' : ''}</span>`);
     this.renderProgress();
   }
 
@@ -248,7 +317,7 @@ export class Training {
       // training wheels: a ring closes on the attacker's swing and turns white when it's time to tap L
       for (const { p, left } of run.incoming()) {
         if (left > 26) continue;
-        const now = left <= 5;
+        const now = left <= PERFECT_PARRY; // white exactly while a tap would land a perfect parry
         const x = p.x + p.facing * 30, y = p.y - PLAYER_H * 0.65;
         const trim = TRIMS[p.trim % TRIMS.length];
         g.lineStyle(now ? 5 : 3, now ? WHITE : trim, now ? 1 : 0.85).strokeCircle(x, y, 16 + left * 4);
