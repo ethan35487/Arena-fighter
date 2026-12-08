@@ -60,7 +60,10 @@ export interface Player {
   damage: number;
   lives: number;
   kills: number;
+  /** KOs since your last death, capped at STREAK_T2 (kill-streak rewards). */
   streak: number;
+  /** Hard-light shell from a 4-KO streak: absorbs the next clean hit, then shatters. */
+  shell: boolean;
   lastHitBy: number;
   lastHitFrame: number;
   invuln: number;
@@ -137,6 +140,8 @@ export type GameEvent =
   /** A parry whiffed within a second of the last one: the long recovery. */
   | { k: 'mash'; v: number }
   | { k: 'armor'; a: number; v: number; x: number; y: number }
+  | { k: 'shell'; a: number; v: number; x: number; y: number }
+  | { k: 'streak'; id: number; tier: number; bounty: boolean }
   | { k: 'shieldbreak'; v: number; x: number; y: number }
   /** v's guard meter filled (the parry that did it was by a): v can't guard or parry for a while. */
   | { k: 'guardbreak'; a: number; v: number; x: number; y: number }
@@ -185,6 +190,13 @@ const HITSTUN_GRAVITY = 0.9; // knockback arcs keep the prototype's tuning
 const MAX_FALL = 17; // 1020 px/s
 const FAST_FALL = 26; // 1560 px/s
 const MAX_FALL_HITSTUN = 30;
+// Kill-streak rewards (Ethan, 2026-12-08: "momentum ladder + bounty"). Utility only, never damage.
+export const STREAK_T1 = 2; // Overclock: +10% run speed, dash recharges 15% faster
+export const STREAK_T2 = 4; // Hard-light shell (one hit); also the streak cap
+const STREAK_RUN_MUL = 1.1;
+const STREAK_DASH_CD_MUL = 0.85;
+export const streakTier = (p: Player) => (p.streak >= STREAK_T2 ? 2 : p.streak >= STREAK_T1 ? 1 : 0);
+const dashCdOf = (p: Player) => Math.round((DASH_COOLDOWN + modsOf(p).dashCdAdd) * (streakTier(p) >= 1 ? STREAK_DASH_CD_MUL : 1));
 const RUN_SPEED = 6; // 360 px/s (Ethan, 2026-12-08: was 420, 15% slower)
 const DASH_HEAVY_RUNUP = 0.5; // Run-up Uppercut windup speed, share of run speed (matches the Duelist preview)
 const RUN_ACCEL = 0.25; // fraction of the gap to top speed closed per frame (~0.13 s to full run)
@@ -271,7 +283,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       mode: 'idle', timer: 0, jumpFromUp: false, pendingAirJump: 0,
       move: null, moveFrame: 0, mvStartup: 0, mvActive: 0, mvTotal: 0, hitIds: [], moveHit: false,
       dashCd: 0, dashX: 0, dashY: 0,
-      damage: 0, lives: config.startingLives, kills: 0, streak: 0, lastHitBy: -1, lastHitFrame: -9999,
+      damage: 0, lives: config.startingLives, kills: 0, streak: 0, shell: false, lastHitBy: -1, lastHitFrame: -9999,
       invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: shield, shieldPressFrame: -9999,
       weapon: null, combo: 0, comboTimer: 0,
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
@@ -418,7 +430,7 @@ function updatePlayer(s: GameState, p: Player) {
       if (p.arch === 'duelist' && p.grounded && p.dashY === 0 && p.timer >= 3 && p.buffer & B.HEAVY) {
         consume(p, B.HEAVY);
         p.facing = (p.dashX >= 0 ? 1 : -1);
-        p.dashCd = DASH_COOLDOWN + modsOf(p).dashCdAdd;
+        p.dashCd = dashCdOf(p);
         p.chain = 0;
         startMove(s, p, slotMove(p, p.variants.dashAttack === 'ghostStep' ? 'ghostStep' : 'dashThrust'));
         break;
@@ -436,7 +448,7 @@ function updatePlayer(s: GameState, p: Player) {
         p.vy *= 0.4;
         p.mode = p.grounded ? 'idle' : 'air';
         p.timer = 0;
-        p.dashCd = DASH_COOLDOWN + modsOf(p).dashCdAdd;
+        p.dashCd = dashCdOf(p);
       }
       break;
     case 'attack':
@@ -608,7 +620,7 @@ function actionable(s: GameState, p: Player) {
     } else p.downHeld = 0;
     if (d !== 0 && !crouch) {
       p.facing = d as 1 | -1;
-      p.vx += (d * RUN_SPEED - p.vx) * RUN_ACCEL;
+      p.vx += (d * RUN_SPEED * (streakTier(p) >= 1 ? STREAK_RUN_MUL : 1) - p.vx) * RUN_ACCEL;
     } else {
       p.vx *= RUN_STOP;
       if (Math.abs(p.vx) < 0.2) p.vx = 0;
@@ -1161,6 +1173,16 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     return 'block';
   }
 
+  // Kill-streak shell: the next clean hit shatters it instead of landing (no damage, no knockback).
+  if (vic.shell) {
+    vic.shell = false;
+    vic.flash = 8;
+    vic.hitstop = 4;
+    if (att) att.hitstop = 4;
+    s.events.push({ k: 'shell', a: creditId, v: vic.id, x: cx, y: cy });
+    return 'armor';
+  }
+
   const src = att ?? s.players.find((q) => q.id === creditId) ?? null;
   const dmg = perkDamage(src, vic, mv);
   vic.damage = Math.min(999, vic.damage + dmg);
@@ -1397,13 +1419,19 @@ function kill(s: GameState, p: Player) {
   const x = Math.max(s.blast.l, Math.min(s.blast.r, p.x));
   const y = Math.max(s.blast.t, Math.min(s.blast.b, p.y));
   p.lives--;
+  const bounty = p.streak >= STREAK_T2; // ending a full streak pays out
   p.streak = 0;
+  p.shell = false;
   p.weapon = null;
   p.combo = 0;
   const killer = s.players.find((k) => k.id === p.lastHitBy && k !== p);
   if (killer && s.frame - p.lastHitFrame <= s.config.killCreditFrames) {
     killer.kills++;
-    killer.streak++;
+    const before = streakTier(killer);
+    killer.streak = Math.min(STREAK_T2, Math.max(killer.streak + 1, bounty ? STREAK_T1 : 0));
+    const tier = streakTier(killer);
+    if (tier === 2 && before < 2) killer.shell = true;
+    if (tier > before) s.events.push({ k: 'streak', id: killer.id, tier, bounty });
     // A kill restores one life, up to the cap. Lives stop recharging in sudden death.
     // A kill at full lives is wasted (for now).
     const gain = !s.suddenDeath && !killer.eliminated && killer.lives < s.config.maxLives;

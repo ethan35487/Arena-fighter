@@ -3,7 +3,7 @@
 // chassis, one neon trim colour, and bright white reserved for live hitboxes.
 // Swapping in real rigs later only means replacing drawFighter().
 import Phaser from 'phaser';
-import { activeHit, hitboxRect, liveFocus, GameEvent, GameState, Player, GUARD_PIPS, FOCUS_RANGE, FOCUS_FRAMES } from '../shared/sim';
+import { activeHit, hitboxRect, liveFocus, GameEvent, GameState, Player, GUARD_PIPS, FOCUS_RANGE, FOCUS_FRAMES, streakTier } from '../shared/sim';
 import { moveByName } from '../shared/moves';
 import { PLAYER_H, Stage, VIEW_H, VIEW_W } from '../shared/stage';
 import { stageOf } from '../shared/sim';
@@ -136,6 +136,18 @@ export class ArenaScene extends Phaser.Scene {
           const p = s.players.find((q) => q.id === e.v);
           this.fxLocal = mine(e.v);
           if (p) this.addFx('glitch', p.x, p.y - PLAYER_H - 14, trimOf(e.v), 22, 16);
+          break;
+        }
+        case 'shell':
+          // kill-streak shell shattered: white shards (the danger colour), like a guard break but smaller
+          this.fxLocal = mine(e.a, e.v);
+          this.addFx('shards', e.x, e.y, WHITE, 44, 22);
+          if (this.fxLocal) this.shake(120, 0.006);
+          break;
+        case 'streak': {
+          const p = s.players.find((q) => q.id === e.id);
+          this.fxLocal = mine(e.id);
+          if (p) this.addFx('ring', p.x, p.y - PLAYER_H / 2, e.tier === 2 ? WHITE : trimOf(e.id), 56, 18);
           break;
         }
         case 'armor':
@@ -290,6 +302,7 @@ export class ArenaScene extends Phaser.Scene {
       const trim = TRIMS[t.p.trim % TRIMS.length];
       if (t.y - y > 4) this.fxg.lineStyle(1, trim, 0.5).lineBetween(t.x, y + 1, t.x, t.y + 4);
       if (s.leader === t.p.id) drawLeaderChevrons(this.fxg, t.x, y - tagH + 2, trim, s.frame);
+      drawStreakBars(this.fxg, t.p, trim, t.x - w / 2 - 4 * inv, y - tagH / 2, inv);
       // guard meter pips / broken-guard shield sit just above this fighter's tag (and its leader chevrons)
       drawGuardMeter(this.fxg, t.p, trim, t.x, Math.max(view.y + 14, y - tagH - (s.leader === t.p.id ? 26 : 10)));
     }
@@ -567,6 +580,19 @@ function drawOverlays(g: Phaser.GameObjects.Graphics, p: Player, trim: number, s
     g.lineStyle(solidHitbox ? 2 : 1, WHITE, solidHitbox ? 0.9 : 0.35).strokeRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
   }
 
+  // Kill streak (steady, never pulsing: pulse is the leader's): tier 1 a faint trim halo, tier 2 a stronger one.
+  const tier = streakTier(p);
+  if (tier > 0 && p.mode !== 'dead' && p.mode !== 'out') {
+    g.lineStyle(tier === 2 ? 7 : 5, trim, tier === 2 ? 0.3 : 0.18).strokeRoundedRect(p.x - 24, p.y - PLAYER_H - 8, 48, PLAYER_H + 10, 18);
+  }
+  // Hard-light shell: a white hexagon that shatters on the next clean hit.
+  if (p.shell && p.mode !== 'dead' && p.mode !== 'out') {
+    const cy = p.y - PLAYER_H / 2;
+    const pts = Array.from({ length: 6 }, (_, i) => ({ x: p.x + Math.cos(Math.PI / 6 + (i * Math.PI) / 3) * 46, y: cy + Math.sin(Math.PI / 6 + (i * Math.PI) / 3) * 46 }));
+    g.fillStyle(WHITE, 0.05).fillPoints(pts, true);
+    g.lineStyle(2, WHITE, 0.75).strokePoints(pts, true);
+  }
+
   if (p.flash > 0) g.lineStyle(3, WHITE, p.flash / 10).strokeCircle(p.x, p.y - PLAYER_H / 2, 44);
 
   // Tapped parry: a white arc on the side it covers, while the window is live.
@@ -657,6 +683,15 @@ function drawFocusRing(g: Phaser.GameObjects.Graphics, p: Player, trim: number, 
   for (let i = 0; i < n; i += 2) {
     const a0 = (i / n) * Math.PI * 2, a1 = ((i + 1) / n) * Math.PI * 2;
     g.lineBetween(p.x + Math.cos(a0) * 23, p.y + 1 + Math.sin(a0) * 5, p.x + Math.cos(a1) * 23, p.y + 1 + Math.sin(a1) * 5);
+  }
+}
+
+/** Kill-streak tier: one or two upright trim bars just left of the name tag (bars, so they never read as the leader's chevrons). */
+function drawStreakBars(g: Phaser.GameObjects.Graphics, p: Player, trim: number, x: number, y: number, inv: number) {
+  const tier = streakTier(p);
+  for (let i = 0; i < tier; i++) {
+    const bx = x - i * 6 * inv;
+    g.fillStyle(i === 1 ? WHITE : trim, 1).fillRect(bx - 1.5 * inv, y - 6 * inv, 3 * inv, 12 * inv);
   }
 }
 
