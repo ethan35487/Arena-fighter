@@ -1,8 +1,8 @@
-// Directional guard (Ethan-approved crowd rule): guard and parry cover only the side the fighter faces.
-// Facing locks when guard starts and A/D turns it. Attacks from behind go straight through.
-// Run: npx tsx test/directionalGuard.test.ts
+// All-round guard (Ethan, 8 Dec): block and parry work from every side. A block from behind fills the
+// blocker's guard meter REAR_BLOCK_PIP_MULT times faster. Facing locks when guard starts and A/D turns it.
+// Run: npx tsx test/allRoundGuard.test.ts
 import assert from 'node:assert/strict';
-import { createMatch, step, GameEvent, GameState } from '../src/shared/sim';
+import { createMatch, step, GameEvent, GameState, BLOCK_PIP_LIGHT, REAR_BLOCK_PIP_MULT } from '../src/shared/sim';
 import { B } from '../src/shared/input';
 
 let passed = 0;
@@ -53,15 +53,31 @@ test('a hit from the front is parried (timed press) and blocked (held)', () => {
   assert.ok(!kinds(ev).includes('hit'));
 });
 
-test('a hit from behind goes through a held guard', () => {
+test('a hit from behind is blocked by a held guard', () => {
   const { b, ev } = jabInto(1);
-  assert.deepEqual(kinds(ev), ['hit']);
-  assert.notEqual(b.mode, 'shield');
+  assert.ok(!kinds(ev).includes('hit'), kinds(ev).join());
+  assert.ok(b.mode === 'shield' || b.mode === 'shieldstun', b.mode);
 });
 
-test('a tapped parry facing away does not parry', () => {
+test('a tapped parry facing away still parries', () => {
   const { ev } = jabInto(1, { tap: true });
-  assert.deepEqual(kinds(ev), ['hit']);
+  assert.deepEqual(kinds(ev), ['parry']);
+});
+
+test('a block from behind costs REAR_BLOCK_PIP_MULT times the front cost', () => {
+  const late = (bFacing: 1 | -1) => {
+    // start the guard after the parry window would close, so the jab is a plain block
+    const { s, a, b } = duel();
+    b.facing = bFacing;
+    step(s, { 1: 0, 2: B.SHIELD });
+    run(s, 30, { 1: 0, 2: B.SHIELD });
+    step(s, { 1: B.LIGHT, 2: B.SHIELD });
+    const ev = run(s, a.mvStartup + 10, { 1: 0, 2: B.SHIELD });
+    assert.deepEqual(kinds(ev), ['block']);
+    return b.guardPips;
+  };
+  assert.equal(late(-1), BLOCK_PIP_LIGHT);
+  assert.equal(late(1), BLOCK_PIP_LIGHT * REAR_BLOCK_PIP_MULT);
 });
 
 test('facing locks when guard starts: an attacker crossing behind does not turn you', () => {
@@ -72,22 +88,15 @@ test('facing locks when guard starts: an attacker crossing behind does not turn 
   a.x = b.x + 45; // A walks round behind
   run(s, 10, { 1: 0, 2: B.SHIELD });
   assert.equal(b.facing, -1, 'idle auto-facing must not turn a guard');
-  a.facing = -1;
-  step(s, { 1: B.LIGHT, 2: B.SHIELD });
-  const ev = run(s, a.mvStartup + 10, { 1: 0, 2: B.SHIELD });
-  assert.deepEqual(kinds(ev), ['hit']);
 });
 
-test('A/D turns the guard to cover the other side, and it stays in guard', () => {
-  const { s, a, b } = duel();
+test('A/D turns the guard to face the other side, and it stays in guard', () => {
+  const { s, b } = duel();
   b.facing = 1;
   step(s, { 1: 0, 2: B.SHIELD });
   step(s, { 1: 0, 2: B.SHIELD | B.LEFT });
   assert.equal(b.facing, -1);
   assert.equal(b.mode, 'shield');
-  step(s, { 1: B.LIGHT, 2: B.SHIELD });
-  const ev = run(s, a.mvStartup + 10, { 1: 0, 2: B.SHIELD });
-  assert.ok(!kinds(ev).includes('hit'), kinds(ev).join());
 });
 
-console.log(`directional guard: ${passed} passed`);
+console.log(`all-round guard: ${passed} passed`);
