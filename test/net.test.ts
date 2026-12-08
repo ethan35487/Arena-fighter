@@ -4,6 +4,9 @@ import { spawn } from 'node:child_process';
 import WebSocket from 'ws';
 import type { ServerMsg } from '../src/shared/protocol';
 import { B } from '../src/shared/input';
+import { applyPatch } from '../src/shared/delta';
+
+const stats = { full: 0, delta: 0, bytes: 0 };
 
 const PORT = 3900 + Math.floor(Math.random() * 90);
 const srv = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], { env: { ...process.env, PORT: String(PORT) }, stdio: 'pipe' });
@@ -11,7 +14,18 @@ const srv = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], { en
 function client() {
   const ws = new WebSocket(`ws://localhost:${PORT}/ws`);
   const inbox: ServerMsg[] = [];
-  ws.on('message', (d) => inbox.push(JSON.parse(String(d))));
+  // rebuild delta snapshots like the real client does, and check every delta lands on its base
+  let base: any = null;
+  ws.on('message', (d) => {
+    const m = JSON.parse(String(d));
+    if (m.t === 'start') base = m.state;
+    if (m.t === 'snap') {
+      if (m.state) { base = m.state; stats.full++; }
+      else { assert.equal(base?.frame, m.base, 'delta base frame'); base = applyPatch(structuredClone(base), m.d); m.state = base; stats.delta++; }
+      stats.bytes += String(d).length;
+    }
+    inbox.push(m);
+  });
   const wait = async <K extends ServerMsg['t']>(t: K, pred: (m: Extract<ServerMsg, { t: K }>) => boolean = () => true, ms = 4000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -66,7 +80,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 16));
   }
   const snap = await b.wait('snap', (m) => m.ack >= 80, 3000);
-  const bob = snap.state.players.find((p) => p.id === bj.you)!;
+  const bob = snap.state!.players.find((p) => p.id === bj.you)!;
   const start = st.state.players.find((p) => p.id === bj.you)!;
   assert.ok(bob.x !== start.x || bob.mode === 'dead' || bob.eliminated, 'bob moved');
   console.log(`  ok  inputs acknowledged (ack ${snap.ack}) and applied (x ${start.x.toFixed(0)} -> ${bob.x.toFixed(0)})`);
@@ -78,6 +92,8 @@ async function main() {
   console.log('  ok  host passed to remaining player after leaving');
   b.ws.close();
   srv.kill();
+  assert.ok(stats.delta > stats.full, `mostly deltas (${stats.delta} delta, ${stats.full} full)`);
+  console.log(`  ok  snapshots: ${stats.delta} delta + ${stats.full} full, ${stats.bytes} bytes`);
   console.log('\nnet tests passed');
 }
 
