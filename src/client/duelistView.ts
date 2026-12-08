@@ -38,7 +38,9 @@ const STEP_GAIT = { maxStride: 30, minStance: 0.26, maxLift: 16, reach: 88, legs
 ] };
 
 /** Moves whose blade throws sparks while live (the floor-scrape sparks come from any blade that drags on the ground). */
-const SPARK_CLIPS = new Set(['dashHeavy']);
+/** Swing standard (8 Dec): every blade attack throws tip sparks while live and scrapes the floor. */
+const SPARK_CLIPS = new Set(Object.keys(DUELIST_CLIPS).filter((k) => DUELIST_CLIPS[k].hitbox?.id === 'blade'));
+const LIGHT_SPARK = new Set(['l1', 'l2', 'l3', 'lhl', 'hll', 'hhl', 'dashLight', 'jumpLight']);
 const SPARK_CAP = 160; // streaks alive at once across every fighter (8-player readability)
 
 interface Streak { x: number; y: number; vx: number; vy: number; len: number; life: number; age: number; color: number; w: number }
@@ -338,6 +340,8 @@ class DuelistView {
   }
 
   private tipPrev: [number, number] | null = null;
+  /** Blade tip over the last 4 frames: the cut's real direction, for the slash mark on hit. */
+  tipHist: [number, number][] = [];
   /** Sparks: kicked off the floor wherever a fast blade drags along it, and flung off the tip of a spark move while it's live. */
   private bladeFx(fs: FrameState, p: Player, dt: number) {
     const tb = this.rig.rig.trail;
@@ -345,6 +349,7 @@ class DuelistView {
     const [t] = this.rig.hitboxToWorld([toWorld(fs.world[tb.bone], tb.tip)]);
     const prev = this.tipPrev;
     this.tipPrev = t;
+    if (dt > 0) { this.tipHist.push(t); if (this.tipHist.length > 5) this.tipHist.shift(); }
     if (!prev || dt <= 0 || p.mode !== 'attack') return;
     const vx = (t[0] - prev[0]) / dt, vy = (t[1] - prev[1]) / dt;
     const sp = Math.hypot(vx, vy);
@@ -356,7 +361,7 @@ class DuelistView {
         S.add({ x: t[0], y: p.y, vx: back * (50 + S.rnd() * 150) + vx * 0.15, vy: -(90 + S.rnd() * 170), len: 3 + S.rnd() * 4, life: 0.14 + S.rnd() * 0.12, color: i ? 0xffffff : this.trim, w: 1.5 });
     }
     if (spark && fs.hot && sp > 250) {
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0, n = LIGHT_SPARK.has(this.rig.player.clip) ? 1 : 2; i < n; i++) {
         const k = 0.35 + S.rnd() * 0.35, j = (S.rnd() - 0.5) * 0.5;
         S.add({ x: t[0], y: t[1], vx: vx * k - vy * j, vy: vy * k + vx * j, len: 4 + S.rnd() * 5, life: 0.1 + S.rnd() * 0.1, color: i ? this.trim : 0xffffff, w: i ? 1 : 1.5 });
       }
@@ -415,6 +420,14 @@ export class DuelistViews {
   }
 
   /** Off-screen: keep the animation running (so it looks right coming back into view) but don't draw it. */
+  /** Screen direction of this Duelist's blade tip over its last 4 frames, if it moved enough to read as a cut. */
+  cutDir(id: number): number | null {
+    const h = this.views.get(id)?.tipHist;
+    if (!h || h.length < 2) return null;
+    const dx = h[h.length - 1][0] - h[0][0], dy = h[h.length - 1][1] - h[0][1];
+    return Math.hypot(dx, dy) < 4 ? null : Math.atan2(dy, dx);
+  }
+
   cull(id: number) {
     this.views.get(id)?.cull();
   }

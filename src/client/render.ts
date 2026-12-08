@@ -26,7 +26,7 @@ const WHITE = 0xffffff;
 const STAGE_EDGE = 0x5d7396;
 /** Readability caps for crowded matches (8 players). Effects must never be bigger than a fighter. */
 const SPARK_MAX = 24; // hit spark radius cap (a fighter is ~77 px tall)
-const SLASH_ANGLE = (40 * Math.PI) / 180; // Run-up Uppercut slash mark, above forward
+const SLASH_ANGLE = (40 * Math.PI) / 180; // Run-up Uppercut slash mark, above forward (other cuts follow the blade tip)
 const OTHERS_FX = 0.7; // effects between two other players are drawn smaller and fainter than your own
 
 interface Fx {
@@ -93,12 +93,17 @@ export class ArenaScene extends Phaser.Scene {
           this.addFx('core', e.x, e.y, WHITE, Math.min(14, 6 + e.kb * 0.2), 5);
           if (e.riposte) this.addFx('glitch', e.x, e.y, trimOf(e.a), 46, 12); // the riposte lands: hard-light glitch burst
           {
-            // Run-up Uppercut lands: a clean white slash line across them, along the cut's rising diagonal
+            // Any Duelist blade cut lands: a clean white slash line across them along the cut's real direction
+            // (the uppercut keeps its fixed rising diagonal; the pommel strike has no blade, so no slash).
             const atk = s.players.find((p) => p.id === e.a);
             const vic = s.players.find((p) => p.id === e.v);
-            if (atk && vic && atk.arch === 'duelist' && atk.move?.replace('sword_', '') === 'dashThrust') {
-              const f = this.addFx('slash', vic.x, (e.y + vic.y - PLAYER_H * 0.55) / 2, trimOf(e.a), 30, 18);
-              if (f) f.dir = Math.atan2(-Math.sin(SLASH_ANGLE), atk.facing * Math.cos(SLASH_ANGLE));
+            const base = atk?.move?.replace('sword_', '');
+            if (atk && vic && atk.arch === 'duelist' && base && base !== 'hl') {
+              const dir = base === 'dashThrust' ? Math.atan2(-Math.sin(SLASH_ANGLE), atk.facing * Math.cos(SLASH_ANGLE)) : this.duelists.cutDir(atk.id);
+              if (dir !== null) {
+                const f = this.addFx('slash', vic.x, (e.y + vic.y - PLAYER_H * 0.55) / 2, trimOf(e.a), 30, 18);
+                if (f) f.dir = dir;
+              }
             }
           }
           if (e.kb > 14 && this.fxLocal) this.shake(80 + e.kb * 3, Math.min(0.018, e.kb * 0.0005));
