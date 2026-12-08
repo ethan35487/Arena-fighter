@@ -186,14 +186,25 @@ wss.on('connection', (ws: WebSocket) => {
 const STEP_MS = 1000 / TICK_RATE;
 let last = performance.now();
 let acc = 0;
+let costSum = 0, ticks = 0, gapMax = 0, healthT = last;
 setInterval(() => {
   const now = performance.now();
+  gapMax = Math.max(gapMax, now - last);
   acc += now - last;
   last = now;
-  if (acc > 250) acc = STEP_MS; // the process stalled; do not try to catch up seconds of play
+  // A stall (CPU throttling on a free host) used to throw away everything past 250 ms, so the server fell behind the
+  // players' clocks and their queued inputs were dropped. Catch up on anything under 2 s instead; the sim is cheap.
+  if (acc > 2000) acc = STEP_MS;
   while (acc >= STEP_MS) {
     acc -= STEP_MS;
+    const t0 = performance.now();
     for (const r of rooms.values()) r.tick();
+    costSum += performance.now() - t0;
+    ticks++;
+  }
+  if (now - healthT >= 1000) {
+    Room.health = { tickMs: ticks ? costSum / ticks : 0, gapMs: gapMax };
+    costSum = 0; ticks = 0; gapMax = 0; healthT = now;
   }
 }, 4);
 
