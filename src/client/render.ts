@@ -333,6 +333,7 @@ export class ArenaScene extends Phaser.Scene {
       if (t.y - y > 4) this.fxg.lineStyle(1, trim, 0.5).lineBetween(t.x, y + 1, t.x, t.y + 4);
       if (s.leader === t.p.id) drawLeaderChevrons(this.fxg, t.x, y - tagH + 2, trim, s.frame);
       drawStreakBars(this.fxg, t.p, trim, t.x - w / 2 - 4 * inv, y - tagH / 2, inv);
+      drawParryChain(this.fxg, t.p, trim, t.x + w / 2 + 4 * inv, y - tagH / 2, inv);
       // guard meter pips / broken-guard shield sit just above this fighter's tag (and its leader chevrons)
       drawGuardMeter(this.fxg, t.p, trim, t.x, Math.max(view.y + 14, y - tagH - (s.leader === t.p.id ? 26 : 10)));
     }
@@ -726,6 +727,15 @@ function drawStreakBars(g: Phaser.GameObjects.Graphics, p: Player, trim: number,
   for (let i = 0; i < tier; i++) {
     const bx = x - i * 6 * inv;
     g.fillStyle(i === 1 ? WHITE : trim, 1).fillRect(bx - 1.5 * inv, y - 6 * inv, 3 * inv, 12 * inv);
+  }
+}
+
+/** Parry chain: one slanted trim slash per stack just right of the name tag (the streak bars sit left), each a
+ *  little brighter than the last. Steady, never pulsing, so it can't be mistaken for the leader mark. */
+function drawParryChain(g: Phaser.GameObjects.Graphics, p: Player, trim: number, x: number, y: number, inv: number) {
+  for (let i = 0; i < p.parryChain; i++) {
+    const bx = x + i * 6 * inv;
+    g.lineStyle(2.5 * inv, trim, 0.55 + 0.2 * i).lineBetween(bx - 2 * inv, y + 6 * inv, bx + 2 * inv, y - 6 * inv);
   }
 }
 

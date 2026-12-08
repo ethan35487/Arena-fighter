@@ -142,10 +142,10 @@ function parryAt(move: 'jab' | 'finisher', at: number) {
 
 test('parry-cancel: feint before the hitbox, commit through active, cancel again in recovery', () => {
   assert.equal(parryAt('jab', 5).mode, 'shield', 'feint during the windup');
-  assert.equal(parryAt('jab', 11).mode, 'shield', 'last windup frame');
-  assert.equal(parryAt('jab', 13).mode, 'attack', 'active frames commit');
-  assert.equal(parryAt('jab', 14).mode, 'attack', 'before ComboCancel (15)');
-  assert.equal(parryAt('jab', 15).mode, 'shield', 'from ComboCancel');
+  assert.equal(parryAt('jab', 14).mode, 'shield', 'last windup frame');
+  assert.equal(parryAt('jab', 16).mode, 'attack', 'active frames commit');
+  assert.equal(parryAt('jab', 17).mode, 'attack', 'before ComboCancel (18)');
+  assert.equal(parryAt('jab', 18).mode, 'shield', 'from ComboCancel');
   // string ender (no combo window): from 4 frames after the hitbox ends (12 + 5 + 4 = 21)
   assert.equal(parryAt('finisher', 19).mode, 'attack');
   assert.equal(parryAt('finisher', 21).mode, 'shield');
@@ -156,10 +156,10 @@ test('parry-cancel beats a queued route, and air attacks cannot be cancelled', (
   for (let i = 0; i < 5; i++) step(s, {});
   const p = s.players[0];
   step(s, { 1: B.LIGHT });
-  while (p.moveFrame < 12) step(s, { 1: 0 });
+  while (p.moveFrame < 15) step(s, { 1: 0 });
   step(s, { 1: B.LIGHT }); // queue l2
-  while (p.moveFrame < 14) step(s, { 1: 0 });
-  step(s, { 1: B.SHIELD }); // frame 15: cancel frame, parry and route land together
+  while (p.moveFrame < 17) step(s, { 1: 0 });
+  step(s, { 1: B.SHIELD }); // frame 18: cancel frame, parry and route land together
   assert.equal(p.mode, 'shield');
 
   const a = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);

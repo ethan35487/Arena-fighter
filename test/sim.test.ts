@@ -240,7 +240,7 @@ test('Duelist lights have a parryable windup that matches the rig', () => {
   run(s, 5);
   const a = P(s, 1);
   tap(s, 1, B.LIGHT);
-  assert.equal(a.mvStartup, 11);
+  assert.equal(a.mvStartup, 14, 'the opening light is slow enough to parry on reaction');
   assert.ok(a.mvStartup > 8, 'windup is longer than the 8-frame parry window');
   const b = P(s, 2);
   tap(s, 2, B.LIGHT);

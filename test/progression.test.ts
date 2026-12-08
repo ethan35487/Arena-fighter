@@ -106,9 +106,9 @@ test('other fighters never get the finisher', () => {
   assert.ok(!lightChain(s).some((m) => m.startsWith('finisher')));
 });
 
-function dashAttack(s: GameState) {
+function dashAttack(s: GameState, gap = 120) {
   const [a, b] = s.players;
-  b.x = a.x + 120;
+  b.x = a.x + gap;
   a.facing = 1;
   step(s, { 1: B.DASH | B.RIGHT, 2: 0 });
   step(s, { 1: B.RIGHT, 2: 0 });
@@ -150,7 +150,7 @@ test('Duelist: Run-up Uppercut strides in through its windup and pops them up', 
 
 test('Duelist: Ghost Step carries you through and behind them', () => {
   const s = duel({ dashAttack: 'move:duelist.dashAttack.ghost' });
-  const { move, a, b } = dashAttack(s);
+  const { move, a, b } = dashAttack(s, 160); // it glides through its 11f windup, so it starts further out
   assert.equal(move, 'ghostStep');
   assert.ok(b.damage > 0 && b.damage < 12, 'lighter hit: ' + b.damage);
   assert.ok(a.x > b.x, `ended behind them: ${a.x.toFixed(0)} vs ${b.x.toFixed(0)}`);

@@ -11,6 +11,7 @@ import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
 import { emptyLoadout, Loadout, moveVariants } from './progression';
 import { trimSlots } from './cosmetics';
 import { burstOuts, trackStun } from './burst';
+import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_GAP, PARRY_CHAIN_WINDOW } from './parryChain';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
 export const ARCHETYPES: Arch[] = ['duelist', 'brawler', 'skirmisher', 'warden'];
@@ -100,6 +101,9 @@ export interface Player {
   parryPrev: number;
   /** Something hit this player's guard since their last parry press (a parry or a block). */
   shieldContact: boolean;
+  /** Parry chain stacks, 0 to PARRY_CHAIN_MAX, and the frame of the last parry that counted (parryChain.ts). */
+  parryChain: number;
+  parryChainAt: number;
   /** Duelist heavy out of a run: px of carried momentum still to spend as a lunge over the strike. */
   lunge: number;
   /** Guard meter (Ethan, 2026-12-07, Dueling Grounds style): pips filled by getting parried. Full = guard broken. */
@@ -228,7 +232,7 @@ const RIPOSTE_WINDOW = 20; // after a perfect parry, a light press within this m
 const MASH_WINDOW = 60; // a parry that whiffs within 1 s of the previous parry press...
 const MASH_RECOVERY = 21; // ...recovers in 21 frames instead of the normal WHIFF_RECOVERY
 const WHIFF_RECOVERY = 3; // a single missed tap (was 5): the longer window already costs time, so the stumble is shorter
-const PARRY_TAP = 32; // (covers the widest window + grace + perk) released this soon after the press with nothing hitting the guard = a whiffed parry
+const PARRY_TAP = 32; // (covers the widest window + grace + perk + a full parry chain) released this soon after the press with nothing hitting the guard = a whiffed parry
 const CLASH_STUN = 16; // both fighters' recoil when their live hitboxes meet
 const CLASH_STOP = 6;
 const CLASH_PUSH = 4;
@@ -302,7 +306,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       combo: 0, comboTimer: 0,
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
-      riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, lunge: 0,
+      riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0,
       guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0,
       focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0,
     };
@@ -385,6 +389,7 @@ function tickTimers(s: GameState, p: Player) {
   if (p.dropTimer > 0) p.dropTimer--;
   if (p.flash > 0) p.flash--;
   if (p.riposte > 0) p.riposte--;
+  decayChain(s, p);
   if (p.comboTimer > 0 && --p.comboTimer === 0) p.combo = 0;
   if (p.guardBroken > 0) p.guardBroken--;
   if (p.guardPips > 0 && ++p.guardPipTimer >= GUARD_PIP_DECAY) {
@@ -543,12 +548,14 @@ function fromBehind(vic: Player, fromX: number) {
 }
 
 function parryWindow(p: Player) {
-  return Math.max(2, (p.arch === 'warden' ? WARDEN_PARRY_WINDOW : p.arch === 'duelist' ? DUELIST_PARRY_WINDOW : PARRY_WINDOW) + modsOf(p).parryWindowAdd) + PARRY_GRACE;
+  const base = p.arch === 'warden' ? WARDEN_PARRY_WINDOW : p.arch === 'duelist' ? DUELIST_PARRY_WINDOW : PARRY_WINDOW;
+  return Math.max(2, base + modsOf(p).parryWindowAdd) + p.parryChain * PARRY_CHAIN_WINDOW + PARRY_GRACE;
 }
 
 /** Guard or tapped parry ends. A tap that met nothing, within a second of the previous parry press, is mashing: long recovery. */
 function endGuard(s: GameState, p: Player) {
   const whiff = !p.shieldContact && s.frame - p.shieldPressFrame <= PARRY_TAP;
+  if (whiff) breakChain(p);
   if (whiff && p.shieldPressFrame - p.parryPrev <= MASH_WINDOW) {
     setMode(p, 'landing', MASH_RECOVERY);
     s.events.push({ k: 'mash', v: p.id });
@@ -736,6 +743,7 @@ function startMove(s: GameState, p: Player, mv: Move) {
     [startup, active, recovery] = node.f;
     if (p.mode === 'attack') startup = Math.max(1, startup - node.link);
   }
+  if (mv.name === 'riposte') startup = chainedRiposteStartup(p, startup);
   p.route = '';
   p.riposte = 0; // any attack spends the riposte window
   // Duelist grounded swings (not dash attacks). Facing was set from the held direction on the press
@@ -1087,8 +1095,8 @@ function resolveHits(s: GameState) {
       .filter((vic) => vic !== att && vic.mode !== 'dead' && vic.mode !== 'out' && !att.hitIds.includes(vic.id) && overlap(box, hurtbox(vic)))
       .sort((a, b) => focusDist(att, a) - focusDist(att, b));
     // Lights hit one fighter, the closest in the arc (a fighter with i-frames doesn't stop the swing).
-    // Heavies and specials still hit everyone they touch.
-    const single = mv.tier === 1;
+    // Heavies, specials and the riposte (it cleaves, so a parry can answer a crowd) hit everyone they touch.
+    const single = mv.tier === 1 && mv.name !== 'riposte';
     for (const vic of touching) {
       if (single && att.struck) break;
       const dir = mv.centred ? (vic.x >= att.x ? 1 : -1) : att.facing;
@@ -1274,6 +1282,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   vic.combo = 0;
   vic.comboTimer = 0;
   vic.riposte = 0;
+  breakChain(vic);
   const stop = Math.min(12, 3 + Math.floor(mv.dmg / 3));
   vic.hitstop = stop;
   if (att) {
@@ -1342,6 +1351,7 @@ function blockedHeavy(att: Player | null, mv: Move) {
  */
 function parry(s: GameState, vic: Player, att: Player | null, x: number, y: number, perfect: boolean) {
   s.events.push({ k: 'parry', a: att ? att.id : -1, v: vic.id, x, y, perfect });
+  chainParry(s, vic);
   if (att) addGuardPip(s, att, vic);
   if (att) setFocus(vic, att); // you're in a duel with whoever you parried
   vic.flash = perfect ? 10 : 6;
