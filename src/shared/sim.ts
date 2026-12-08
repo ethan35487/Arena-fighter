@@ -10,6 +10,7 @@ import { duelistNode } from './duelistTree';
 import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
 import { emptyLoadout, Loadout, moveVariants } from './progression';
 import { trimSlots } from './cosmetics';
+import { burstOuts, trackStun } from './burst';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
 export const ARCHETYPES: Arch[] = ['duelist', 'brawler', 'skirmisher', 'warden'];
@@ -119,6 +120,9 @@ export interface Player {
   stickStep: number;
   /** The current swing has landed on someone (a light stops there: lights hit one fighter). */
   struck: boolean;
+  /** Frames of continuous hit-stun so far, and frames since it last ended (burst.ts: the cap resets after STUN_RESET). */
+  stunRun: number;
+  stunFree: number;
 }
 
 export type GameEvent =
@@ -136,6 +140,8 @@ export type GameEvent =
   | { k: 'shieldbreak'; v: number; x: number; y: number }
   /** v's guard meter filled (the parry that did it was by a): v can't guard or parry for a while. */
   | { k: 'guardbreak'; a: number; v: number; x: number; y: number }
+  /** v hit the hit-stun cap and burst out: a shockwave of radius r (px) pushed everyone near away. */
+  | { k: 'burst'; v: number; x: number; y: number; r: number }
   | { k: 'kill'; killer: number; victim: number; x: number; y: number; lifeGained: boolean }
   | { k: 'selfdestruct'; victim: number; x: number; y: number }
   | { k: 'eliminated'; id: number }
@@ -295,7 +301,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, lunge: 0,
       guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0,
-      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false,
+      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0,
     };
   });
   return {
@@ -349,6 +355,7 @@ export function step(s: GameState, inputs: Record<number, number>): void {
       if (--p.respawnTimer <= 0) respawn(s, p);
       continue;
     }
+    trackStun(p);
     if (p.hitstop > 0) {
       p.hitstop--;
       continue;
@@ -358,6 +365,7 @@ export function step(s: GameState, inputs: Record<number, number>): void {
   }
 
   resolveHits(s);
+  burstOuts(s);
   checkBlastZones(s);
   updateMatch(s);
 }
@@ -1411,6 +1419,7 @@ function respawn(s: GameState, p: Player) {
   p.usedUpSpecial = p.usedSideSpecial = false;
   p.shieldHp = shieldMax(p);
   p.guardPips = p.guardPipTimer = p.guardBroken = 0;
+  p.stunRun = p.stunFree = 0;
   p.invuln = s.config.respawnInvulnFrames;
   p.respawnInvuln = true;
   p.hitstop = 0;
