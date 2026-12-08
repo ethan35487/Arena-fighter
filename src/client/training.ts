@@ -18,7 +18,7 @@ const PINK = TRIMS[0];
 /** Keycap label -> key codes that light it up. */
 const CAPS: Record<string, string[]> = {
   A: ['KeyA', 'ArrowLeft'], D: ['KeyD', 'ArrowRight'], W: ['KeyW', 'ArrowUp', 'Space'], S: ['KeyS', 'ArrowDown'],
-  Shift: ['ShiftLeft', 'ShiftRight', 'KeyO'], J: ['KeyJ'], K: ['KeyK'], L: ['KeyL'],
+  Shift: ['ShiftLeft', 'ShiftRight', 'KeyO'], J: ['KeyJ'], K: ['KeyK'], L: ['KeyL'], I: ['KeyI'],
 };
 
 export interface TrainingDeps {
