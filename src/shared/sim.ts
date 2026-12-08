@@ -105,6 +105,16 @@ export interface Player {
   guardPipTimer: number;
   /** Frames left with a broken guard: L does nothing (no guard, no parry). */
   guardBroken: number;
+  /** Combo assist: the player you last hit, were blocked by or parried (-1 = none), and frames since that contact. */
+  focus: number;
+  focusAge: number;
+  /** px the current swing closes toward the focus over its windup (eased, like the lunge). */
+  nudge: number;
+  /** px still to slide toward the player you just hit with a combo link, and px per frame. */
+  stickPx: number;
+  stickStep: number;
+  /** The current swing has landed on someone (a light stops there: lights hit one fighter). */
+  struck: boolean;
 }
 
 export interface Item {
@@ -220,6 +230,17 @@ const SHIELDBREAK_STUN = 150;
 export const GUARD_PIPS = 3;
 export const GUARD_BROKEN_FRAMES = 90; // 1.5 s with no guard and no parry
 const GUARD_PIP_DECAY = 180; // a pip drains 3 s after your last one, then one every 3 s (Ethan)
+// Combo assist (Ethan approved 2026-12-07/08, from the Duelist preview): stick to whoever you're comboing in a crowd.
+const COMBO_KB = 0.5; // combo links push half as far and keep a grounded target on the ground (hit-stun still from full kb)
+const STICKY_MOVES = new Set(['jab', 'sideLight', 'hl', 'ghostStep']); // the light links (Duelist L1, L2, Pommel, dash light)
+const STICK_GAP = 46; // after a link the attacker slides toward this distance (feet to feet)...
+const STICK_MAX = 16; // ...by at most this many px...
+const STICK_FRAMES = 6; // ...over this many frames once the hit-stop ends
+const GROUND_HITSTUN_SLIDE = 1 / (1 - 0.82); // how far a grounded flinch slides, per px/frame of knockback
+export const FOCUS_RANGE = 160; // feet-to-feet distance within which your next swing turns to your focus
+const FOCUS_DROP = 420; // focus is lost past this distance...
+export const FOCUS_FRAMES = 180; // ...or 3 s after your last contact with them
+const NUDGE_MAX = 24; // a swing at your focus closes up to this many px over its windup, if they're just out of reach
 const CANCEL_WINDOW = 6;
 const DUELIST_CANCEL_WINDOW = 12;
 const BRAWLER_ARMOR = 8;
@@ -253,6 +274,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, lunge: 0,
       guardPips: 0, guardPipTimer: 0, guardBroken: 0,
+      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false,
     };
   });
   return {
@@ -318,6 +340,12 @@ export function step(s: GameState, inputs: Record<number, number>): void {
 }
 
 function tickTimers(p: Player) {
+  p.focusAge++;
+  if (p.stickPx !== 0) {
+    const step = Math.sign(p.stickPx) * Math.min(Math.abs(p.stickPx), p.stickStep);
+    p.stickPx -= step;
+    if (p.grounded) p.x += ledgeRoom(p, step);
+  }
   if (p.invuln > 0 && --p.invuln === 0) p.respawnInvuln = false;
   if (p.dashCd > 0) p.dashCd--;
   if (p.dropTimer > 0) p.dropTimer--;
@@ -633,6 +661,8 @@ function tryAttack(s: GameState, p: Player, aerial: boolean, fromCancel = false)
   const d = dirX(p);
   if (d !== 0 && !aerial) p.facing = d as 1 | -1;
   if (tier === 3 && d !== 0) p.facing = d as 1 | -1;
+  // No direction held (or one toward them): a grounded light or heavy turns to your focus.
+  if (tier !== 3 && !aerial && p.grounded) aimAtFocus(s, p, d);
   // Lights chained on hit count up; the Duelist's third grounded light is its finisher slot.
   const prevTier = fromCancel && p.move ? moveByName(p.move).tier : 0;
   const chain = tier === 1 && prevTier === 1 ? p.chain + 1 : 0;
@@ -707,7 +737,16 @@ function startMove(s: GameState, p: Player, mv: Move) {
   p.mvTotal = startup + active + recovery;
   p.hitIds = [];
   p.moveHit = false;
+  p.struck = false;
   p.timer = 0;
+  // Swinging at your focus from just out of reach: close the last few px over the windup.
+  p.nudge = 0;
+  const foe = liveFocus(s, p);
+  if (foe && p.grounded && !mv.aerial && mv.tier !== 3 && base !== 'dashThrust' && base !== 'ghostStep' && mv.dmg > 0) {
+    const gap = (foe.x - p.x) * p.facing;
+    const reach = (mv.centred ? 0 : mv.hb.x) + mv.hb.w / 2 + PLAYER_HW - 4;
+    if (gap > 0 && gap <= FOCUS_RANGE && Math.abs(foe.y - p.y) < PLAYER_H) p.nudge = Math.max(0, Math.min(NUDGE_MAX, gap - reach));
+  }
   if (p.respawnInvuln) {
     p.invuln = 0; // respawn invincibility ends early if you attack
     p.respawnInvuln = false;
@@ -775,6 +814,7 @@ function updateAttack(s: GameState, p: Player) {
       // way, so a string can switch targets in a crowd.
       const d = dirX(p);
       if (d !== 0 && isDuelistLight(next.name)) p.facing = d as 1 | -1;
+      else aimAtFocus(s, p, d); // a link turns to your focus if they ended up behind you
       startMove(s, p, next);
       updateAttack(s, p);
       return;
@@ -844,6 +884,11 @@ function updateAttack(s: GameState, p: Player) {
     } else if (p.lunge > 0 && f < p.mvStartup) {
       p.vx *= HEAVY_GLIDE; // carried heavy: glide through the windup instead of a dead stop
     } else p.vx *= 0.8;
+  }
+  // swing at your focus: the nudge eases in over the windup
+  if (p.nudge > 0 && p.grounded && f <= p.mvStartup) {
+    const ease = (k: number) => { const u = Math.max(0, Math.min(1, k / p.mvStartup)); return u * u * (3 - 2 * u); };
+    p.x += ledgeRoom(p, p.facing * p.nudge * (ease(f) - ease(f - 1)));
   }
   // carried heavy: the lunge eases in from 2 frames before the hitbox to its last active frame
   if (p.lunge > 0 && p.grounded) {
@@ -996,17 +1041,47 @@ function resolveHits(s: GameState) {
     const mv = activeHit(att);
     if (!mv || mv.dmg === 0) continue;
     const box = hitboxRect(att, mv);
-    for (const vic of s.players) {
-      if (vic === att || vic.mode === 'dead' || vic.mode === 'out' || att.hitIds.includes(vic.id)) continue;
-      if (!overlap(box, hurtbox(vic))) continue;
+    const touching = s.players
+      .filter((vic) => vic !== att && vic.mode !== 'dead' && vic.mode !== 'out' && !att.hitIds.includes(vic.id) && overlap(box, hurtbox(vic)))
+      .sort((a, b) => focusDist(att, a) - focusDist(att, b));
+    // Lights hit one fighter, the closest in the arc (a fighter with i-frames doesn't stop the swing).
+    // Heavies and specials still hit everyone they touch.
+    const single = mv.tier === 1;
+    for (const vic of touching) {
+      if (single && att.struck) break;
       const dir = mv.centred ? (vic.x >= att.x ? 1 : -1) : att.facing;
       pending.push({ att, vic, mv, dir });
+      if (single && vic.invuln <= 0) att.struck = true;
     }
   }
   for (const h of pending) {
     h.att.hitIds.push(h.vic.id);
     applyHit(s, h.att, h.vic, h.mv, h.dir, h.att.id);
   }
+}
+
+const focusDist = (a: Player, b: Player) => Math.abs(b.x - a.x) + Math.abs(b.y - a.y) * 0.5;
+
+/** p's focus, if still valid: recent contact, alive, not too far. Used by the renderer for the focus ring. */
+export function liveFocus(s: GameState, p: Player): Player | null {
+  if (p.focus < 0 || p.focusAge > FOCUS_FRAMES) return null;
+  const f = s.players.find((q) => q.id === p.focus);
+  if (!f || f.mode === 'dead' || f.mode === 'out' || Math.abs(f.x - p.x) > FOCUS_DROP) return null;
+  return f;
+}
+
+function setFocus(p: Player, target: Player) {
+  p.focus = target.id;
+  p.focusAge = 0;
+}
+
+/** Turn p to face their focus for a new swing, unless a held direction points away from them. */
+function aimAtFocus(s: GameState, p: Player, d: number) {
+  const f = liveFocus(s, p);
+  if (!f || Math.abs(f.y - p.y) > PLAYER_H || Math.abs(f.x - p.x) > FOCUS_RANGE || f.x === p.x) return;
+  const toward = f.x > p.x ? 1 : -1;
+  if (d !== 0 && d !== toward) return;
+  p.facing = toward;
 }
 
 /** Returns what happened so callers (thrown weapons) can react. */
@@ -1035,6 +1110,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
       if (att.arch === 'duelist') att.moveHit = true; // Duelist can cancel on block
     }
     vic.hitstop = 3;
+    if (att) setFocus(att, vic);
     if (vic.shieldHp <= 0) shieldBreak(s, vic);
     else {
       setMode(vic, 'shieldstun', Math.floor(mv.dmg * 0.7) + 3);
@@ -1077,8 +1153,20 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     lx = nx;
     ly = ny;
   }
-  vic.vx = lx * kb;
-  vic.vy = -ly * kb;
+  // Combo links push only a little and keep a grounded target on the ground; the attacker slides after them.
+  const sticky = !!att && att.grounded && vic.grounded && STICKY_MOVES.has(mv.name.replace('sword_', ''));
+  if (sticky) {
+    vic.vx = lx * kb * COMBO_KB;
+    vic.vy = 0;
+    const drift = Math.abs(vic.vx) * GROUND_HITSTUN_SLIDE;
+    const px = Math.max(0, Math.min(STICK_MAX, Math.abs(vic.x - att!.x) + drift - STICK_GAP));
+    att!.stickPx = dir * px;
+    att!.stickStep = px / STICK_FRAMES;
+  } else {
+    vic.vx = lx * kb;
+    vic.vy = -ly * kb;
+  }
+  if (att) setFocus(att, vic);
   if (vic.grounded && vic.vy < 0) vic.grounded = false;
   // Duelist string moves hold the target for at least the rig's stun, so strings combo at low damage.
   const minStun = att && att.arch === 'duelist' ? duelistNode(mv.name)?.stun ?? 0 : 0;
@@ -1148,6 +1236,7 @@ function addGuardPip(s: GameState, p: Player, by: Player) {
 function parry(s: GameState, vic: Player, att: Player | null, x: number, y: number, perfect: boolean) {
   s.events.push({ k: 'parry', a: att ? att.id : -1, v: vic.id, x, y, perfect });
   if (att) addGuardPip(s, att, vic);
+  if (att) setFocus(vic, att); // you're in a duel with whoever you parried
   vic.flash = perfect ? 10 : 6;
   vic.invuln = Math.max(vic.invuln, 4);
   vic.shieldContact = true;

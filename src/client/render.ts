@@ -3,7 +3,7 @@
 // chassis, one neon trim colour, and bright white reserved for live hitboxes.
 // Swapping in real rigs later only means replacing drawFighter().
 import Phaser from 'phaser';
-import { activeHit, hitboxRect, GameEvent, GameState, Player, GUARD_PIPS } from '../shared/sim';
+import { activeHit, hitboxRect, liveFocus, GameEvent, GameState, Player, GUARD_PIPS, FOCUS_RANGE, FOCUS_FRAMES } from '../shared/sim';
 import { moveByName } from '../shared/moves';
 import { STAGE, VIEW_H, VIEW_W, PLAYER_H } from '../shared/stage';
 import { DuelistViews } from './duelistView';
@@ -172,6 +172,10 @@ export class ArenaScene extends Phaser.Scene {
       if (s.leader === p.id) drawLeaderGround(g, p, trim, s.frame);
       tags.push({ l: label, x: Math.max(40, Math.min(VIEW_W - 40, p.x)), y: Math.max(TAG_H + 2, p.y - PLAYER_H - 24), p });
     }
+    // Your focus (combo assist): a thin ring in your trim under whoever you last hit. Only you see yours.
+    const me = s.players.find((p) => p.id === this.myId);
+    const foe = me && me.mode !== 'dead' && me.mode !== 'out' ? liveFocus(s, me) : null;
+    if (me && foe) drawFocusRing(g, foe, TRIMS[me.trim % TRIMS.length], Math.abs(foe.x - me.x) <= FOCUS_RANGE, Math.min(1, (FOCUS_FRAMES - me.focusAge) / 30));
     // Name tags never overlap: in a pile-up, later tags step up above earlier ones (your own tag stays lowest,
     // nearest your fighter). A thin tick links a raised tag back to its fighter.
     tags.sort((a, b) => (a.p.id === this.myId ? -1 : b.p.id === this.myId ? 1 : a.y - b.y || a.x - b.x));
@@ -508,6 +512,21 @@ const TAG_H = 20;
 function drawLeaderGround(g: Phaser.GameObjects.Graphics, p: Player, trim: number, frame: number) {
   const pulse = 0.5 + 0.5 * Math.sin((frame / 60) * Math.PI * 2);
   g.lineStyle(2, trim, 0.45 + 0.35 * pulse).strokeEllipse(p.x, p.y + 1, 58, 12);
+}
+
+/** Focus ring: thin and steady in the local player's trim (the leader ring pulses, wider, in the leader's own trim).
+ *  Solid while your next swing would turn to them, dashed when they're out of range. */
+function drawFocusRing(g: Phaser.GameObjects.Graphics, p: Player, trim: number, inRange: boolean, alpha: number) {
+  g.lineStyle(2, trim, 0.9 * alpha);
+  if (inRange) {
+    g.strokeEllipse(p.x, p.y + 1, 46, 10);
+    return;
+  }
+  const n = 16;
+  for (let i = 0; i < n; i += 2) {
+    const a0 = (i / n) * Math.PI * 2, a1 = ((i + 1) / n) * Math.PI * 2;
+    g.lineBetween(p.x + Math.cos(a0) * 23, p.y + 1 + Math.sin(a0) * 5, p.x + Math.cos(a1) * 23, p.y + 1 + Math.sin(a1) * 5);
+  }
 }
 
 /** Leader mark, part 2: three chevrons above the name tag, in the leader's trim. */
