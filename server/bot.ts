@@ -1,8 +1,7 @@
 // A simple practice bot. It is not meant to be good, only to give you something
 // to hit when testing alone. It sees the same state as players and outputs a button mask.
 import { B } from '../src/shared/input';
-import type { GameState, Player } from '../src/shared/sim';
-import { STAGE } from '../src/shared/stage';
+import { stageOf, type GameState, type Player } from '../src/shared/sim';
 
 export interface BotBrain {
   last: number;
@@ -12,7 +11,8 @@ export interface BotBrain {
 export function botInput(s: GameState, me: Player, brain: BotBrain): number {
   if (me.mode === 'dead' || me.mode === 'out') return 0;
   let b = 0;
-  const main = STAGE.platforms[0];
+  const stage = stageOf(s);
+  const main = stage.platforms[0];
   const offstage = me.x < main.x1 - 10 || me.x > main.x2 + 10 || (me.y > main.y + 5 && !me.grounded);
   const tap = (bit: number) => {
     // Buttons only register on press, so alternate frames.
@@ -20,7 +20,7 @@ export function botInput(s: GameState, me: Player, brain: BotBrain): number {
   };
 
   if (offstage) {
-    b |= me.x < 800 ? B.RIGHT : B.LEFT;
+    b |= me.x < stage.centerX ? B.RIGHT : B.LEFT;
     if (me.vy > 0) {
       if (me.jumps > 0) tap(B.JUMP);
       else if (!me.usedUpSpecial && me.y > main.y - 40) {
