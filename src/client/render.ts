@@ -618,21 +618,35 @@ function drawOverlays(g: Phaser.GameObjects.Graphics, p: Player, trim: number, s
 
   if (p.flash > 0) g.lineStyle(3, WHITE, p.flash / 10).strokeCircle(p.x, p.y - PLAYER_H / 2, 44);
 
-  // Tapped parry: a white arc on the side it covers, while the window is live.
-  if (p.mode === 'parry') {
-    const a0 = p.facing === 1 ? -Math.PI / 2 : Math.PI / 2;
-    g.lineStyle(3, WHITE, 0.9).beginPath().arc(p.x, p.y - PLAYER_H / 2, 34, a0, a0 + Math.PI, false).strokePath();
-  }
+  // Tapped parry: a white ring all round (parry works from every side), while the window is live.
+  if (p.mode === 'parry') g.lineStyle(3, WHITE, 0.9).strokeCircle(p.x, p.y - PLAYER_H / 2, 34);
 
-  // Shield dome: only the side the fighter faces is guarded, so it's a half-dome that shrinks as it
-  // drains. Only once L is clearly held (a tap never flashes it).
-  if ((p.mode === 'shield' && p.timer >= 4) || p.mode === 'shieldstun') {
-    const r = 22 + 26 * (p.shieldHp / 100);
-    const a0 = p.facing === 1 ? -Math.PI / 2 : Math.PI / 2;
-    const cy = p.y - PLAYER_H / 2;
-    g.fillStyle(trim, 0.18).slice(p.x, cy, r, a0, a0 + Math.PI, false).fillPath();
-    g.lineStyle(2, trim, 0.9).beginPath().arc(p.x, cy, r, a0, a0 + Math.PI, false).strokePath();
+  // Shield: a full hard-light ring (block works from every side) that shrinks as it drains. Only once L is
+  // clearly held (a tap never flashes it).
+  if ((p.mode === 'shield' && p.timer >= 4) || p.mode === 'shieldstun') drawShieldRing(g, p, trim);
+}
+
+const SHIELD_R_MIN = 22; // px, ring radius on an empty shield
+const SHIELD_R_GROW = 26; // px added at full shield
+const SHIELD_PLATES = 6; // hard-light plates around the ring
+const SHIELD_GAP = 0.12; // rad, seam between plates
+
+/**
+ * Full guard ring: six trim plates with dark seams and a faint fill. The half facing forward is drawn
+ * heavier, because a block from behind costs more meter. Static geometry, no motion besides the drain.
+ */
+function drawShieldRing(g: Phaser.GameObjects.Graphics, p: Player, trim: number) {
+  const r = SHIELD_R_MIN + SHIELD_R_GROW * (p.shieldHp / 100);
+  const cy = p.y - PLAYER_H / 2;
+  g.fillStyle(trim, 0.12).fillCircle(p.x, cy, r);
+  const step = (Math.PI * 2) / SHIELD_PLATES;
+  for (let i = 0; i < SHIELD_PLATES; i++) {
+    const a0 = i * step - Math.PI / 2 + SHIELD_GAP / 2; // plates start at the top, so seams sit top and bottom
+    const mid = a0 + (step - SHIELD_GAP) / 2;
+    const front = Math.cos(mid) * p.facing > 0;
+    g.lineStyle(front ? 3 : 1.6, trim, front ? 0.95 : 0.6).beginPath().arc(p.x, cy, r, a0, a0 + step - SHIELD_GAP, false).strokePath();
   }
+  g.lineStyle(1, trim, 0.3).strokeCircle(p.x, cy, r - 5);
 }
 
 // ---------------------------------------------------------------- guard meter
