@@ -1,4 +1,4 @@
-// Beginner Training: nine short drills played as a local solo match against scripted bots.
+// Beginner Training: twelve short drills and a spar, played as a local solo match against scripted bots.
 //
 // Nothing here touches the network. The client runs the real sim (createMatch + step) at 60 Hz with
 // your keyboard mask, this file supplies the bots' masks, turns the sim's events and state changes into
@@ -14,8 +14,8 @@ import { emptyLoadout } from './progression';
 import { botInput, BotBrain } from '../../server/bot';
 
 export const ME = 1;
-export const CYAN = -1;
-export const AMBER = -2;
+export const CYAN = 2;
+export const AMBER = 3;
 const MAIN = STAGE.platforms[0];
 
 export const TRAINING_CONFIG: GameConfig = {
@@ -35,7 +35,11 @@ export const GATES = [MAIN.x1 + 150, MAIN.x2 - 150];
 export const LOW_PLATFORMS = STAGE.platforms.filter((p) => p.soft && p.y > 400);
 
 export interface GoalDef { id: string; text: string; need?: number; after?: string }
-export interface BotSpec { id: number; x: number; mode: 'stand' | 'attack' | 'spar'; btn?: 'light' | 'heavy'; every?: number; gap?: number }
+/**
+ * stand: a dummy. attack: walks in and swings `btn` every `every` frames. guard: holds L facing you.
+ * leap: jumps at you and throws the Leaping slash (air heavy). spar: the online bot brain.
+ */
+export interface BotSpec { id: number; x: number; mode: 'stand' | 'attack' | 'guard' | 'leap' | 'spar'; btn?: 'light' | 'heavy'; every?: number; gap?: number }
 /** A demo step: wait (frames, or until your current move's combo window opens), then hold buttons. */
 export interface DemoStep { wait: number | 'chain'; btn: number; hold?: number }
 
@@ -48,6 +52,8 @@ export type Signal =
   | { k: 'block'; a: number }
   | { k: 'parry'; a: number; perfect: boolean }
   | { k: 'guardbreak'; v: number }
+  /** Your own guard broke: the guard meter filled, or the shield ran dry. */
+  | { k: 'guardbroken' }
   | { k: 'mash' };
 
 export interface DrillDef {
@@ -72,6 +78,15 @@ export interface DrillDef {
 }
 
 const L = B.LIGHT, H = B.HEAVY, SH = B.SHIELD;
+/** A block counts as answered if you hit the attacker back within this many frames (1 s) of it. */
+const PUNISH_FRAMES = 60;
+/** The leaping bot jumps when it's this close (px, feet to feet)... */
+const LEAP_RANGE = 120;
+/** ...and presses heavy this many frames into the jump. */
+const LEAP_PRESS = 9;
+/** A guarding bot raises its shield when you're this close (px). */
+const GUARD_RANGE = 240;
+const isAirMove = (move: string) => move.startsWith('air') || move.includes('Air');
 
 export const DRILLS: DrillDef[] = [
   {
@@ -198,7 +213,7 @@ export const DRILLS: DrillDef[] = [
   },
   {
     id: 'block', chapter: 'Defend', title: 'Block', keys: ['L'],
-    why: 'Holding L blocks hits from the side you face (A/D turns it), but you can’t attack while you hold it. Let go to punish.',
+    why: 'Holding L blocks hits from any side, but a block from behind costs more guard, so face the threat (A/D). You can’t attack while you hold it. Let go to punish.',
     me: 700, bots: [{ id: CYAN, x: 800, mode: 'attack', btn: 'light', every: 90, gap: 62 }],
     goals: [
       { id: 'block', text: 'Hold L and block {Cyan}’s lights', need: 3 },
@@ -221,7 +236,7 @@ export const DRILLS: DrillDef[] = [
   {
     id: 'parry', chapter: 'Defend', title: 'Parry and riposte', keys: ['L', 'J'],
     why: 'A parry staggers the attacker and opens a riposte. Mashing L leaves you wide open.',
-    hint: 'Tap L as the ring closes and turns white',
+    hint: 'Tap L when the ring turns white and the blade glints',
     ring: true,
     me: 700, bots: [{ id: CYAN, x: 800, mode: 'attack', btn: 'heavy', every: 125, gap: 62 }],
     goals: [
@@ -255,6 +270,51 @@ export const DRILLS: DrillDef[] = [
     },
   },
   {
+    id: 'turtle', chapter: 'Defend', title: 'Don’t turtle', keys: ['L', 'J'],
+    why: 'A blocked swing recovers late, so the blocker moves first. But every block wears your guard down, and hold it too long and it breaks.',
+    me: 700, bots: [{ id: CYAN, x: 800, mode: 'attack', btn: 'heavy', every: 60, gap: 62 }],
+    goals: [
+      { id: 'punish', text: 'Block {Cyan}, then let go of L, step in and hit back at once: you’re free first', need: 2 },
+      { id: 'turtle', text: 'Now just hold L and keep blocking until your own guard breaks', after: 'punish' },
+    ],
+    on(run, s) {
+      if (s.k === 'block' && s.a === CYAN) run.flags.blockAt = run.frames;
+      if (s.k === 'hit' && s.v === CYAN && run.frames - ((run.flags.blockAt as number) || -999) <= PUNISH_FRAMES) run.bump('punish');
+      if (s.k === 'guardbroken' && run.done('punish')) {
+        run.bump('turtle');
+        run.toast('Broken by your own blocks. Mix in parries and let go of L', true);
+      }
+      if (s.k === 'gotHit' && !run.done('punish')) run.toast('Hold L until the blade lands, then let go and hit');
+    },
+  },
+  {
+    id: 'overhead', chapter: 'Fight', title: 'Overheads', keys: ['W', 'J', 'K', 'L'],
+    why: 'Air attacks come down over a block. The air light hits through it; the air heavy, the Leaping slash, breaks it. Both can still be parried.',
+    hint: 'Jump from just outside sword reach, then swing',
+    ring: true,
+    me: 680, bots: [{ id: CYAN, x: 800, mode: 'guard' }],
+    goals: [
+      { id: 'air', text: 'Jump at {Cyan} and hit their block with an air light (W, then J)', need: 2 },
+      { id: 'leap', text: 'Break {Cyan}’s block with an air heavy (W, then K)', after: 'air' },
+      { id: 'parry', text: '{Cyan} leaps at you now: parry the Leaping slash (tap L)', after: 'leap' },
+    ],
+    update(run) {
+      if (run.done('leap') && !run.flags.leaping) {
+        run.flags.leaping = true;
+        run.bots.get(CYAN)!.spec.mode = 'leap';
+        run.bots.get(CYAN)!.cool = 70;
+        run.toast('Your turn to defend: {Cyan} leaps in');
+      }
+    },
+    on(run, s) {
+      if (s.k === 'hit' && s.v === CYAN && s.btn === 'L' && isAirMove(s.move)) run.bump('air');
+      if (s.k === 'guardbreak' && s.v === CYAN) { run.bump('leap'); run.toast('Guard broken!', true); }
+      if (s.k === 'parry' && s.a === CYAN) run.bump('parry');
+      if (s.k === 'gotHit' && run.flags.leaping) run.toast('Watch the hop: tap L as the ring turns white');
+    },
+    demo: [{ wait: 0, btn: B.UP | B.RIGHT, hold: 6 }, { wait: 8, btn: L | B.RIGHT, hold: 3 }],
+  },
+  {
     id: 'crowd', chapter: 'Crowd', title: 'Focus and cleave', keys: ['J', 'K', 'A', 'D'],
     why: 'Lights hit one fighter, so your combo stays clean. Heavies hit everyone they touch.',
     me: 800, bots: [{ id: CYAN, x: 940, mode: 'stand' }, { id: AMBER, x: 660, mode: 'stand' }],
@@ -285,6 +345,30 @@ export const DRILLS: DrillDef[] = [
         run.flags.lineUpAt = run.state.frame + 40;
       }
       if (s.btn === 'H' && run.swingVictims.size >= 2) run.bump('cleave');
+    },
+  },
+  {
+    id: 'switch', chapter: 'Crowd', title: 'Switch targets', keys: ['A', 'D', 'J'],
+    why: 'Your swings turn to your focus. A quick tap of A or D toward someone else moves the focus to them, even mid-string.',
+    me: 800, bots: [{ id: CYAN, x: 860, mode: 'stand' }, { id: AMBER, x: 740, mode: 'stand' }],
+    goals: [
+      { id: 'focus', text: 'Hit {Cyan} with a light (J) to focus them' },
+      { id: 'tap', text: 'Tap A/D toward {Amber}: the ring jumps to them', after: 'focus' },
+      { id: 'hit', text: 'Now hit {Amber}', after: 'tap' },
+      { id: 'mid', text: 'In one string: hit one, tap toward the other, hit them', after: 'hit' },
+    ],
+    update(run) {
+      const f = run.me.focus;
+      const hitAmber = run.state.events.some((e) => e.k === 'hit' && e.a === ME && e.v === AMBER);
+      if (f === AMBER && run.flags.focus === CYAN && !hitAmber) run.bump('tap');
+      run.flags.focus = f;
+    },
+    on(run, s) {
+      if (s.k !== 'hit') return;
+      if (s.v === CYAN) run.bump('focus');
+      if (s.v === AMBER && run.done('tap')) run.bump('hit');
+      if (s.chained && s.stringLen >= 2 && run.flags.lastV !== s.v) run.bump('mid');
+      run.flags.lastV = s.v;
     },
   },
   {
@@ -323,7 +407,8 @@ function routesTo(prev: string, next: string) {
   return [r.light, r.heavy].some((x) => x === n || (x === 'finisher' && n.startsWith('finisher')));
 }
 
-interface BotState { spec: BotSpec; home: number; cool: number; idle: number; last: number; brain: BotBrain }
+/** air: frames since a leaping bot left the ground (0 = grounded). */
+interface BotState { spec: BotSpec; home: number; cool: number; idle: number; last: number; air: number; brain: BotBrain }
 
 export class TrainingRun {
   readonly drill: DrillDef;
@@ -369,7 +454,7 @@ export class TrainingRun {
     this.place(this.me, this.drill.me);
     for (const b of this.drill.bots) {
       this.place(this.player(b.id), b.x);
-      this.bots.set(b.id, { spec: { ...b }, home: b.x, cool: 60, idle: 0, last: 0, brain: { last: 0, cooldown: 0 } });
+      this.bots.set(b.id, { spec: { ...b }, home: b.x, cool: 60, idle: 0, last: 0, air: 0, brain: { last: 0, cooldown: 0 } });
     }
     this.prev = this.snap(this.me);
   }
@@ -433,14 +518,22 @@ export class TrainingRun {
   private botMask(b: BotState, p: Player): number {
     if (p.mode === 'dead' || p.mode === 'out') return 0;
     if (b.spec.mode === 'spar') return botInput(this.state, p, b.brain);
-    let m = 0;
     const me = this.me;
+    const toward = me.x > p.x ? B.RIGHT : B.LEFT;
+    if (b.spec.mode === 'guard') {
+      // a guard only goes up on a fresh press, so let go for a frame after a hit or a break
+      // and only guard while you're close, because a held shield drains
+      const close = Math.abs(me.x - p.x) < GUARD_RANGE;
+      b.last = !close || (p.mode === 'idle' && b.last & SH) ? 0 : SH | (p.facing !== (me.x > p.x ? 1 : -1) ? toward : 0);
+      return b.last;
+    }
     b.cool--;
+    if (b.spec.mode === 'leap') return this.leapMask(b, p, toward);
+    let m = 0;
     if (p.mode !== 'idle') { b.idle = 0; b.last = 0; return 0; }
     b.idle++;
     const tap = (bit: number) => { if (!(b.last & bit)) m |= bit; };
     const dx = me.x - p.x;
-    const toward = dx > 0 ? B.RIGHT : B.LEFT;
     const meBusy = me.mode === 'hitstun' || me.mode === 'dead' || me.invuln > 0;
     if (b.spec.mode === 'stand' || meBusy || Math.abs(me.y - p.y) > 40) {
       if (meBusy) b.cool = Math.max(b.cool, 40); // breathing room after you get hit or parry
@@ -453,6 +546,21 @@ export class TrainingRun {
     }
     b.last = m;
     return m;
+  }
+
+  /** Walk in, jump at you, and throw the Leaping slash near the top of the jump. */
+  private leapMask(b: BotState, p: Player, toward: number): number {
+    if (b.air > 0) {
+      if (p.mode === 'jumpsquat') return 0;
+      if (p.grounded && b.air > 1) { b.air = 0; return 0; }
+      return ++b.air === LEAP_PRESS ? H : 0;
+    }
+    if (p.mode !== 'idle' || this.me.mode === 'hitstun' || this.me.invuln > 0) return 0;
+    if (Math.abs(this.me.x - p.x) > LEAP_RANGE) return toward;
+    if (b.cool > 0) return 0;
+    b.cool = b.spec.every ?? 110;
+    b.air = 1;
+    return B.JUMP;
   }
 
   private snap(p: Player) {
@@ -513,6 +621,7 @@ export class TrainingRun {
       if (e.k === 'block' && e.v === ME) sig.push({ k: 'block', a: e.a });
       if (e.k === 'parry' && e.v === ME) sig.push({ k: 'parry', a: e.a, perfect: e.perfect });
       if (e.k === 'guardbreak' && e.a === ME) sig.push({ k: 'guardbreak', v: e.v });
+      if ((e.k === 'guardbreak' || e.k === 'shieldbreak') && e.v === ME) sig.push({ k: 'guardbroken' });
       if (e.k === 'mash' && e.v === ME) sig.push({ k: 'mash' });
     }
     if (me.mode === 'idle' && pv.mode === 'attack') this.lastHitMove = this.stringLen >= 1 ? this.lastHitMove : '';
