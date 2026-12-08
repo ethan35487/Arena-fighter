@@ -29,6 +29,9 @@ h2 { margin: 0 0 12px; }
 .field input { display: block; width: 100%; margin-top: 6px; text-transform: none; letter-spacing: 0; font-size: 16px; }
 input, select { background: #070a12; border: 1px solid var(--edge); border-radius: 6px; padding: 9px 11px; outline: none; }
 input:focus, select:focus { border-color: var(--neon); }
+/* One drawn chevron for every dropdown: the native arrow sits at a different gap in each browser. */
+select { appearance: none; padding-right: 30px; cursor: pointer; background: #070a12 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%237c89a8' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 11px center; }
+select:disabled { cursor: default; }
 button { background: #141b2e; border: 1px solid var(--edge); border-radius: 6px; padding: 9px 16px; cursor: pointer; }
 button:hover { border-color: var(--neon); }
 button.primary { background: linear-gradient(180deg, #00c8e0, #0090b0); border-color: #00f0ff; color: #001018; font-weight: 700; }
@@ -72,7 +75,7 @@ button.link { background: none; border: none; color: var(--neon); padding: 4px 0
   #lobby .arch { padding: 7px 10px; }
   #lobby .loadout-btn, #lobby .row button { padding: 7px 14px; }
   #lobby .rules { gap: 6px; }
-  #lobby .rules select { padding: 5px 9px; }
+  #lobby .rules select { padding-top: 5px; padding-bottom: 5px; }
   #lobby .panel > .row { margin-top: 12px; }
 }
 /* Narrow windows stack the columns and the whole screen scrolls instead. */
@@ -90,6 +93,7 @@ button.link { background: none; border: none; color: var(--neon); padding: 4px 0
 .players .tag { margin-left: auto; color: var(--muted); font-size: 12px; }
 .rules { display: grid; gap: 8px; }
 .rules label { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.rules select { width: 128px; }
 .rules select:disabled { opacity: .6; }
 
 #game-screen { padding: 0; background: #000; }
