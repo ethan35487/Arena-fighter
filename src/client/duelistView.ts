@@ -127,13 +127,13 @@ function clipForMove(name: string): string {
       return 'l2h';
     case 'sideSpecial':
       return 'dashLight';
+    case 'airHeavy': // Leaping slash (overhead)
+    case 'upAirHeavy':
     case 'downAirHeavy':
       return 'jumpHeavy';
-    case 'airLight':
+    case 'airLight': // Air slash (overhead)
     case 'upAirLight':
     case 'downAirLight':
-    case 'airHeavy':
-    case 'upAirHeavy':
       return 'jumpLight';
   }
   const mv = moveByName(name);
@@ -295,6 +295,14 @@ class DuelistView {
       default: // idle, air, jumpsquat, landing
         if (this.deflectFrames > 0) {
           if (!frozen) this.deflectFrames--;
+        } else if (p.mode === 'landing' && (rp.clip === 'plungeLand' || (entered && rp.clip === 'jumpHeavy'))) {
+          // Leaping slash touchdown: the slash landing, time-warped over the sim's landing (short after a hit, long after a whiff)
+          if (rp.clip !== 'plungeLand') {
+            this.play('plungeLand');
+            this.reactTotal = Math.max(1, p.timer + 1);
+          }
+          const t = ((this.reactTotal - p.timer) / this.reactTotal) * DUELIST_CLIPS.plungeLand.duration;
+          clipDt = Math.max(0, t - rp.time);
         } else if (rp.clip === 'parry' && p.mode === 'landing' && rp.time < DUELIST_CLIPS.parry.duration) {
           // a tapped parry that found nothing: let the off-balance whiff pose finish
         } else if (rp.clip !== 'move') rp.play('move');
