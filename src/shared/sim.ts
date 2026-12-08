@@ -4,7 +4,7 @@
 
 import { B } from './input';
 import { DEFAULT_CONFIG, FEATURES, GameConfig } from './config';
-import { STAGE, PLAYER_H, PLAYER_HW, Platform } from './stage';
+import { STAGES, StageId, stageFor, PLAYER_H, PLAYER_HW, Platform, Stage } from './stage';
 import { Dir, Move, Tier, moveByName, pickMove, SPECIAL_HITS } from './moves';
 import { duelistNode } from './duelistTree';
 import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
@@ -157,6 +157,8 @@ export interface GameState {
   itemSpawnTimer: number;
   itemSpawnIdx: number;
   suddenDeath: boolean;
+  /** Which stage this match is on (picked from the player count when it starts). */
+  stage: StageId;
   blast: { l: number; r: number; t: number; b: number };
   leader: number;
   config: GameConfig;
@@ -254,15 +256,16 @@ const SWORD_THROW_SPEED = 20;
 
 export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_CONFIG): GameState {
   const n = setups.length;
-  const main = STAGE.platforms[0];
+  const stage = stageFor(n);
+  const main = stage.platforms[0];
   const trims = trimSlots(setups.map((s) => s.loadout?.cosmetics?.trim));
   const players = setups.map((s, i): Player => {
     const perks = sanitizePerks(s.loadout?.perks ?? [], s.arch);
     const shield = SHIELD_MAX * perkMods(perks, s.arch).shieldMul;
-    const x = n === 1 ? 800 : main.x1 + 100 + (i * (main.x2 - main.x1 - 200)) / (n - 1);
+    const x = n === 1 ? stage.centerX : main.x1 + 100 + (i * (main.x2 - main.x1 - 200)) / (n - 1);
     return {
       id: s.id, slot: i, trim: trims[i], name: s.name, arch: s.arch, bot: !!s.bot, tapJump: s.tapJump !== false,
-      x, y: main.y, vx: 0, vy: 0, facing: x < 800 ? 1 : -1,
+      x, y: main.y, vx: 0, vy: 0, facing: x < stage.centerX ? 1 : -1,
       grounded: true, dropTimer: 0, downHeld: 0, jumps: 1, airDashes: airDashesFor(s.arch),
       usedUpSpecial: false, usedSideSpecial: false, fastFall: false,
       mode: 'idle', timer: 0, jumpFromUp: false, pendingAirJump: 0,
@@ -281,7 +284,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
   return {
     frame: 0, phase: 'playing', winner: -1, players, items: [], nextItemId: 1,
     itemSpawnTimer: 120, itemSpawnIdx: 0, suddenDeath: false,
-    blast: { ...STAGE.blast }, leader: -1, config: { ...config }, events: [],
+    stage: stage.id, blast: { ...stage.blast }, leader: -1, config: { ...config }, events: [],
   };
 }
 
@@ -330,7 +333,7 @@ export function step(s: GameState, inputs: Record<number, number>): void {
       p.hitstop--;
       continue;
     }
-    tickTimers(p);
+    tickTimers(s, p);
     updatePlayer(s, p);
   }
 
@@ -340,12 +343,12 @@ export function step(s: GameState, inputs: Record<number, number>): void {
   updateMatch(s);
 }
 
-function tickTimers(p: Player) {
+function tickTimers(s: GameState, p: Player) {
   p.focusAge++;
   if (p.stickPx !== 0) {
     const step = Math.sign(p.stickPx) * Math.min(Math.abs(p.stickPx), p.stickStep);
     p.stickPx -= step;
-    if (p.grounded) p.x += ledgeRoom(p, step);
+    if (p.grounded) p.x += ledgeRoom(s, p, step);
   }
   if (p.invuln > 0 && --p.invuln === 0) p.respawnInvuln = false;
   if (p.dashCd > 0) p.dashCd--;
@@ -579,7 +582,7 @@ function actionable(s: GameState, p: Player) {
     const crouch = held(p, B.DOWN);
     if (crouch) {
       p.downHeld++;
-      const plat = platformUnder(p);
+      const plat = platformUnder(s, p);
       if (plat && plat.soft && p.downHeld >= 4) {
         p.dropTimer = 12;
         p.grounded = false;
@@ -757,8 +760,8 @@ function startMove(s: GameState, p: Player, mv: Move) {
 }
 
 /** How far (px, signed) a grounded player can move by dx without their feet leaving the platform they stand on. */
-function ledgeRoom(p: Player, dx: number) {
-  const pl = STAGE.platforms.find((q) => Math.abs(p.y - q.y) < 0.5 && p.x >= q.x1 && p.x <= q.x2);
+function ledgeRoom(s: GameState, p: Player, dx: number) {
+  const pl = stageOf(s).platforms.find((q) => Math.abs(p.y - q.y) < 0.5 && p.x >= q.x1 && p.x <= q.x2);
   if (!pl) return dx;
   return Math.max(pl.x1 - p.x, Math.min(pl.x2 - p.x, dx));
 }
@@ -880,7 +883,7 @@ function updateAttack(s: GameState, p: Player) {
       // light on the move: A/D drives the body up to 70% of run speed, no plant
       if (d) p.vx += (d * LIGHT_MOVE * RUN_SPEED - p.vx) * RUN_ACCEL;
       else p.vx *= RUN_STOP;
-      const room = ledgeRoom(p, p.vx);
+      const room = ledgeRoom(s, p, p.vx);
       if (Math.abs(room) < Math.abs(p.vx)) p.vx = room; // a swing never carries you off a ledge
     } else if (p.lunge > 0 && f < p.mvStartup) {
       p.vx *= HEAVY_GLIDE; // carried heavy: glide through the windup instead of a dead stop
@@ -895,7 +898,7 @@ function updateAttack(s: GameState, p: Player) {
   // swing at your focus: the nudge eases in over the windup
   if (p.nudge > 0 && p.grounded && f <= p.mvStartup) {
     const ease = (k: number) => { const u = Math.max(0, Math.min(1, k / p.mvStartup)); return u * u * (3 - 2 * u); };
-    p.x += ledgeRoom(p, p.facing * p.nudge * (ease(f) - ease(f - 1)));
+    p.x += ledgeRoom(s, p, p.facing * p.nudge * (ease(f) - ease(f - 1)));
   }
   // carried heavy: the lunge eases in from 2 frames before the hitbox to its last active frame
   if (p.lunge > 0 && p.grounded) {
@@ -903,7 +906,7 @@ function updateAttack(s: GameState, p: Player) {
     const n = p.mvActive + 2;
     const ease = (k: number) => { const u = Math.max(0, Math.min(1, k / n)); return u * u * (3 - 2 * u); };
     const step = p.lunge * (ease(f - a) - ease(f - 1 - a));
-    if (step > 0) p.x += ledgeRoom(p, p.facing * step);
+    if (step > 0) p.x += ledgeRoom(s, p, p.facing * step);
   }
 
   const wasGrounded = p.grounded;
@@ -927,8 +930,13 @@ function shieldBreak(s: GameState, p: Player) {
 
 // ---------------------------------------------------------------- physics
 
-function platformUnder(p: Player): Platform | undefined {
-  return STAGE.platforms.find((pl) => p.x + PLAYER_HW > pl.x1 && p.x - PLAYER_HW < pl.x2 && Math.abs(p.y - pl.y) < 0.5);
+/** The stage a match is on. */
+export function stageOf(s: GameState): Stage {
+  return STAGES[s.stage] ?? STAGES.foundry;
+}
+
+function platformUnder(s: GameState, p: Player): Platform | undefined {
+  return stageOf(s).platforms.find((pl) => p.x + PLAYER_HW > pl.x1 && p.x - PLAYER_HW < pl.x2 && Math.abs(p.y - pl.y) < 0.5);
 }
 
 function integrate(s: GameState, p: Player, gravity = true, maxFall = MAX_FALL, gravityScale = 1) {
@@ -943,7 +951,7 @@ function integrate(s: GameState, p: Player, gravity = true, maxFall = MAX_FALL, 
   p.y += p.vy;
   const wasGrounded = p.grounded;
   p.grounded = false;
-  for (const pl of STAGE.platforms) {
+  for (const pl of stageOf(s).platforms) {
     if (p.x + PLAYER_HW <= pl.x1 || p.x - PLAYER_HW >= pl.x2) continue;
     const crossedTop = p.vy >= 0 && prevY <= pl.y + 0.01 && p.y >= pl.y;
     if (crossedTop && !(pl.soft && p.dropTimer > 0)) {
@@ -1296,7 +1304,8 @@ function updateItems(s: GameState) {
   const cap = Math.max(1, Math.floor(alive / 2));
   if (held + s.items.length < cap) {
     if (--s.itemSpawnTimer <= 0) {
-      const sp = STAGE.weaponSpawns[s.itemSpawnIdx++ % STAGE.weaponSpawns.length];
+      const spawns = stageOf(s).weaponSpawns;
+      const sp = spawns[s.itemSpawnIdx++ % spawns.length];
       s.items.push({ id: s.nextItemId++, kind: 'sword', x: sp.x, y: sp.y, vx: 0, vy: 0, grounded: false, thrownBy: -1, flyTimer: 0 });
       s.itemSpawnTimer = 360;
     }
@@ -1314,7 +1323,7 @@ function updateItems(s: GameState) {
     it.x += it.vx;
     it.y += it.vy;
     it.grounded = false;
-    for (const pl of STAGE.platforms) {
+    for (const pl of stageOf(s).platforms) {
       if (it.x < pl.x1 || it.x > pl.x2) continue;
       if (it.vy >= 0 && prevY <= pl.y && it.y >= pl.y) {
         it.y = pl.y;
@@ -1392,7 +1401,8 @@ function kill(s: GameState, p: Player) {
 }
 
 function respawn(s: GameState, p: Player) {
-  const sp = STAGE.respawn[(p.slot + s.frame) % STAGE.respawn.length];
+  const spots = stageOf(s).respawn;
+  const sp = spots[(p.slot + s.frame) % spots.length];
   p.x = sp.x;
   p.y = sp.y;
   p.vx = p.vy = 0;
@@ -1446,8 +1456,8 @@ function updateMatch(s: GameState) {
     }
     if (s.suddenDeath) {
       const t = Math.min(1, (s.frame - start) / Math.max(1, c.suddenDeathShrinkSeconds * 60));
-      const a = STAGE.blast;
-      const b = STAGE.blastMin;
+      const a = stageOf(s).blast;
+      const b = stageOf(s).blastMin;
       s.blast = { l: a.l + (b.l - a.l) * t, r: a.r + (b.r - a.r) * t, t: a.t + (b.t - a.t) * t, b: a.b + (b.b - a.b) * t };
     }
   }
