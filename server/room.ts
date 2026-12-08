@@ -1,3 +1,4 @@
+import { diff, KEYFRAME_EVERY } from '../src/shared/delta';
 import type { WebSocket } from 'ws';
 import { createMatch, forfeit, step, Arch, ARCHETYPES, GameEvent, GameState } from '../src/shared/sim';
 import { DEFAULT_CONFIG, GameConfig, sanitizeConfig } from '../src/shared/config';
@@ -23,6 +24,8 @@ export interface Member {
   lastBtn: number;
   ack: number;
   brain: BotBrain;
+  /** Got the last snapshot, so the next one can be a delta against it. */
+  synced?: boolean;
 }
 
 export class Room {
@@ -32,6 +35,9 @@ export class Room {
   config: GameConfig = { ...DEFAULT_CONFIG };
   state: GameState | null = null;
   private pendingEvents: GameEvent[] = [];
+  /** The last snapshot sent (as plain JSON), the base for the next delta; and snapshots sent this match. */
+  private lastSent: unknown = null;
+  private snapCount = 0;
   private nextBotId = -1;
 
   constructor(public code: string) {}
@@ -85,6 +91,9 @@ export class Room {
     }
     this.phase = 'playing';
     this.pendingEvents = [];
+    this.lastSent = null;
+    this.snapCount = 0;
+    for (const m of this.members) m.synced = false;
     this.broadcast({ t: 'start', state: this.state });
     this.broadcastLobby();
   }
@@ -131,11 +140,23 @@ export class Room {
     if (s.frame % SNAPSHOT_EVERY === 0 || s.phase === 'ended') {
       const ev = this.pendingEvents;
       this.pendingEvents = [];
-      // Serialise the shared parts once; only the input ack differs per player.
-      const shared = `,"ev":${JSON.stringify(ev)},"state":${JSON.stringify(s)}}`;
+      // Serialise the shared parts once; only the input ack differs per player. Players who got the previous
+      // snapshot get a delta against it; a keyframe every KEYFRAME_EVERY snapshots heals any drift.
+      const json = JSON.stringify(s);
+      const cur = JSON.parse(json);
+      const base = this.lastSent as { frame: number } | null;
+      const key = !base || this.snapCount % KEYFRAME_EVERY === 0 || s.phase === 'ended';
+      const evs = JSON.stringify(ev);
+      const full = `,"ev":${evs},"state":${json}}`;
+      const delta = key ? '' : `,"ev":${evs},"base":${base!.frame},"d":${JSON.stringify(diff(base, cur) ?? {})}}`;
       for (const m of this.members) {
-        if (m.ws && m.ws.readyState === 1) m.ws.send(`{"t":"snap","ack":${m.ack}${shared}`);
+        if (!m.ws) continue;
+        if (m.ws.readyState !== 1) { m.synced = false; continue; }
+        m.ws.send(`{"t":"snap","ack":${m.ack}${!key && m.synced ? delta : full}`);
+        m.synced = true;
       }
+      this.lastSent = cur;
+      this.snapCount++;
     }
   }
 

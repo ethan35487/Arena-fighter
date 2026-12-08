@@ -12,6 +12,8 @@ import type { RenderSmoother } from './smooth';
 
 /** Hard cap on live hit effects, so an 8-player pile-up can't snowball the draw cost. */
 const MAX_FX = 60;
+/** World px around the view inside which fighters and effects are still drawn (a long swing can reach in). */
+const CULL_PAD = 160;
 import { DuelistViews } from './duelistView';
 
 // Trim colours live in the shared cosmetics list; the sim gives each player a unique one (Player.trim).
@@ -69,6 +71,7 @@ export class ArenaScene extends Phaser.Scene {
 
   create() {
     this.bg = this.add.graphics();
+    this.bg.setDepth(-1);
     this.world = this.add.graphics();
     this.fxg = this.add.graphics().setDepth(10); // above the rigs (depth 5)
     this.duelists = new DuelistViews(this);
@@ -161,6 +164,25 @@ export class ArenaScene extends Phaser.Scene {
     }
   }
 
+  private backdrop: Phaser.GameObjects.RenderTexture | null = null;
+  /**
+   * The grid and horizon glow are hundreds of shapes that Phaser would re-tessellate every frame. Bake them once
+   * per stage into a half-resolution texture (they're dark and soft, so half res is invisible). Platforms stay
+   * live vector so their edges stay crisp: they're gameplay.
+   */
+  private bakeBackdrop(st: Stage) {
+    this.backdrop?.destroy();
+    const r = backdropRect(st);
+    const tmp = this.make.graphics({}, false);
+    drawBackdrop(tmp, st);
+    tmp.setScale(BACKDROP_RES);
+    const rt = this.add.renderTexture(r.x0, r.y0, Math.ceil((r.x1 - r.x0) * BACKDROP_RES), Math.ceil((r.y1 - r.y0) * BACKDROP_RES));
+    rt.setOrigin(0, 0).setScale(1 / BACKDROP_RES).setDepth(-2);
+    rt.draw(tmp, -r.x0 * BACKDROP_RES, -r.y0 * BACKDROP_RES);
+    tmp.destroy();
+    this.backdrop = rt;
+  }
+
   private shake(ms: number, k: number) {
     if (!this.lowFx) this.cameras.main.shake(ms, k);
   }
@@ -196,7 +218,8 @@ export class ArenaScene extends Phaser.Scene {
     const st = stageOf(s);
     if (this.bgStage !== st.id) {
       this.bg.clear();
-      drawBackground(this.bg, st);
+      this.bakeBackdrop(st);
+      drawPlatforms(this.bg, st);
       this.bgStage = st.id;
       this.camRig.reset(); // new stage: snap, don't sweep across from the old one
     }
@@ -221,9 +244,17 @@ export class ArenaScene extends Phaser.Scene {
         continue;
       }
       const trim = TRIMS[p.trim % TRIMS.length];
+      // culling: a fighter fully outside the view (with room for a long swing) only gets its edge arrow
+      const onScreen = p.x > view.x - CULL_PAD && p.x < view.right + CULL_PAD && p.y > view.y - CULL_PAD && p.y - PLAYER_H < view.bottom + CULL_PAD;
+      drawOffscreenArrow(this.fxg, p, trim, view, inv);
+      if (!onScreen) {
+        if (p.arch === 'duelist' && this.duelists.draw(p, s, trim, deltaMs / 1000)) this.duelists.cull(p.id);
+        else this.trail(p);
+        label.setVisible(false);
+        continue;
+      }
       if (p.arch === 'duelist' && this.duelists.draw(p, s, trim, deltaMs / 1000)) drawOverlays(this.fxg, p, trim, false);
       else drawFighter(g, p, trim, s.frame, this.trail(p));
-      drawOffscreenArrow(this.fxg, p, trim, view, inv);
       label.setDepth(20).setVisible(true).setScale(inv);
       label.setText((s.leader === p.id ? '♛ ' : '') + p.name);
       if (s.leader === p.id) drawLeaderGround(g, p, trim, s.frame);
@@ -263,7 +294,7 @@ export class ArenaScene extends Phaser.Scene {
 
     const ticks = Math.min(6, (deltaMs / 1000) * 60);
     this.fx = this.fx.filter((f) => (f.t += ticks) < f.life);
-    for (const f of this.fx) drawFx(this.fxg, f);
+    for (const f of this.fx) if (f.x > view.x - CULL_PAD && f.x < view.right + CULL_PAD && f.y > view.y - CULL_PAD && f.y < view.bottom + CULL_PAD) drawFx(this.fxg, f);
   }
 
   /** Frame the live fighters (always including you), easing towards the target every render frame. */
@@ -312,15 +343,18 @@ export class ArenaScene extends Phaser.Scene {
 
 // ---------------------------------------------------------------- stage
 
-function drawBackground(g: Phaser.GameObjects.Graphics, st: Stage) {
-  // cover everything the camera can show (the blast zones) plus a margin for screen shake
+const BACKDROP_RES = 0.5;
+
+/** Everything the camera can show (the blast zones) plus a margin for screen shake. */
+function backdropRect(st: Stage) {
   const b = st.blast;
-  const x0 = Math.floor((b.l - 200) / 50) * 50;
-  const y0 = Math.floor((b.t - 200) / 50) * 50;
-  const x1 = b.r + 200;
-  const y1 = b.b + 200;
+  return { x0: Math.floor((b.l - 200) / 50) * 50, y0: Math.floor((b.t - 200) / 50) * 50, x1: b.r + 200, y1: b.b + 200 };
+}
+
+function drawBackdrop(g: Phaser.GameObjects.Graphics, st: Stage) {
+  const { x0, y0, x1, y1 } = backdropRect(st);
   g.fillStyle(0x07080d, 1).fillRect(x0, y0, x1 - x0, y1 - y0);
-  g.lineStyle(1, 0x111a2e, 1);
+  g.lineStyle(1 / BACKDROP_RES, 0x111a2e, 1); // baked at half res: keep the grid 1 screen px wide
   for (let x = x0; x <= x1; x += 50) g.lineBetween(x, y0, x, y1);
   for (let y = y0; y <= y1; y += 50) g.lineBetween(x0, y, x1, y);
   // Horizon glow behind the stage, sized to the main deck.
@@ -329,6 +363,9 @@ function drawBackground(g: Phaser.GameObjects.Graphics, st: Stage) {
   for (let i = 0; i < 12; i++) {
     g.fillStyle(0x0b2a4a, 0.05).fillEllipse(st.centerX, deck.y, dw * 1.56 - i * dw * 0.094, 500 - i * 30);
   }
+}
+
+function drawPlatforms(g: Phaser.GameObjects.Graphics, st: Stage) {
   for (const pl of st.platforms) {
     if (pl.soft) {
       g.fillStyle(0x0c1220, 1).fillRect(pl.x1, pl.y, pl.x2 - pl.x1, 10);
