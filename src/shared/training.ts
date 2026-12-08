@@ -143,7 +143,7 @@ export const DRILLS: DrillDef[] = [
     goals: [
       { id: 'lll', text: 'Land a full 3-hit string: J J J' },
       { id: 'llh', text: 'End a string with a heavy: J J K' },
-      { id: 'run3', text: 'Run in and land J J J without stopping (hold A/D)', after: 'lll' },
+      { id: 'run3', text: 'Run at {Cyan} and land J J J straight off the run', after: 'lll' },
     ],
     on(run, s) {
       if (s.k === 'start' && !s.chained && (run.stringLen === 1 || run.stringLen === 2)) run.toast('Dropped: press the next button as soon as the blade connects');
@@ -451,7 +451,7 @@ export class TrainingRun {
       this.chained = pv.mode === 'attack' && !!pv.move && routesTo(pv.move, me.move);
       this.swing++;
       this.swingVictims = new Set();
-      this.lastStartRunning = me.grounded && Math.abs(pv.vx) > 4.5 && !this.chained;
+      this.lastStartRunning = me.grounded && Math.abs(pv.vx) > 3.5 && !this.chained;
       if (!this.chained && this.drill.on) this.drill.on(this, { k: 'start', btn: this.lastBtn, running: this.lastStartRunning, chained: false, swing: this.swing });
       if (!this.chained) { this.stringLen = 0; this.stringRunning = this.lastStartRunning; }
     }

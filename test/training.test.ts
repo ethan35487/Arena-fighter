@@ -157,7 +157,7 @@ test('combo drill: J J J, J J K, then J J J on the run', () => {
       return (run.done('llh') ? p.toward(cy) : 0) | p.tap(bit(seq[0]));
     }
     if (run.flags.backed && p.me.mode === 'attack' && !p.me.move) run.flags.backed = false;
-    return (run.done('llh') ? p.toward(cy) : 0) | p.chain(bit(seq[Math.min(2, run.stringLen)]));
+    return p.chain(bit(seq[Math.min(2, run.stringLen)])); // let go of the direction once the string starts
   });
 });
 

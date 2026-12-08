@@ -13,10 +13,11 @@ import { loadProfile, saveProfile, exportCode, importCode } from './profile';
 import { PERK_UNLOCKS, sanitizePerks } from '../shared/perks';
 import { perkShortNames, renderPerkPicker } from './perkPicker';
 import {
-  applyMatch, fighterLevel, getLoadout, isUnlocked, levelForXp, lockedMovesRemoved, matchXp, MAX_LEVEL,
+  accountLevel, applyMatch, fighterLevel, getLoadout, isUnlocked, levelForXp, lockedMovesRemoved, matchXp, MAX_LEVEL,
   Loadout, MOVE_SLOTS, moveUnlocksFor, MOVE_UNLOCKS, Profile, xpForLevel,
 } from '../shared/progression';
 import { CosmeticSlot, DEFAULT_LOADOUT, SLOTS, TRIMS, cosmeticsFor, lockedCosmeticsRemoved } from '../shared/cosmetics';
+import { mountHero, runHero, setHero } from './menuHero';
 
 const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string; twist: string }> = {
   duelist: { name: 'Duelist', style: 'Fast, technical combos', trait: 'Longer cancel windows; can chain light into light and cancel on block.', twist: 'Sword: Blade Dance. Each hit in a combo makes your next attack faster.' },
@@ -70,6 +71,15 @@ let perksEnabled = true;
 function show(id: 'menu' | 'lobby' | 'game-screen') {
   for (const s of ['menu', 'lobby', 'game-screen']) $(s).classList.toggle('hidden', s !== id);
   keys.enabled = id === 'game-screen';
+  if (id === 'menu') showMenuPanel(menuPanel);
+  runHero(id === 'menu');
+}
+
+/** Every archetype picker (menu Play panel, lobby, Fighter overlay). */
+function renderAllArchs() {
+  renderArchs($('archs'), false);
+  renderArchs($('lobby-archs'), true);
+  renderArchs($('fighter-archs'), true);
 }
 
 function renderArchs(el: HTMLElement, compact: boolean) {
@@ -81,8 +91,7 @@ function renderArchs(el: HTMLElement, compact: boolean) {
     b.addEventListener('click', () => {
       myArch = b.dataset.arch as Arch;
       store('arena-fighter.arch', myArch);
-      renderArchs($('archs'), false);
-      renderArchs($('lobby-archs'), true);
+      renderAllArchs();
       renderMastery();
       if (roomCode) net.send({ t: 'arch', arch: myArch, loadout: myLoadout() });
     }),
@@ -97,15 +106,19 @@ const codeInput = $<HTMLInputElement>('code');
 nameInput.value = store('arena-fighter.name');
 const urlRoom = new URLSearchParams(location.search).get('room');
 if (urlRoom) codeInput.value = urlRoom.toUpperCase().slice(0, 4);
-renderArchs($('archs'), false);
-renderArchs($('lobby-archs'), true);
+renderAllArchs();
 
 async function ensureConnected() {
   if (net.open) return;
   await net.connect();
 }
 
-async function go(kind: 'create' | 'join') {
+/** Set by "Practice vs 3 bots": once the room exists, add bots and start. */
+let practicePending = false;
+
+async function go(kind: 'create' | 'join' | 'practice') {
+  practicePending = kind === 'practice';
+  if (kind === 'practice') kind = 'create';
   $('menu-error').textContent = '';
   const name = nameInput.value.trim() || 'Player';
   store('arena-fighter.name', name);
@@ -127,6 +140,7 @@ async function go(kind: 'create' | 'join') {
 }
 
 $('create').addEventListener('click', () => go('create'));
+$('practice').addEventListener('click', () => go('practice'));
 $('join').addEventListener('click', () => go('join'));
 codeInput.addEventListener('keydown', (e) => e.key === 'Enter' && go('join'));
 
@@ -209,6 +223,11 @@ net.onMsg = (m: ServerMsg) => {
       history.replaceState(null, '', `?room=${m.code}`);
       renderShareLinks(m.lanUrls, m.publicUrl);
       show('lobby');
+      if (practicePending) {
+        practicePending = false;
+        for (let i = 0; i < 3; i++) net.send({ t: 'addBot' });
+        net.send({ t: 'start' });
+      }
       break;
     case 'lobby':
       hostId = m.host;
@@ -435,7 +454,7 @@ $('reset-binds').addEventListener('click', () => {
 });
 $<HTMLInputElement>('tapjump').addEventListener('change', (e) => keys.setTapJump((e.target as HTMLInputElement).checked));
 keys.onKey = (code) => {
-  if (code === 'KeyH' && !keys.isBound('KeyH')) {
+  if (code === 'KeyH' && !keys.isBound('KeyH') && $('menu').classList.contains('hidden')) {
     if ($('controls').classList.contains('hidden')) openControls();
     else closeControls();
   }
@@ -464,8 +483,7 @@ function awardXp(s: GameState): string {
     .filter(([, v]) => v)
     .map(([k, v]) => `${k} ${v}`)
     .join(' · ');
-  renderArchs($('archs'), false);
-  renderArchs($('lobby-archs'), true);
+  renderAllArchs();
   renderMastery();
   return `<div class="xp-gain">+${xp.total} ${ARCH_INFO[me.arch].name} XP <span class="muted">(${parts})</span></div>` +
     (after > before ? `<div class="lvl-up">Level ${after}!${fresh.map((u) => ` Unlocked <b>${esc(u.name)}</b>.`).join('')}</div>` : '');
@@ -473,6 +491,7 @@ function awardXp(s: GameState): string {
 
 function renderMastery() {
   renderPerks();
+  refreshHero();
   const xp = profile.fighters[myArch]?.xp ?? 0;
   const lv = levelForXp(xp);
   const lo = xpForLevel(lv);
@@ -533,6 +552,7 @@ function renderCosmetics(loadout: Loadout) {
       l.cosmetics = { ...l.cosmetics, [sel.dataset.cslot!]: sel.value };
       profile = { ...profile, loadouts: { ...profile.loadouts, [myArch]: l } };
       saveProfile(profile);
+      refreshHero();
       if (roomCode) net.send({ t: 'loadout', loadout: myLoadout() });
     }),
   );
@@ -570,10 +590,94 @@ $('save-import').addEventListener('click', () => {
   profile = p;
   saveProfile(profile);
   if (p.name) nameInput.value = p.name;
-  renderArchs($('archs'), false);
-  renderArchs($('lobby-archs'), true);
+  renderAllArchs();
   renderMastery();
   if (roomCode) net.send({ t: 'loadout', loadout: myLoadout() });
   $('save-note').textContent = 'Progress loaded.';
 });
 renderMastery();
+
+// ---------------------------------------------------------------- main menu
+
+type MenuPanel = 'main' | 'play';
+let menuPanel: MenuPanel = urlRoom ? 'play' : 'main';
+function showMenuPanel(p: MenuPanel) {
+  menuPanel = p;
+  $('menu-main').classList.toggle('hidden', p !== 'main');
+  $('menu-play').classList.toggle('hidden', p !== 'play');
+}
+function openPlay() {
+  showMenuPanel('play');
+  (codeInput.value ? $('join') : nameInput.value ? $('create') : nameInput).focus();
+}
+function closePlay() {
+  showMenuPanel('main');
+  $('open-play').focus();
+}
+$('open-play').addEventListener('click', openPlay);
+$('close-play').addEventListener('click', closePlay);
+
+const overlayOpen = (id: string) => !$(id).classList.contains('hidden');
+const anyOverlay = () => ['controls', 'fighter', 'howto'].some(overlayOpen);
+function openOverlay(id: 'fighter' | 'howto') {
+  $(id).classList.remove('hidden');
+  $(id).querySelector<HTMLElement>('.back')?.focus();
+}
+function closeOverlay(id: 'fighter' | 'howto') {
+  $(id).classList.add('hidden');
+}
+for (const b of ['open-fighter', 'open-fighter-2', 'open-fighter-lobby']) $(b).addEventListener('click', () => openOverlay('fighter'));
+$('close-fighter').addEventListener('click', () => closeOverlay('fighter'));
+$('open-howto').addEventListener('click', () => openOverlay('howto'));
+$('close-howto').addEventListener('click', () => closeOverlay('howto'));
+
+// Training lives in its own module. It handles this event and calls preventDefault().
+$('training').addEventListener('click', () => {
+  const handled = !window.dispatchEvent(new CustomEvent('arena:open-training', { cancelable: true }));
+  if (!handled) $('menu-error').textContent = 'Training is coming soon.';
+});
+
+/** Keyboard: arrows move between menu buttons, Enter picks, letters jump, Esc goes back. */
+window.addEventListener('keydown', (e) => {
+  if (keys.rebinding) return;
+  if (e.code === 'Escape') {
+    if (overlayOpen('fighter')) return closeOverlay('fighter');
+    if (overlayOpen('howto')) return closeOverlay('howto');
+    if (!$('menu').classList.contains('hidden') && menuPanel === 'play' && !anyOverlay()) return closePlay();
+  }
+  if ($('menu').classList.contains('hidden') || anyOverlay()) return;
+  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
+  if (typing || menuPanel !== 'main') return;
+  const items = [...document.querySelectorAll<HTMLButtonElement>('#menu-main .nav-item')];
+  const at = items.indexOf(document.activeElement as HTMLButtonElement);
+  if (e.code === 'ArrowDown') {
+    e.preventDefault();
+    items[(at + 1) % items.length].focus();
+  } else if (e.code === 'ArrowUp') {
+    e.preventDefault();
+    items[(at - 1 + items.length) % items.length].focus();
+  } else if (e.code === 'Enter' && at < 0) {
+    e.preventDefault();
+    openPlay();
+  } else {
+    const jump: Record<string, string> = { KeyT: 'training', KeyF: 'open-fighter', KeyS: 'open-controls', KeyH: 'open-howto' };
+    if (jump[e.code]) {
+      e.preventDefault();
+      $(jump[e.code]).click();
+    }
+  }
+});
+
+function refreshHero() {
+  const l = myLoadout();
+  setHero(myArch, l.cosmetics, (c) => isUnlocked(profile, c));
+  $('hero-name').textContent = ARCH_INFO[myArch].name.toUpperCase();
+  $('hero-sub').textContent = `Mastery Lv ${fighterLevel(profile, myArch)} · ${ARCH_INFO[myArch].style}${myArch === 'duelist' ? '' : ' · rig coming soon'}`;
+  $('profile-name').textContent = nameInput.value.trim() || 'New player';
+  $('profile-lv').textContent = `Account Lv ${accountLevel(profile)}`;
+}
+nameInput.addEventListener('input', refreshHero);
+
+mountHero($('menu-fighter') as unknown as SVGSVGElement, $('hero-frame'));
+refreshHero();
+show('menu');
