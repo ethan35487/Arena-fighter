@@ -891,7 +891,7 @@ function updateAttack(s: GameState, p: Player) {
       // Run-up Uppercut: the dash bleeds off as usual, but the two strides of the windup never drop below
       // half-run (no dead stop), then the cut surges at the strike. Never off a ledge.
       p.vx = p.facing * Math.max(p.vx * p.facing * 0.8, RUN_SPEED * DASH_HEAVY_RUNUP);
-      const room = ledgeRoom(p, p.vx);
+      const room = ledgeRoom(s, p, p.vx);
       if (Math.abs(room) < Math.abs(p.vx)) p.vx = room;
     } else p.vx *= 0.8;
   }
