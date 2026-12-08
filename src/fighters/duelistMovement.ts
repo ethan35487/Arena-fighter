@@ -19,7 +19,7 @@ const lerp = (a: number, b: number, u: number) => a + (b - a) * u;
 
 /** Physics this movement set is animated for (px/s at scale 1). The game should use the same numbers. */
 export const DUELIST_MOVE_TUNING: LocoTuning = {
-  runSpeed: 420,
+  runSpeed: 360,
   stride: [12, 34],
   stance: [0.56, 0.36],
   jumpV: 960,
@@ -316,4 +316,4 @@ export const DUELIST_MOVE_CLIPS: Record<string, ClipDef> = {
 };
 
 /** Ground/air dash physics the poses are timed for (frames at 60 fps, px/s at scale 1). */
-export const DUELIST_DASH = { frames: 11, speed: 900, airFrames: 11, airSpeed: 780, cooldown: F(20) };
+export const DUELIST_DASH = { frames: 11, speed: 800, airFrames: 11, airSpeed: 690, cooldown: F(20) };
