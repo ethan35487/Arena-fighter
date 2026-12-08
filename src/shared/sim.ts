@@ -107,6 +107,8 @@ export interface Player {
   guardPipTimer: number;
   /** Frames left with a broken guard: L does nothing (no guard, no parry). */
   guardBroken: number;
+  /** Frames this swing already paid for being blocked (BLOCK_LAG, once per swing). */
+  blockLag: number;
   /** Combo assist: the player you last hit, were blocked by or parried (-1 = none), and frames since that contact. */
   focus: number;
   focusAge: number;
@@ -231,6 +233,13 @@ const SHIELDBREAK_STUN = 150;
 export const GUARD_PIPS = 3;
 export const GUARD_BROKEN_FRAMES = 90; // 1.5 s with no guard and no parry
 const GUARD_PIP_DECAY = 180; // a pip drains 3 s after your last one, then one every 3 s (Ethan)
+// Block cost (Ethan approved 8 Dec, from the Duelist preview): blocking keeps you alive, parrying wins. A blocked hit
+// fills the BLOCKER's own meter (turtle too long and it breaks into a stagger), pushes them back a bit further, and
+// the attacker's swing runs a few frames longer, so the blocker moves first. No stagger or knockback on the attacker.
+export const BLOCK_PIP_LIGHT = 0.25;
+export const BLOCK_PIP_HEAVY = 0.5;
+export const BLOCK_LAG = 5; // frames added to the attacker's recovery and link point, once per swing
+const BLOCK_PUSH = 4; // blocker slide (was 3)
 // Combo assist (Ethan approved 2026-12-07/08, from the Duelist preview): stick to whoever you're comboing in a crowd.
 const COMBO_KB = 0.5; // combo links push half as far and keep a grounded target on the ground (hit-stun still from full kb)
 // Overheads (Ethan, 8 Dec): Duelist air attacks hit over a held guard (a parry still beats them). The air heavy
@@ -285,7 +294,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, lunge: 0,
-      guardPips: 0, guardPipTimer: 0, guardBroken: 0,
+      guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0,
       focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false,
     };
   });
@@ -368,7 +377,7 @@ function tickTimers(s: GameState, p: Player) {
   if (p.comboTimer > 0 && --p.comboTimer === 0) p.combo = 0;
   if (p.guardBroken > 0) p.guardBroken--;
   if (p.guardPips > 0 && ++p.guardPipTimer >= GUARD_PIP_DECAY) {
-    p.guardPips--;
+    p.guardPips = Math.max(0, p.guardPips - 1);
     p.guardPipTimer = 0;
   }
   if (p.bufferTimer > 0 && --p.bufferTimer === 0) p.buffer = 0;
@@ -741,6 +750,7 @@ function startMove(s: GameState, p: Player, mv: Move) {
   p.mvActive = active;
   p.mvTotal = startup + active + recovery;
   p.hitIds = [];
+  p.blockLag = 0;
   p.moveHit = false;
   p.struck = false;
   p.timer = 0;
@@ -802,7 +812,7 @@ function updateAttack(s: GameState, p: Player) {
   // the hitbox ends). Active frames always commit, and the parry beats a queued route.
   if (p.arch === 'duelist' && p.grounded && p.buffer & B.SHIELD && held(p, B.SHIELD)) {
     const from = node?.win ? node.win[1] + (p.mvStartup - node.f[0]) : p.mvStartup + p.mvActive + 4;
-    if (f <= p.mvStartup || f >= from) {
+    if (f <= p.mvStartup || f >= from + p.blockLag) {
       consume(p, B.SHIELD);
       p.route = '';
       setMode(p, 'shield', 0);
@@ -817,7 +827,7 @@ function updateAttack(s: GameState, p: Player) {
       if (node.routes.heavy && consume(p, B.HEAVY)) p.route = node.routes.heavy;
       else if (node.routes.light && consume(p, B.LIGHT)) p.route = node.routes.light;
     }
-    if (p.route && f >= cancel) {
+    if (p.route && f >= cancel + p.blockLag) {
       const next = p.route === 'finisher' ? finisherSlot(p) : slotMove(p, p.route);
       // Links keep the current facing, except a light link with a direction held: it turns that
       // way, so a string can switch targets in a crowd.
@@ -833,7 +843,7 @@ function updateAttack(s: GameState, p: Player) {
   // Cancels: on hit, a higher-tier attack can interrupt the rest of this move.
   // Duelist combo-tree moves only cancel into specials this way; their strings use the routes above.
   const window = (p.arch === 'duelist' ? DUELIST_CANCEL_WINDOW : CANCEL_WINDOW) + modsOf(p).cancelWindowAdd;
-  if (p.moveHit && f > p.mvStartup && f <= p.mvStartup + p.mvActive + window) {
+  if (p.moveHit && f > p.mvStartup + p.blockLag && f <= p.mvStartup + p.mvActive + window + p.blockLag) {
     const next: Tier | 0 = p.buffer & B.SPECIAL ? 3 : p.buffer & B.HEAVY ? 2 : p.buffer & B.LIGHT ? 1 : 0;
     const inString = !!node && (!!node.routes || !!node.ends);
     const allowed = inString ? next === 3 : next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3);
@@ -1163,12 +1173,22 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     }
     vic.hitstop = 3;
     if (att) setFocus(att, vic);
+    if (att && att.mode === 'attack' && !att.blockLag) {
+      // blocked: the rest of this swing (recovery and its link point) runs BLOCK_LAG frames longer
+      att.blockLag = BLOCK_LAG;
+      att.mvTotal += BLOCK_LAG;
+    }
     if (vic.shieldHp <= 0) shieldBreak(s, vic);
     else {
       setMode(vic, 'shieldstun', Math.floor(mv.dmg * 0.7) + 3);
-      vic.vx = dir * 3;
+      vic.vx = dir * BLOCK_PUSH;
     }
     s.events.push({ k: 'block', a: att ? att.id : creditId, v: vic.id, x: cx, y: cy });
+    // blocking fills your own guard meter; if that breaks it, you're knocked out of guard into a stagger
+    const by = att ?? s.players.find((q) => q.id === creditId);
+    if (vic.mode !== 'shieldbreak' && by && addGuardPip(s, vic, by, blockedHeavy(att, mv) ? BLOCK_PIP_HEAVY : BLOCK_PIP_LIGHT)) {
+      setMode(vic, 'shieldbreak', OVERHEAD_BREAK_STUN);
+    }
     return 'block';
   }
 
@@ -1282,13 +1302,21 @@ function shieldMax(p: Player) {
   return SHIELD_MAX * modsOf(p).shieldMul;
 }
 
-/** Getting parried fills a pip of your guard meter; the last one breaks your guard. */
-function addGuardPip(s: GameState, p: Player, by: Player) {
+/** Getting parried fills a pip of your guard meter (blocking fills part of one); a full meter breaks your guard.
+ *  Returns true when this broke it. */
+function addGuardPip(s: GameState, p: Player, by: Player, n = 1) {
   p.guardPipTimer = 0;
-  if (++p.guardPips < GUARD_PIPS) return;
+  if ((p.guardPips += n) < GUARD_PIPS - 1e-6) return false;
   p.guardPips = 0;
   p.guardBroken = GUARD_BROKEN_FRAMES;
   s.events.push({ k: 'guardbreak', a: by.id, v: p.id, x: p.x, y: p.y - PLAYER_H / 2 });
+  return true;
+}
+
+/** A blocked heavy costs the blocker half a pip, a light (or a projectile) a quarter. */
+function blockedHeavy(att: Player | null, mv: Move) {
+  if (!att) return false;
+  return att.arch === 'duelist' && !mv.aerial ? !isDuelistLight(mv.name) : mv.tier >= 2;
 }
 
 /**

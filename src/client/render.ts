@@ -653,8 +653,17 @@ function drawGuardMeter(g: Phaser.GameObjects.Graphics, p: Player, trim: number,
   for (let i = 0; i < GUARD_PIPS; i++) {
     const cx = x + (i - (GUARD_PIPS - 1) / 2) * 13;
     const pts = [{ x: cx, y: y - 5 }, { x: cx + 4.5, y }, { x: cx, y: y + 5 }, { x: cx - 4.5, y }];
-    if (i < p.guardPips) g.fillStyle(WHITE, 1).fillPoints(pts, true);
-    else g.fillStyle(DARK, 0.85).fillPoints(pts, true);
+    const part = Math.max(0, Math.min(1, p.guardPips - i)); // blocking fills part of a pip
+    g.fillStyle(part >= 1 ? WHITE : DARK, part >= 1 ? 1 : 0.85).fillPoints(pts, true);
+    if (part > 0 && part < 1) {
+      // part-filled: white rising from the bottom tip
+      const ly = y + 5 - 10 * part;
+      const w = 4.5 * (1 - Math.abs(ly - y) / 5);
+      const fill = ly >= y
+        ? [{ x: cx, y: y + 5 }, { x: cx - w, y: ly }, { x: cx + w, y: ly }]
+        : [{ x: cx, y: y + 5 }, { x: cx - 4.5, y }, { x: cx - w, y: ly }, { x: cx + w, y: ly }, { x: cx + 4.5, y }];
+      g.fillStyle(WHITE, 1).fillPoints(fill, true);
+    }
     g.lineStyle(1.6, trim, 1).strokePoints(pts, true);
   }
 }
