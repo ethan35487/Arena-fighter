@@ -752,7 +752,8 @@ function startMove(s: GameState, p: Player, mv: Move) {
   const foe = liveFocus(s, p);
   if (foe && p.grounded && !mv.aerial && mv.tier !== 3 && base !== 'dashThrust' && base !== 'ghostStep' && mv.dmg > 0) {
     const gap = (foe.x - p.x) * p.facing;
-    const reach = (mv.centred ? 0 : mv.hb.x) + mv.hb.w / 2 + PLAYER_HW - 4;
+    const hb = moveBox(p, mv);
+    const reach = (hb.centred ? 0 : hb.x) + hb.w / 2 + PLAYER_HW - 4;
     if (gap > 0 && gap <= FOCUS_RANGE && Math.abs(foe.y - p.y) < PLAYER_H) p.nudge = Math.max(0, Math.min(NUDGE_MAX, gap - reach));
   }
   if (p.respawnInvuln) {
@@ -1001,10 +1002,17 @@ function hurtbox(p: Player): Rect {
   return { x1: p.x - PLAYER_HW, y1: p.y - PLAYER_H, x2: p.x + PLAYER_HW, y2: p.y };
 }
 
+/** A move's hitbox for this player: the Duelist's tree can override it to match the clip's blade path. */
+function moveBox(p: Player, mv: Move): { x: number; y: number; w: number; h: number; centred: boolean } {
+  const o = p.arch === 'duelist' ? duelistNode(mv.name)?.hb : undefined;
+  return o ? { ...o, centred: !!o.centred } : { ...mv.hb, centred: !!mv.centred };
+}
+
 export function hitboxRect(p: Player, mv: Move): Rect {
-  const cx = p.x + (mv.centred ? 0 : mv.hb.x * p.facing);
-  const cy = p.y + mv.hb.y;
-  return { x1: cx - mv.hb.w / 2, y1: cy - mv.hb.h / 2, x2: cx + mv.hb.w / 2, y2: cy + mv.hb.h / 2 };
+  const hb = moveBox(p, mv);
+  const cx = p.x + (hb.centred ? 0 : hb.x * p.facing);
+  const cy = p.y + hb.y;
+  return { x1: cx - hb.w / 2, y1: cy - hb.h / 2, x2: cx + hb.w / 2, y2: cy + hb.h / 2 };
 }
 
 function overlap(a: Rect, b: Rect) {

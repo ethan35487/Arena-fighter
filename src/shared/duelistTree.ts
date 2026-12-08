@@ -25,6 +25,8 @@ export interface TreeNode {
   stun?: number;
   /** Last move of a string (depth 3): no routes, and no cancel except into a special. */
   ends?: boolean;
+  /** Duelist-only hitbox (sword reach already included), when the clip's blade path differs from the shared move's box. */
+  hb?: { x: number; y: number; w: number; h: number; centred?: boolean };
 }
 
 /** Keyed by sim move name (without `sword_`). */
@@ -35,7 +37,7 @@ export const DUELIST_TREE: Record<string, TreeNode> = {
   finisher: { ends: true, clip: 'l3', f: [12, 5, 18], link: 1, stun: 25 },
   finisherRise: { ends: true, clip: 'l3', f: [12, 5, 18], link: 1, stun: 25 },
   finisherRecoil: { ends: true, clip: 'l3', f: [12, 5, 18], link: 1, stun: 25 },
-  downHeavy: { ends: true, clip: 'l2h', f: [19, 6, 19], link: 0, stun: 33 },
+  downHeavy: { ends: true, clip: 'l2h', f: [19, 6, 19], link: 0, stun: 33, hb: { x: 54, y: -62, w: 104, h: 88 } }, // Wheel cleave: over the top, stops level at the shoulder (front only)
   upHeavy: { clip: 'l1h', f: [16, 5, 19], link: 0, win: [17, 21, 32], routes: { light: 'lhl', heavy: 'lhh' }, stun: 36 },
   lhl: { ends: true, clip: 'lhl', f: [11, 5, 20], link: 0, stun: 30 },
   lhh: { ends: true, clip: 'lhh', f: [19, 6, 21], link: 0, stun: 33 },
@@ -45,7 +47,7 @@ export const DUELIST_TREE: Record<string, TreeNode> = {
   hll: { ends: true, clip: 'hll', f: [11, 4, 15], link: 0, stun: 24 },
   hlh: { ends: true, clip: 'hlh', f: [18, 5, 21], link: 0, stun: 30 },
   hh: { clip: 'hh', f: [20, 6, 20], link: 0, win: [21, 26, 38], routes: { light: 'hhl', heavy: 'hhh' }, stun: 30 },
-  hhl: { ends: true, clip: 'hhl', f: [13, 6, 17], link: 0, stun: 25 },
+  hhl: { ends: true, clip: 'hhl', f: [13, 6, 17], link: 0, stun: 25, hb: { x: 0, y: -64, w: 150, h: 80, centred: true } }, // Reversing cut: front, over the head, down behind
   hhh: { ends: true, clip: 'hhh', f: [24, 6, 22], link: 0, stun: 36 },
   // Dash attacks start a branch: the light one acts as L, the heavy one as H.
   ghostStep: { clip: 'dashLight', f: [8, 4, 15], link: 0, win: [9, 12, 23], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 18 },
@@ -53,7 +55,7 @@ export const DUELIST_TREE: Record<string, TreeNode> = {
   // Moves outside the strings, slowed to the rig's parryable timings.
   downLight: { clip: 'l2', f: [11, 4, 14], link: 0, stun: 18 },
   upLight: { clip: 'l1', f: [11, 4, 13], link: 0, stun: 18 },
-  airLight: { clip: 'jumpLight', f: [8, 5, 12], link: 0, stun: 18 },
+  airLight: { clip: 'jumpLight', f: [8, 5, 12], link: 0, stun: 18, hb: { x: 38, y: -40, w: 92, h: 92 } }, // Aerial crescent: over the top, down the front diagonal
   upAirLight: { clip: 'jumpLight', f: [8, 5, 12], link: 0, stun: 18 },
   downAirLight: { clip: 'jumpLight', f: [8, 5, 12], link: 0, stun: 18 },
 };

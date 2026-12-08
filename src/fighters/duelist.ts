@@ -286,11 +286,12 @@ const YAW = (deg: number) => ({ katana: deg, blade: deg });
 /** Sword arm drawn behind the torso (body turned away). */
 const BEHIND = { arm_f_upper: 30, arm_f_lower: 31, hand_f: 33, katana: 32, blade: 31.5 };
 
-const L1: Key[] = [ // horizontal draw-cut at the waist: blade sweeps from behind the hip, around the front, and across the body
+const L1: Key[] = [ // draw cut: blade drawn from behind the hip, swept forward under the body and out level at the waist
   { t: 0, still: true, pose: GUARD },
-  { t: F(6), still: true, pose: P({ root: { x: -4, y: 15 }, local: { torso: -2, head: 3, arm_f_upper: -34, arm_f_lower: 24, hand_f: -6, arm_b_upper: 50, arm_b_lower: 70 }, world: { katana: 4 }, yaw: YAW(160), z: BEHIND }) },
-  { t: F(8.5), pose: P({ root: { x: 6, y: 14 }, local: { torso: -18, head: 14, arm_f_upper: 72, arm_f_lower: 6, hand_f: 0, arm_b_upper: -10, arm_b_lower: 55 }, world: { katana: -2 }, yaw: YAW(0), ik: { leg_f: { x: 30, y: ANKLE } } }) },
-  { t: F(12.5), still: true, pose: P({ root: { x: 9, y: 13 }, local: { torso: -22, head: 18, arm_f_upper: 70, arm_f_lower: 92, hand_f: 10, arm_b_upper: -34, arm_b_lower: 45 }, world: { katana: 8 }, yaw: YAW(-150), ik: { leg_f: { x: 31, y: ANKLE } } }) },
+  { t: F(6), still: true, pose: P({ root: { x: -5, y: 17 }, local: { pelvis: 2, torso: -4, head: 4, arm_f_upper: -34, arm_f_lower: 18, hand_f: 0, arm_b_upper: 50, arm_b_lower: 70 }, world: { katana: -152 }, ik: { leg_f: { x: 24, y: ANKLE }, leg_b: { x: -24, y: ANKLE } } }) },
+  { t: F(8), pose: P({ root: { x: 0, y: 16 }, local: { torso: -10, head: 8, arm_f_upper: 18, arm_f_lower: 70, hand_f: 0, arm_b_upper: 20, arm_b_lower: 60 }, world: { katana: -96 }, ik: { leg_f: { x: 28, y: ANKLE } } }) },
+  { t: F(10), pose: P({ root: { x: 6, y: 14 }, local: { torso: -18, head: 14, arm_f_upper: 62, arm_f_lower: 30, hand_f: 0, arm_b_upper: -10, arm_b_lower: 55 }, world: { katana: -36 }, ik: { leg_f: { x: 30, y: ANKLE } } }) },
+  { t: F(12.5), still: true, pose: P({ root: { x: 9, y: 13 }, local: { torso: -22, head: 18, arm_f_upper: 84, arm_f_lower: 4, hand_f: 0, arm_b_upper: -34, arm_b_lower: 45 }, world: { katana: 10 }, ik: { leg_f: { x: 31, y: ANKLE } } }) },
   { t: F(24), still: true, pose: GUARD },
 ];
 
@@ -331,13 +332,14 @@ const L1H: Key[] = [ // rising launcher: deep crouch, blade dragged low behind, 
   { t: F(40), still: true, pose: GUARD },
 ];
 
-const L2H: Key[] = [ // spinning shoulder-height sweep: arm wound behind the turned-away body, then a wide horizontal arc
+const L2H: Key[] = [ // wheel cleave: two hands wind the blade level behind the shoulders, then wheel it over the top and stop it level in front
   { t: 0, still: true, pose: GUARD },
-  { t: F(12), pose: P({ root: { x: -6, y: 10 }, local: { torso: 6, head: -2, arm_f_upper: -84, arm_f_lower: 14, hand_f: 0, arm_b_upper: 70, arm_b_lower: 40 }, world: { katana: -360 }, yaw: YAW(180), z: BEHIND, ik: { leg_f: { x: 22, y: ANKLE }, leg_b: { x: -28, y: ANKLE } } }) },
-  { t: F(17), still: true, pose: P({ root: { x: -8, y: 9 }, local: { torso: 8, head: -4, arm_f_upper: -90, arm_f_lower: 16, hand_f: 0, arm_b_upper: 76, arm_b_lower: 40 }, world: { katana: -356 }, yaw: YAW(188), z: BEHIND, ik: { leg_f: { x: 22, y: ANKLE }, leg_b: { x: -28, y: ANKLE } } }) },
-  { t: F(21), pose: P({ root: { x: 4, y: 16 }, local: { torso: -24, head: 20, arm_f_upper: 90, arm_f_lower: 0, hand_f: 0, arm_b_upper: -40, arm_b_lower: 30 }, world: { katana: -364 }, yaw: YAW(0), ik: { leg_f: { x: 46, y: ANKLE }, leg_b: { x: -22, y: ANKLE } } }) },
-  { t: F(26), still: true, pose: P({ root: { x: 6, y: 22 }, local: { torso: -30, head: 24, arm_f_upper: 72, arm_f_lower: 100, hand_f: 10, arm_b_upper: -60, arm_b_lower: 24 }, world: { katana: -354 }, yaw: YAW(-170), ik: { leg_f: { x: 50, y: ANKLE }, leg_b: { x: -20, y: ANKLE } } }) },
-  { t: F(44), still: true, pose: P({ world: { katana: -386 } }) },
+  { t: F(12), pose: P({ root: { x: -6, y: 14 }, local: { pelvis: 6, torso: 4, head: -2, arm_f_upper: 196, arm_f_lower: 34, hand_f: 0 }, world: { katana: 176 }, ik: { leg_f: { x: 22, y: ANKLE }, leg_b: { x: -28, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(17), still: true, pose: P({ root: { x: -9, y: 16 }, local: { pelvis: 8, torso: 6, head: -4, arm_f_upper: 204, arm_f_lower: 34, hand_f: 0 }, world: { katana: 184 }, ik: { leg_f: { x: 22, y: ANKLE }, leg_b: { x: -30, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(19.5), pose: P({ root: { x: -2, y: 14 }, local: { pelvis: 0, torso: -8, head: 6, arm_f_upper: 168, arm_f_lower: 20, hand_f: 0 }, world: { katana: 104 }, ik: { leg_f: { x: 36, y: ANKLE }, leg_b: { x: -26, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(22), pose: P({ root: { x: 4, y: 16 }, local: { pelvis: -4, torso: -20, head: 16, arm_f_upper: 120, arm_f_lower: 6, hand_f: 0 }, world: { katana: 36 }, ik: { leg_f: { x: 46, y: ANKLE }, leg_b: { x: -22, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(26), still: true, pose: P({ root: { x: 6, y: 20 }, local: { pelvis: -6, torso: -28, head: 22, arm_f_upper: 104, arm_f_lower: 0, hand_f: 0 }, world: { katana: -4, foot_b: -6 }, ik: { leg_f: { x: 50, y: ANKLE }, leg_b: { x: -20, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(44), still: true, pose: GUARD },
 ];
 
 // ------------------------------------------------------------------ 3-deep combo tree (Ethan, 2026-12-04)
@@ -355,11 +357,12 @@ const HL: Key[] = [ // H→L pommel strike: hilt pulled to the chest with the bl
   { t: F(30), still: true, pose: GUARD },
 ];
 
-const HLL: Key[] = [ // H→L→L low sweep: drop into a split crouch, blade wound behind the hip, cut flat along the floor
+const HLL: Key[] = [ // H→L→L floor sweep: drop into a split crouch with the blade raised behind, bring it over and down so the tip skims forward along the floor
   { t: 0, still: true, pose: GUARD },
-  { t: F(8), still: true, pose: P({ root: { x: -4, y: 36 }, local: { pelvis: -4, torso: -22, head: 20, arm_f_upper: -26, arm_f_lower: 30, hand_f: -6, arm_b_upper: 60, arm_b_lower: 60 }, world: { katana: -8 }, yaw: YAW(160), z: BEHIND, ik: { leg_f: { x: 34, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
-  { t: F(12), pose: P({ root: { x: 6, y: 46 }, local: { pelvis: -8, torso: -34, head: 30, arm_f_upper: 78, arm_f_lower: 6, hand_f: 0, arm_b_upper: -20, arm_b_lower: 50 }, world: { katana: -10 }, yaw: YAW(0), ik: { leg_f: { x: 44, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
-  { t: F(16), still: true, pose: P({ root: { x: 8, y: 46 }, local: { pelvis: -8, torso: -34, head: 30, arm_f_upper: 72, arm_f_lower: 96, hand_f: 10, arm_b_upper: -40, arm_b_lower: 40 }, world: { katana: -6 }, yaw: YAW(-150), ik: { leg_f: { x: 45, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
+  { t: F(8), still: true, pose: P({ root: { x: -4, y: 34 }, local: { pelvis: -2, torso: -16, head: 14, arm_f_upper: 170, arm_f_lower: 40, hand_f: 0, arm_b_upper: 60, arm_b_lower: 60 }, world: { katana: 150 }, ik: { leg_f: { x: 34, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
+  { t: F(11), pose: P({ root: { x: 2, y: 42 }, local: { pelvis: -6, torso: -28, head: 24, arm_f_upper: 96, arm_f_lower: 10, hand_f: 0, arm_b_upper: 10, arm_b_lower: 50 }, world: { katana: -50 }, ik: { leg_f: { x: 42, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
+  { t: F(13), pose: P({ root: { x: 6, y: 46 }, local: { pelvis: -8, torso: -34, head: 30, arm_f_upper: 70, arm_f_lower: 6, hand_f: 0, arm_b_upper: -20, arm_b_lower: 50 }, world: { katana: -22 }, ik: { leg_f: { x: 44, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
+  { t: F(16), still: true, pose: P({ root: { x: 8, y: 46 }, local: { pelvis: -8, torso: -34, head: 30, arm_f_upper: 58, arm_f_lower: 4, hand_f: 0, arm_b_upper: -40, arm_b_lower: 40 }, world: { katana: -10 }, ik: { leg_f: { x: 45, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
   { t: F(30), still: true, pose: GUARD },
 ];
 
@@ -382,13 +385,14 @@ const HH: Key[] = [ // H→H rising crescent: blade sunk low past the front foot
   { t: F(46), still: true, pose: P({ world: { katana: 334 } }) }, // keeps turning: the blade falls behind and swings under into guard
 ];
 
-const HHL: Key[] = [ // H→H→L turning cut: blade swings under to the front, then the body pivots and carries it round behind (hits both sides)
+const HHL: Key[] = [ // H→H→L reversing cut: two hands raise the blade in front, then carry it back over the head and down behind you (hits front, then back)
   { t: 0, still: true, pose: GUARD },
-  { t: F(9), pose: P({ root: { x: 0, y: 18 }, local: { torso: -8, head: 6, arm_f_upper: 60, arm_f_lower: 28, hand_f: 0, arm_b_upper: 20, arm_b_lower: 60 }, world: { katana: 352 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -30, y: ANKLE } } }) },
-  { t: F(12), still: true, pose: P({ root: { x: 0, y: 19 }, local: { torso: -8, head: 6, arm_f_upper: 64, arm_f_lower: 24, hand_f: 0, arm_b_upper: 18, arm_b_lower: 60 }, world: { katana: 354 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -30, y: ANKLE } } }) },
-  { t: F(15.5), pose: P({ root: { x: -2, y: 20 }, local: { torso: -2, head: 2, arm_f_upper: 30, arm_f_lower: 50, hand_f: 0, arm_b_upper: 10, arm_b_lower: 50 }, world: { katana: 358 }, yaw: YAW(90), ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -32, y: ANKLE } } }) },
-  { t: F(19), still: true, pose: P({ root: { x: -4, y: 21 }, local: { torso: 4, head: -2, arm_f_upper: -40, arm_f_lower: 24, hand_f: 0, arm_b_upper: 50, arm_b_lower: 60 }, world: { katana: 362 }, yaw: YAW(176), z: BEHIND, ik: { leg_f: { x: 28, y: ANKLE }, leg_b: { x: -34, y: ANKLE } } }) },
-  { t: F(36), still: true, pose: P({ world: { katana: 334 } }) },
+  { t: F(9), pose: P({ root: { x: -2, y: 16 }, local: { torso: -8, head: 6, arm_f_upper: 134, arm_f_lower: 30, hand_f: 0 }, world: { katana: 52 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -30, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(12), still: true, pose: P({ root: { x: -2, y: 17 }, local: { torso: -10, head: 8, arm_f_upper: 130, arm_f_lower: 32, hand_f: 0 }, world: { katana: 46 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -30, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(14), pose: P({ root: { x: -3, y: 14 }, local: { torso: -2, head: 2, arm_f_upper: 172, arm_f_lower: 18, hand_f: 0 }, world: { katana: 104 }, ik: { leg_f: { x: 28, y: ANKLE }, leg_b: { x: -34, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(16), pose: P({ root: { x: -6, y: 16 }, local: { torso: 8, head: -4, arm_f_upper: 214, arm_f_lower: 14, hand_f: 0 }, world: { katana: 172 }, ik: { leg_f: { x: 26, y: ANKLE }, leg_b: { x: -40, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(19), still: true, pose: P({ root: { x: -9, y: 22 }, local: { torso: 14, head: -8, arm_f_upper: 236, arm_f_lower: 10, hand_f: 0 }, world: { katana: 232 }, ik: { leg_f: { x: 24, y: ANKLE }, leg_b: { x: -44, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(36), still: true, pose: GUARD },
 ];
 
 const HHH: Key[] = [ // H→H→H rending leap: blade wound over the shoulder behind the back, hop, chop straight down into the floor
@@ -452,11 +456,12 @@ const DASH_H: Key[] = [ // run-up uppercut: two quick strides with the blade dra
   { t: F(40), still: true, pose: GUARD },
 ];
 
-const JUMP_L: Key[] = [ // aerial crescent: horizontal sweep at chest height
+const JUMP_L: Key[] = [ // aerial crescent: blade raised behind the head, cut over the top and down the front diagonal
   { t: 0, still: true, pose: AIR },
-  { t: F(4), still: true, pose: A({ local: { torso: -6, head: 6, arm_f_upper: -40, arm_f_lower: 40 }, world: { katana: 10 }, yaw: YAW(150), z: BEHIND }) },
-  { t: F(7), pose: A({ local: { torso: -16, head: 16, arm_f_upper: 85, arm_f_lower: 5 }, world: { katana: -6 }, yaw: YAW(0) }) },
-  { t: F(11), still: true, pose: A({ local: { torso: -18, head: 18, arm_f_upper: 70, arm_f_lower: 90, hand_f: 10 }, world: { katana: 4 }, yaw: YAW(-140) }) },
+  { t: F(4), still: true, pose: A({ local: { torso: -4, head: 4, arm_f_upper: 170, arm_f_lower: 40, hand_f: 0 }, world: { katana: 128 } }) },
+  { t: F(6.5), pose: A({ local: { torso: -12, head: 10, arm_f_upper: 130, arm_f_lower: 14, hand_f: 0 }, world: { katana: 60 } }) },
+  { t: F(8.5), pose: A({ local: { torso: -18, head: 16, arm_f_upper: 92, arm_f_lower: 4, hand_f: 0 }, world: { katana: -4 } }) },
+  { t: F(11), still: true, pose: A({ local: { torso: -22, head: 20, arm_f_upper: 60, arm_f_lower: 4, hand_f: 0 }, world: { katana: -52 } }) },
   { t: F(22), still: true, pose: AIR },
 ];
 
@@ -704,18 +709,18 @@ export const DUELIST_FRAMES = Object.fromEntries(
  */
 export interface ComboNode { input: string; clip: string; name: string; role: string; cost: string }
 export const DUELIST_TREE: ComboNode[] = [
-  { input: 'L', clip: 'l1', name: 'Draw cut', role: 'Fast starter: waist-high horizontal from behind the hip', cost: 'Short reach, light damage' },
+  { input: 'L', clip: 'l1', name: 'Draw cut', role: 'Fast starter: rises from behind the hip and stops level at the waist', cost: 'Short reach, light damage' },
   { input: 'LL', clip: 'l2', name: 'Kesa', role: 'Pressure link: descending diagonal', cost: 'Commits you to the string' },
   { input: 'LLL', clip: 'l3', name: 'Stepping thrust', role: 'Reach finisher: pushes them out, safe on block by spacing', cost: 'Low damage, no follow-up' },
-  { input: 'LLH', clip: 'l2h', name: 'Wheel cleave', role: 'Knockback finisher: shoulder-height spin', cost: 'Very unsafe on block or whiff (44f)' },
+  { input: 'LLH', clip: 'l2h', name: 'Wheel cleave', role: 'Knockback finisher: two-handed wheel over the top, stops level at the shoulder', cost: 'Very unsafe on block or whiff (44f)' },
   { input: 'LH', clip: 'l1h', name: 'Rising launcher', role: 'Launcher: lifts them for the LH branch', cost: 'Slow for a link, blocked = punished' },
   { input: 'LHL', clip: 'lhl', name: 'Sky-piercer', role: 'Juggle extender: hop thrust up the diagonal, re-launches', cost: 'Little damage, mostly whiffs on a grounded foe' },
   { input: 'LHH', clip: 'lhh', name: 'Meteor wheel', role: 'Spike: full forward circle slams them to the floor (or off a platform)', cost: 'Long recovery (21f), biggest punish in the L branch' },
   { input: 'H', clip: 'heavy', name: 'Overhead chop', role: 'Guard break from neutral (white star tell)', cost: 'Long windup, parry bait' },
   { input: 'HL', clip: 'hl', name: 'Pommel strike', role: 'Guard pressure: quick hilt jab frame-traps after the chop', cost: 'Tiny range, tiny knockback' },
-  { input: 'HLL', clip: 'hll', name: 'Low sweep', role: 'Safe-on-block ender: shin-height cut pops them off their feet', cost: 'Low damage, short reach' },
+  { input: 'HLL', clip: 'hll', name: 'Floor sweep', role: 'Safe-on-block ender: the tip skims the floor and pops them off their feet', cost: 'Low damage, short reach' },
   { input: 'HLH', clip: 'hlh', name: 'Passing moon-cut', role: 'Gap closer / escape: slides 56 px through behind one wide one-handed wheel over the top', cost: 'Very unsafe on block, long recovery (21f)' },
   { input: 'HH', clip: 'hh', name: 'Rising crescent', role: 'Anti-air + guard damage: carries the blade up and over the head', cost: 'Slow, leans you back' },
-  { input: 'HHL', clip: 'hhl', name: 'Turning cut', role: 'Crowd clear: pivots and hits in front, then behind', cost: 'Medium damage, 17f recovery' },
+  { input: 'HHL', clip: 'hhl', name: 'Reversing cut', role: 'Crowd clear: hits in front, then carries over the head and down behind you', cost: 'Medium damage, 17f recovery' },
   { input: 'HHH', clip: 'hhh', name: 'Rending leap', role: 'Max-damage finisher: hop and chop into the floor', cost: 'Longest tell (f24), 22f recovery, never breaks guard' },
 ];
