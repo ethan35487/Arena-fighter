@@ -23,14 +23,14 @@ import { duelistNode } from '../shared/duelistTree';
 export const RIG_SCALE = (PLAYER_H / DUELIST_RIG.hurtbox.h) * 1.1;
 
 /** Locomotion tuned to the sim's numbers (px/s on screen). Longer strides than the preview so a
- *  ~77 px fighter at 420 px/s runs at about 3 strides a second with planted feet, not a blur. */
-const GAME_TUNING: LocoTuning = { runSpeed: 420, stride: [16, 50], stance: [0.5, 0.28], jumpV: 960 };
+ *  ~77 px fighter at 360 px/s runs at about 3 strides a second with planted feet, not a blur. */
+const GAME_TUNING: LocoTuning = { runSpeed: 360, stride: [16, 50], stance: [0.5, 0.28], jumpV: 960 };
 
 const F = 1 / 60;
 const SIM_DASH_FRAMES = 11; // sim.ts DASH_FRAMES
 /** Light-input clips: the sim lets these move at up to 70% of run speed (sim.ts LIGHT_MOVE), so the legs step under them. */
 const LIGHT_CLIPS = new Set(['l1', 'l2', 'l3', 'hl', 'lhl', 'hll', 'hhl']);
-const LIGHT_TOP = 420 * 0.7; // px/s
+const LIGHT_TOP = 360 * 0.7; // px/s (sim RUN_SPEED x LIGHT_MOVE)
 const STEP_STANCE = 0.62; // share of the stride cycle a foot is planted
 
 const rigs = new Map<string, { rig: RigDef; ready: boolean }>();
