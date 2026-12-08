@@ -62,8 +62,8 @@ const parryBrain = (p: Pilot) => {
   return inc ? p.tap(B.SHIELD) : 0;
 };
 
-test('nine drills, every goal has text, ids are unique', () => {
-  assert.equal(DRILLS.length, 9);
+test('ten drills, every goal has text, ids are unique', () => {
+  assert.equal(DRILLS.length, 10);
   for (const d of DRILLS) {
     assert.equal(new Set(d.goals.map((g) => g.id)).size, d.goals.length, d.id);
     for (const g of d.goals) if (g.after) assert.ok(d.goals.some((x) => x.id === g.after), `${d.id}.${g.id} unlocks after a missing goal`);
@@ -127,6 +127,30 @@ test('dash drill: cleared by its demo-style inputs', () => {
     if (!run.done('air')) return k < 12 ? B.UP : k > 20 && k < 23 ? B.DASH | B.RIGHT : 0;
     return k < 3 ? B.DASH | (t % 240 < 120 ? B.LEFT : B.RIGHT) : k >= 9 && k < 18 ? B.UP : 0;
   });
+});
+
+test('recovery drill: double jump, air dash, up special, three times back on stage', () => {
+  const run = new TrainingRun(idx('recover'));
+  play(run, (p) => {
+    const me = p.me;
+    if (me.grounded || me.mode === 'dead') return 0;
+    const toward = me.x > 800 ? B.LEFT : B.RIGHT;
+    const falling = me.vy > 0 && me.mode === 'air';
+    if (falling && me.jumps > 0) return toward | p.tap(B.UP);
+    if (falling && me.airDashes > 0 && me.y > 560) return toward | (p.tap(B.DASH) ? B.UP | B.DASH : 0);
+    if (falling && !me.usedUpSpecial && me.y > 560) return p.tap(B.SPECIAL) ? B.UP | B.SPECIAL : toward;
+    return toward;
+  });
+});
+
+test('recovery demo flies back but ticks nothing', () => {
+  const run = new TrainingRun(idx('recover'));
+  for (let f = 0; f < 75; f++) run.tick(0);
+  run.startDemo();
+  let back = false;
+  for (let f = 0; f < 300; f++) { run.tick(0); if (run.me.grounded && run.me.x > 320 && run.me.x < 1280) back = true; }
+  assert.ok(back, 'demo did not get back on stage');
+  assert.deepEqual(run.prog, {});
 });
 
 test('strike drill: lights, heavies and a running light', () => {

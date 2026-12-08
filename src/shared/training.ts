@@ -62,6 +62,8 @@ export interface DrillDef {
   hint?: string;
   /** Show the closing timing ring on attackers' swings. */
   ring?: boolean;
+  /** No invisible walls at the stage edges (the recovery drill, and the spar). */
+  openEdges?: boolean;
   /** Keep damage and open edges (the spar). Drills reset everyone to 0% every frame and wall off the stage edges. */
   keepDamage?: boolean;
   demo?: DemoStep[];
@@ -120,6 +122,48 @@ export const DRILLS: DrillDef[] = [
     ],
   },
   {
+    id: 'recover', chapter: 'Move', title: 'Get back on stage', keys: ['W', 'Shift', 'I', 'A', 'D'], openEdges: true,
+    why: 'Fall too far off the stage and you lose a life. Save the up special for last: it only works once per trip.',
+    hint: 'Hold A/D toward the stage the whole time',
+    me: 800, bots: [],
+    goals: [
+      { id: 'jump', text: 'Off the edge: jump again in the air (W)' },
+      { id: 'dash', text: 'Off the edge: air dash up toward the stage (W + Shift)' },
+      { id: 'special', text: 'Off the edge: up special (W + I)' },
+      { id: 'land', text: 'Land back on the stage (any platform)', need: 3 },
+    ],
+    update(run) {
+      const me = run.me;
+      const off = me.x < MAIN.x1 || me.x > MAIN.x2;
+      if (me.mode === 'dead') { run.flags.launch = 0; run.flags.away = false; return; }
+      // put you off the edge (alternating sides) once you're standing, and again after each recovery
+      if (!run.flags.away && run.frames > 70 && me.grounded && run.state.frame >= ((run.flags.launch as number) || 0)) {
+        const side = (run.flags.side = run.flags.side === 1 ? -1 : 1) as number;
+        run.place(me, side > 0 ? MAIN.x2 + 150 : MAIN.x1 - 150);
+        Object.assign(me, { y: MAIN.y - 40, grounded: false, mode: 'air', vy: 2, facing: -side, jumps: 1, airDashes: 1, usedUpSpecial: false });
+        run.flags.away = true;
+        run.flags.byDemo = false;
+      }
+      if (run.demoOn) run.flags.byDemo = true; // a trip the demo flew doesn't count
+      if (run.flags.away && !run.flags.byDemo && !me.grounded) { // any time before you land counts
+        if (me.jumps < (run.flags.jumps as number ?? 1)) run.bump('jump');
+        if (me.airDashes < (run.flags.dashes as number ?? 1)) run.bump('dash');
+        if (me.usedUpSpecial) run.bump('special');
+      }
+      run.flags.jumps = me.jumps;
+      run.flags.dashes = me.airDashes;
+      if (run.flags.away && me.grounded && !off) { // any platform counts
+        run.flags.away = false;
+        run.flags.launch = run.state.frame + 50;
+        if (!run.flags.byDemo) { run.bump('land'); run.toast('Back on stage. Again!'); }
+      }
+    },
+    demo: [
+      { wait: 0, btn: B.LEFT, hold: 90 }, { wait: 10, btn: B.UP, hold: 6 },
+      { wait: 26, btn: B.LEFT | B.UP | B.DASH, hold: 3 }, { wait: 22, btn: B.UP | B.SPECIAL, hold: 4 },
+    ],
+  },
+  {
     id: 'strike', chapter: 'Fight', title: 'Light and heavy', keys: ['J', 'K', 'A', 'D'],
     why: 'Lights are quick and keep you moving. Heavies hit harder and hit everyone they touch, but you are committed.',
     me: 640, bots: [{ id: CYAN, x: 860, mode: 'stand' }],
@@ -154,7 +198,7 @@ export const DRILLS: DrillDef[] = [
   },
   {
     id: 'block', chapter: 'Defend', title: 'Block', keys: ['L'],
-    why: 'Holding L blocks every hit, but you can’t attack while you hold it. Let go to punish.',
+    why: 'Holding L blocks hits from the side you face (A/D turns it), but you can’t attack while you hold it. Let go to punish.',
     me: 700, bots: [{ id: CYAN, x: 800, mode: 'attack', btn: 'light', every: 90, gap: 62 }],
     goals: [
       { id: 'block', text: 'Hold L and block {Cyan}’s lights', need: 3 },
@@ -431,8 +475,9 @@ export class TrainingRun {
     step(this.state, inputs);
     this.frames++;
     this.idleFrames++;
-    if (!this.drill.keepDamage) {
-      for (const p of this.state.players) p.damage = 0;
+    for (const p of this.state.players) p.lives = TRAINING_CONFIG.startingLives; // Training never eliminates anyone
+    if (!this.drill.keepDamage) for (const p of this.state.players) p.damage = 0;
+    if (!this.drill.keepDamage && !this.drill.openEdges) {
       // nobody gets knocked (or walks) off the stage in a drill: an invisible wall at each edge of the main floor
       for (const p of this.state.players) {
         const x = Math.max(MAIN.x1 + 24, Math.min(MAIN.x2 - 24, p.x));
