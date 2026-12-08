@@ -58,5 +58,6 @@ function burst(s: GameState, p: Player) {
     q.vx = away * BURST_PUSH;
     q.hitstop = 0;
   }
+  p.stats.bursts++;
   s.events.push({ k: 'burst', v: p.id, x: p.x, y: p.y, r: BURST_RADIUS });
 }
