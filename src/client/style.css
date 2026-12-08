@@ -114,8 +114,13 @@ button.link { background: none; border: none; color: var(--neon); padding: 4px 0
 .card.me .nm::after { content: ' (you)'; color: var(--muted); font-weight: 400; }
 #help-hint { position: absolute; left: 12px; top: 12px; color: var(--muted); font-size: 12px; pointer-events: none; }
 #results { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(3, 4, 8, .7); }
-#standings { padding-left: 22px; }
-#standings li { margin: 4px 0; }
+#results .panel { max-height: 92vh; overflow-y: auto; }
+#match-stats { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13px; }
+#match-stats th { color: var(--muted); font-size: 11px; letter-spacing: .08em; font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--edge); text-align: right; cursor: help; }
+#match-stats td { padding: 2px 6px; text-align: right; font-variant-numeric: tabular-nums; border-bottom: 1px solid rgba(255, 255, 255, .04); }
+#match-stats th:nth-child(-n+2), #match-stats td:nth-child(-n+2) { text-align: left; }
+#match-stats td.place { color: var(--muted); width: 1%; }
+#match-stats td.zero { color: var(--muted); opacity: .5; }
 #bind-table { width: 100%; border-collapse: collapse; margin: 8px 0 14px; }
 #bind-table td { padding: 5px 4px; border-bottom: 1px solid var(--edge); }
 #bind-table td:last-child { text-align: right; }

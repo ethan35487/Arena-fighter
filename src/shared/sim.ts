@@ -11,6 +11,8 @@ import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
 import { emptyLoadout, Loadout, moveVariants } from './progression';
 import { trimSlots } from './cosmetics';
 import { burstOuts, trackStun } from './burst';
+import { emptyStats } from './matchStats';
+import type { MatchStats } from './matchStats';
 import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_GAP, PARRY_CHAIN_WINDOW } from './parryChain';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
@@ -127,6 +129,8 @@ export interface Player {
   /** Frames of continuous hit-stun so far, and frames since it last ended (burst.ts: the cap resets after STUN_RESET). */
   stunRun: number;
   stunFree: number;
+  /** Counters for the results screen (matchStats.ts). */
+  stats: MatchStats;
 }
 
 export type GameEvent =
@@ -308,7 +312,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0,
       guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0,
-      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0,
+      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, stats: emptyStats(),
     };
   });
   return {
@@ -1157,6 +1161,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   const inParry = (vic.mode === 'shield' || vic.mode === 'parry') && s.frame - vic.shieldPressFrame <= parryWindow(vic);
   // overhead air slash: comes down over a held guard as a normal hit (a parry still catches it)
   const overGuard = !!att && isOverhead(att, mv) && !isLeap(att, mv) && !inParry;
+  const heldGuard = vic.mode === 'shield' || vic.mode === 'shieldstun';
   if (!overGuard && (vic.mode === 'shield' || vic.mode === 'shieldstun' || inParry)) {
     if (inParry) {
       // Melee parries report where the blade met the body (the hitbox centre, clamped to the
@@ -1180,6 +1185,8 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
       vic.hitstop = 6;
       att.moveHit = true;
       setFocus(att, vic);
+      att.stats.guardBreaks++;
+      att.stats.overheads++;
       s.events.push({ k: 'guardbreak', a: att.id, v: vic.id, x: vic.x, y: vic.y - PLAYER_H / 2 });
       return 'block';
     }
@@ -1201,6 +1208,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
       setMode(vic, 'shieldstun', Math.floor(mv.dmg * 0.7) + 3);
       vic.vx = dir * BLOCK_PUSH;
     }
+    vic.stats.blocks++;
     s.events.push({ k: 'block', a: att ? att.id : creditId, v: vic.id, x: cx, y: cy });
     // blocking fills your own guard meter; if that breaks it, you're knocked out of guard into a stagger
     const by = att ?? s.players.find((q) => q.id === creditId);
@@ -1291,6 +1299,8 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     att.combo++;
     att.comboTimer = COMBO_RESET;
   }
+  if (att && overGuard && heldGuard) att.stats.overheads++;
+  if (att && mv.name.endsWith('riposte')) att.stats.ripostes++;
   s.events.push({ k: 'hit', a: creditId, v: vic.id, dmg, x: cx, y: cy, kb, riposte: mv.name.endsWith('riposte') || undefined });
   return 'hit';
 }
@@ -1328,6 +1338,7 @@ function addGuardPip(s: GameState, p: Player, by: Player, n = 1) {
   if ((p.guardPips += n) < GUARD_PIPS - 1e-6) return false;
   p.guardPips = 0;
   p.guardBroken = GUARD_BROKEN_FRAMES;
+  by.stats.guardBreaks++;
   s.events.push({ k: 'guardbreak', a: by.id, v: p.id, x: p.x, y: p.y - PLAYER_H / 2 });
   return true;
 }
@@ -1352,6 +1363,9 @@ function blockedHeavy(att: Player | null, mv: Move) {
 function parry(s: GameState, vic: Player, att: Player | null, x: number, y: number, perfect: boolean) {
   s.events.push({ k: 'parry', a: att ? att.id : -1, v: vic.id, x, y, perfect });
   chainParry(s, vic);
+  vic.stats.parries++;
+  if (perfect) vic.stats.perfectParries++;
+  vic.stats.bestChain = Math.max(vic.stats.bestChain, vic.parryChain + 1);
   if (att) addGuardPip(s, att, vic);
   if (att) setFocus(vic, att); // you're in a duel with whoever you parried
   vic.flash = perfect ? 10 : 6;

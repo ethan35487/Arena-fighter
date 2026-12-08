@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ARCHETYPES, Arch, GameEvent, GameState } from '../shared/sim';
+import { ARCHETYPES, Arch, GameEvent, GameState, Player } from '../shared/sim';
 import type { LobbyPlayer, ServerMsg } from '../shared/protocol';
 import type { GameConfig } from '../shared/config';
 import { ACTIONS } from '../shared/input';
@@ -9,6 +9,7 @@ import { Keyboard, ACTION_LABELS, keyName } from './keys';
 import { Predictor } from './predict';
 import { NetStats } from './netStats';
 import { RenderSmoother } from './smooth';
+import { RemoteInterp, eventIds } from './interp';
 import { applyPatch } from '../shared/delta';
 import { ArenaScene, TRIM_CSS } from './render';
 import { Training } from './training';
@@ -55,6 +56,8 @@ let myArch: Arch = (ARCHETYPES.includes(store('arena-fighter.arch') as Arch) ? s
 let predictor: Predictor | null = null;
 let scene: ArenaScene | null = null;
 const smoother = new RenderSmoother();
+/** Other fighters are drawn from server snapshots, slightly in the past (interp.ts). */
+const interp = new RemoteInterp();
 /** The last server snapshot, the base that delta snapshots patch. */
 let netBase: GameState | null = null;
 
@@ -274,10 +277,16 @@ net.onMsg = (m: ServerMsg) => {
       else break; // missed the base: wait for the next keyframe (at most a second)
       if (!predictor) startGame(state);
       predictor!.onSnapshot(state, m.ack);
+      interp.push(state, performance.now());
       netStats.snap(performance.now(), m.sv);
       if (m.ev.length) {
         matchEvents.push(...m.ev);
-        scene?.playEvents(m.ev, state);
+        // effects you are part of play now, in step with your predicted fighter; the rest wait until the
+        // interpolated fighters they belong to reach that frame (the scene releases them)
+        const mine = (e: GameEvent) => { const ids = eventIds(e); return !ids.length || ids.includes(myId); };
+        const ownFx = m.ev.filter(mine);
+        if (ownFx.length) scene?.playEvents(ownFx, state);
+        interp.queue(m.ev.filter((e) => !mine(e)), state.frame);
         feed(m.ev, state);
       }
       break;
@@ -292,6 +301,8 @@ function startGame(state: GameState) {
   predictor.reset(state);
   smoother.reset();
   smoother.onTick(state);
+  interp.reset();
+  interp.push(state, performance.now());
   lastEnded = false;
   matchEvents = [];
   $('results').classList.add('hidden');
@@ -308,6 +319,7 @@ function ensureGame(): ArenaScene {
     scene = new ArenaScene();
     scene.getState = () => (training.active ? training.state : predictor?.state ?? null);
     scene.smoother = smoother;
+    scene.getInterp = () => (training.active ? null : interp);
     scene.getAlpha = () => acc / STEP;
     scene.lowFx = lowFx;
     game = new Phaser.Game({
@@ -400,7 +412,8 @@ function updateStats(now: number) {
     if (showStats && predictor) {
       statsBox().textContent = `${fps} FPS · ${pingMs < 0 ? '…' : Math.round(pingMs) + ' ms'}${lowFx ? ' · Low FX' : ''}`;
       const net2 = netStats.line(pingMs);
-      if (net2) statsBox().textContent += `\n${net2}`;
+      // buf: how far behind the newest snapshot other fighters are drawn (interpolation buffer, grows with jitter)
+      if (net2) statsBox().textContent += `\n${net2} · buf ${Math.round(interp.delay * STEP)} ms`;
     }
   }
   if (showStats && predictor && now - lastPing > 1000) {
@@ -490,11 +503,36 @@ function banner(text: string, color: string) {
   setTimeout(() => b.textContent === text && (b.textContent = ''), 2500);
 }
 
+const STAT_COLUMNS: { head: string; tip: string; get: (p: Player) => number }[] = [
+  { head: 'KO', tip: 'Knock-outs', get: (p) => p.kills },
+  { head: 'PARRY', tip: 'Parries landed', get: (p) => p.stats.parries },
+  { head: 'PERFECT', tip: 'Perfect parries', get: (p) => p.stats.perfectParries },
+  { head: 'BLOCK', tip: 'Attacks blocked', get: (p) => p.stats.blocks },
+  { head: 'G-BREAK', tip: 'Guards broken in others', get: (p) => p.stats.guardBreaks },
+  { head: 'BURST', tip: 'Hit-stun burst-outs', get: (p) => p.stats.bursts },
+  { head: 'OVERHEAD', tip: 'Overheads landed over a guard', get: (p) => p.stats.overheads },
+  { head: 'CHAIN', tip: 'Longest parry chain (parries in a row)', get: (p) => p.stats.bestChain },
+  { head: 'RIPOSTE', tip: 'Ripostes landed', get: (p) => p.stats.ripostes },
+];
+
+/** Results table: one row per player in placement order, one column per counted mechanic. */
+function statsTable(s: GameState, order: Player[]) {
+  const head = STAT_COLUMNS.map((c) => `<th title="${c.tip}">${c.head}</th>`).join('');
+  const rows = order.map((p) => {
+    const cells = STAT_COLUMNS.map((c) => {
+      const n = c.get(p);
+      return `<td${n ? '' : ' class="zero"'}>${n}</td>`;
+    }).join('');
+    return `<tr><td class="place">${p.placement || '-'}</td><td>${nameOf(s, p.id)} <span class="muted">${ARCH_INFO[p.arch].name}</span></td>${cells}</tr>`;
+  }).join('');
+  return `<tr><th></th><th></th>${head}</tr>${rows}`;
+}
+
 function showResults(s: GameState) {
   const w = s.players.find((p) => p.id === s.winner);
   $('winner').innerHTML = w ? `${nameOf(s, w.id)} wins!` : 'Draw!';
   const order = [...s.players].sort((a, b) => (a.placement || 99) - (b.placement || 99));
-  $('standings').innerHTML = order.map((p) => `<li>${nameOf(s, p.id)} <span class="muted">· ${ARCH_INFO[p.arch].name} · ${p.kills} KO</span></li>`).join('');
+  $('match-stats').innerHTML = statsTable(s, order);
   $('xp-result').innerHTML = awardXp(s);
   $('results').classList.remove('hidden');
 }
