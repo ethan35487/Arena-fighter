@@ -1,11 +1,10 @@
 # Arena Fighter (working title)
 
 A browser-based, side-view 2D multiplayer arena fighter for 2–8 players. Friends join
-with a room code or link, grab swords off the floor, and knock each other through the
-blast zones. Last player standing wins.
+with a room code or link and knock each other through the blast zones. Last player standing wins.
 
 This is the **first playable prototype**: placeholder Cyber-Neon art, one arena, four
-archetypes, and the Sword.
+archetypes.
 
 > **All rights reserved.** You're welcome to look at the code, but you may not use, copy,
 > modify, host, or monetise this game or any part of it without written permission from
@@ -88,7 +87,6 @@ public `https://...trycloudflare.com` link that works from anywhere.
 | Light / Heavy / Special | J / K / L |
 | Shield (hold) / parry (tap) | I |
 | Dash / dodge | Shift or O |
-| Pick up weapon | U |
 
 Press **H** in game, or click **Controls** in the menu, to see and rebind keys.
 
@@ -112,19 +110,16 @@ Press **H** in game, or click **Controls** in the menu, to see and rebind keys.
 - **Sudden death** after 3 minutes (host can change): lives stop recharging and the blast zones close in.
 - Last player standing wins. A solo room is practice mode and never ends.
 
-## Archetypes and the Sword
+## Archetypes
 
-Everyone has the same unarmed and Sword movesets. Each archetype adds a base trait and its own Sword twist.
+Everyone has the same base moveset. Each archetype adds a base trait.
 
-| Archetype | Base trait | Sword twist |
-|---|---|---|
-| Duelist | Longer cancel windows; can chain light → light and cancel on block | **Blade Dance:** each hit in a combo makes your next attack faster (up to 3 frames) |
-| Brawler | Heavy attacks have super armour against hits of 8 damage or less | **Greatsword Grip:** slower, fully armoured heavy swings that break shields |
-| Skirmisher | Two air-dashes | **Dash-Slash:** your dash cuts through enemies |
-| Warden | Larger parry window | **Counter-Edge:** a parry with the sword fires a guaranteed counter-slash |
-
-Swords spawn on platforms (one per two players). Press U to pick up. You drop it when you die.
-(Throwing is switched off for now: set `FEATURES.throwing` in `src/shared/config.ts` to bring it back.)
+| Archetype | Base trait |
+|---|---|
+| Duelist | Longer cancel windows; can chain light → light and cancel on block |
+| Brawler | Heavy attacks have super armour against hits of 8 damage or less |
+| Skirmisher | Two air-dashes |
+| Warden | Larger parry window |
 
 ## How it works
 

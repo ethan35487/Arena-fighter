@@ -21,11 +21,11 @@ import {
 import { CosmeticSlot, DEFAULT_LOADOUT, SLOTS, TRIMS, cosmeticsFor, lockedCosmeticsRemoved } from '../shared/cosmetics';
 import { mountHero, runHero, setHero } from './menuHero';
 
-const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string; twist: string }> = {
-  duelist: { name: 'Duelist', style: 'Fast, technical combos', trait: 'Longer cancel windows; can chain light into light and cancel on block.', twist: 'Sword: Blade Dance. Each hit in a combo makes your next attack faster.' },
-  brawler: { name: 'Brawler', style: 'Heavy hits, armour', trait: 'Heavy attacks have super armour against hits of 8 damage or less.', twist: 'Sword: Greatsword Grip. Slower, fully armoured heavy swings that break shields.' },
-  skirmisher: { name: 'Skirmisher', style: 'Mobility, hit-and-run', trait: 'Two air-dashes instead of one.', twist: 'Sword: Dash-Slash. Your dash cuts through anyone in the way.' },
-  warden: { name: 'Warden', style: 'Defence and punishes', trait: 'A larger parry window.', twist: 'Sword: Counter-Edge. A parry with the sword fires a guaranteed counter-slash.' },
+const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string }> = {
+  duelist: { name: 'Duelist', style: 'Fast, technical combos', trait: 'Longer cancel windows; can chain light into light and cancel on block.' },
+  brawler: { name: 'Brawler', style: 'Heavy hits, armour', trait: 'Heavy attacks have super armour against hits of 8 damage or less.' },
+  skirmisher: { name: 'Skirmisher', style: 'Mobility, hit-and-run', trait: 'Two air-dashes instead of one.' },
+  warden: { name: 'Warden', style: 'Defence and punishes', trait: 'A larger parry window.' },
 };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -102,7 +102,7 @@ function renderAllArchs() {
 function renderArchs(el: HTMLElement, compact: boolean) {
   el.innerHTML = ARCHETYPES.map((a) => {
     const i = ARCH_INFO[a];
-    return `<button class="arch ${a === myArch ? 'on' : ''}" data-arch="${a}"><b>${i.name} <span class="lv">Lv ${fighterLevel(profile, a)}</span></b><small>${i.style}. ${i.trait}</small><small class="twist">${i.twist}</small></button>`;
+    return `<button class="arch ${a === myArch ? 'on' : ''}" data-arch="${a}"><b>${i.name} <span class="lv">Lv ${fighterLevel(profile, a)}</span></b><small>${i.style}. ${i.trait}</small></button>`;
   }).join('');
   el.querySelectorAll<HTMLButtonElement>('.arch').forEach((b) =>
     b.addEventListener('click', () => {
@@ -408,7 +408,7 @@ function updateHud(s: GameState) {
         const heat = Math.min(1, p.damage / 150);
         const col = `rgb(255,${Math.round(255 - heat * 200)},${Math.round(255 - heat * 220)})`;
         const pips = Array.from({ length: s.config.maxLives }, (_, i) => `<span class="pip" style="background:${i < p.lives ? trim : '#222a3d'}"></span>`).join('');
-        const status = p.mode === 'dead' ? 'respawning' : p.eliminated ? 'OUT' : p.weapon ? '⚔ sword' : '';
+        const status = p.mode === 'dead' ? 'respawning' : p.eliminated ? 'OUT' : '';
         return `<div class="card ${p.eliminated ? 'out' : ''} ${s.leader === p.id ? 'leader' : ''} ${p.id === myId ? 'me' : ''}" style="border-top-color:${trim}">
           <div class="nm" style="color:${trim}">${s.leader === p.id ? '♛ ' : ''}${esc(p.name)}</div>
           <div class="ar">${ARCH_INFO[p.arch].name}</div>

@@ -25,7 +25,6 @@ export interface Stage {
   /** Smallest blast zone at the end of the sudden-death shrink. */
   blastMin: { l: number; r: number; t: number; b: number };
   respawn: { x: number; y: number }[];
-  weaponSpawns: { x: number; y: number }[];
   /** Camera zoom limits (1 = 1600x900 of world on screen). minZoom is the widest it ever goes; client/camera.ts
    *  also keeps fighters 80 to 130 screen px tall, which can tighten both. */
   camera: { minZoom: number; maxZoom: number };
@@ -50,12 +49,6 @@ const FOUNDRY: Stage = {
     { x: 800, y: 310 },
     { x: 555, y: 470 },
     { x: 1045, y: 470 },
-  ],
-  weaponSpawns: [
-    { x: 800, y: 300 },
-    { x: 555, y: 460 },
-    { x: 1045, y: 460 },
-    { x: 800, y: 630 },
   ],
   // never wider than the old fixed view (the whole stage fits); it zooms in on a close fight
   camera: { minZoom: 1, maxZoom: 1.6 },
@@ -85,12 +78,6 @@ const FOUNDRY_XL: Stage = {
     { x: 1510, y: 600 },
     { x: 760, y: 750 },
     { x: 1840, y: 750 },
-  ],
-  weaponSpawns: [
-    { x: 1300, y: 440 },
-    { x: 760, y: 740 },
-    { x: 1840, y: 740 },
-    { x: 1300, y: 890 },
   ],
   // at 0.8 the whole 1600 px deck plus 200 px of air fits (on screens big enough to keep fighters 80 px tall)
   camera: { minZoom: 0.8, maxZoom: 1.6 },

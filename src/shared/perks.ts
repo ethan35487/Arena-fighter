@@ -9,9 +9,8 @@
 //    Featherframe / Anchor Core), so every build gives something up.
 
 import type { Arch } from './sim';
-import { FEATURES } from './config';
 
-export type PerkTag = 'dash' | 'guard' | 'weight' | 'output' | 'target' | 'combo' | 'weapon' | 'heavy';
+export type PerkTag = 'dash' | 'guard' | 'weight' | 'output' | 'target' | 'combo' | 'heavy';
 
 export interface PerkDef {
   /** Unlock id, namespaced as the mastery model expects. */
@@ -44,9 +43,6 @@ export interface PerkMods {
   otherKbMul: number;
   cancelWindowAdd: number;
   lightDmgAdd: number;
-  swordDmgAdd: number;
-  thrownDmgAdd: number;
-  throwSpeedMul: number;
   heavyArmor: number;
   heavyStartupAdd: number;
 }
@@ -54,8 +50,8 @@ export interface PerkMods {
 export const NEUTRAL_MODS: PerkMods = {
   dashCdAdd: 0, dashSpeedMul: 1, dodgeIframeAdd: 0, parryWindowAdd: 0, shieldMul: 1,
   airSpeedMul: 1, jumpMul: 1, kbTakenMul: 1, dmgDealtMul: 1, dmgTakenMul: 1,
-  leaderKbMul: 1, otherKbMul: 1, cancelWindowAdd: 0, lightDmgAdd: 0, swordDmgAdd: 0,
-  thrownDmgAdd: 0, throwSpeedMul: 1, heavyArmor: 0, heavyStartupAdd: 0,
+  leaderKbMul: 1, otherKbMul: 1, cancelWindowAdd: 0, lightDmgAdd: 0,
+  heavyArmor: 0, heavyStartupAdd: 0,
 };
 
 export const MAX_PERKS = 3;
@@ -104,11 +100,6 @@ const ALL_PERKS: PerkDef[] = [
     mods: { kbTakenMul: 0.9, airSpeedMul: 0.9, jumpMul: 0.94 },
   },
   {
-    id: 'perk:scavenger', name: 'Scavenger', tag: 'weapon', level: 12,
-    plus: 'Thrown sword flies 25% faster, +3 damage', minus: 'Held-sword attacks deal 1 less damage',
-    mods: { throwSpeedMul: 1.25, thrownDmgAdd: 3, swordDmgAdd: -1 },
-  },
-  {
     id: 'perk:iron-frame', name: 'Iron Frame', tag: 'heavy', level: 14, excludes: ['brawler'],
     plus: 'Heavy attacks shrug off hits of 5 damage or less', minus: 'Heavy attacks start 2 frames slower',
     mods: { heavyArmor: 5, heavyStartupAdd: 2 },
@@ -120,9 +111,7 @@ const ALL_PERKS: PerkDef[] = [
   },
 ];
 
-/** Perks that only buff throwing are left out while throwing is off (saved loadouts drop them). */
-const THROW_PERKS = new Set(['perk:scavenger']);
-export const PERKS: PerkDef[] = ALL_PERKS.filter((p) => FEATURES.throwing || !THROW_PERKS.has(p.id));
+export const PERKS: PerkDef[] = ALL_PERKS;
 
 const BY_ID = new Map<string, PerkDef>(PERKS.map((p) => [p.id, p]));
 

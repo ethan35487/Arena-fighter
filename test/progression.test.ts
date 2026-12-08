@@ -156,41 +156,20 @@ test('Duelist: Ghost Step carries you through and behind them', () => {
   assert.ok(a.x > b.x, `ended behind them: ${a.x.toFixed(0)} vs ${b.x.toFixed(0)}`);
 });
 
-function parryArmed(moves: Record<string, string>) {
-  const s = duel(moves, 'brawler');
-  const [d, br] = s.players;
-  br.weapon = 'sword';
-  br.x = d.x + 45;
-  br.facing = -1;
-  step(s, { 1: 0, 2: B.LIGHT });
-  step(s, { 1: B.SHIELD, 2: 0 });
-  let stunAt = -1;
-  for (let i = 0; i < 8; i++) {
+test('Duelist: Deflect stuns the parried attacker; the old Disarm unlock is gone and falls back to Deflect', () => {
+  assert.ok(!MOVE_UNLOCKS.some((u) => u.id === 'move:duelist.riposte.disarm'));
+  for (const moves of [{}, { riposte: 'move:duelist.riposte.disarm' }] as Record<string, string>[]) {
+    const s = duel(moves, 'brawler');
+    const [d, br] = s.players;
+    br.x = d.x + 45;
+    br.facing = -1;
+    step(s, { 1: 0, 2: B.LIGHT });
     step(s, { 1: B.SHIELD, 2: 0 });
-    if (stunAt < 0 && br.mode === 'stunned') stunAt = br.timer;
+    for (let i = 0; i < 8; i++) step(s, { 1: B.SHIELD, 2: 0 });
+    assert.equal(br.mode, 'stunned');
+    for (let i = 0; i < 30; i++) step(s, {});
+    assert.equal(br.mode, 'stunned', 'full Deflect stun');
   }
-  return { s, br, stunAt };
-}
-
-test('Duelist: Deflect keeps the long stun and leaves their sword', () => {
-  const { s, br } = parryArmed({});
-  assert.equal(br.mode, 'stunned');
-  assert.equal(br.weapon, 'sword');
-  assert.equal(s.items.length, 0);
-});
-
-test('Duelist: Disarm knocks their sword away for a shorter stun', () => {
-  const deflect = parryArmed({});
-  const disarm = parryArmed({ riposte: 'move:duelist.riposte.disarm' });
-  assert.equal(disarm.br.weapon, null);
-  assert.equal(disarm.s.items.length, 1);
-  // Both were stunned on the same frame; Disarm's stun ends 18 frames sooner (both sit out the 8f parry hit-stop first).
-  for (let i = 0; i < 30; i++) {
-    step(deflect.s, {});
-    step(disarm.s, {});
-  }
-  assert.equal(deflect.br.mode, 'stunned');
-  assert.notEqual(disarm.br.mode, 'stunned');
 });
 
 console.log(`\n${passed} progression tests passed`);

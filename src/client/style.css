@@ -44,10 +44,8 @@ button.link { background: none; border: none; color: var(--neon); padding: 4px 0
 .arch { text-align: left; padding: 10px 12px; border-radius: 8px; background: #0a0e18; border: 1px solid var(--edge); }
 .arch b { display: block; font-size: 15px; color: #fff; }
 .arch small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
-.arch .twist { color: #9fb4e0; }
 .arch.on { border-color: var(--neon); box-shadow: 0 0 0 1px var(--neon), 0 0 18px rgba(0, 240, 255, .2); }
 .archs.compact .arch small { display: none; }
-.archs.compact .arch .twist { display: block; }
 .lobby-head { display: flex; gap: 24px; justify-content: space-between; flex-wrap: wrap; }
 .room-code { font-size: 54px; font-weight: 800; letter-spacing: 10px; color: #fff; text-shadow: 0 0 18px rgba(0, 240, 255, .6); line-height: 1; }
 .share { min-width: 0; flex: 1; max-width: 460px; }

@@ -83,8 +83,6 @@ export function botInput(s: GameState, me: Player, brain: BotBrain): number {
     if (dy < -60 && me.grounded) tap(B.JUMP);
     if (dy > 60 && me.grounded) b |= B.DOWN;
   }
-  // Grab a nearby sword.
-  if (!me.weapon && s.items.some((i) => Math.abs(i.x - me.x) < 40 && Math.abs(i.y - me.y) < 40)) tap(B.PICKUP);
   brain.last = b;
   return b;
 }

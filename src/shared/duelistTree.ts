@@ -19,7 +19,7 @@ export interface TreeNode {
   link: number;
   /** Combo window: [open, cancel, close] in frames from the move's start. */
   win?: [number, number, number];
-  /** Sim move names (unarmed; the sword form is picked at run time). `finisher` means the player's finisher slot. */
+  /** Sim move names. `finisher` means the player's finisher slot. */
   routes?: { light?: string; heavy?: string };
   /** Minimum hit-stun the move causes, frames (the rig's hit.stun). */
   stun?: number;
@@ -29,7 +29,7 @@ export interface TreeNode {
   hb?: { x: number; y: number; w: number; h: number; centred?: boolean };
 }
 
-/** Keyed by sim move name (without `sword_`). */
+/** Keyed by sim move name. */
 export const DUELIST_TREE: Record<string, TreeNode> = {
   // L branch
   jab: { clip: 'l1', f: [11, 4, 13], link: 2, win: [12, 15, 24], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 18 },
@@ -60,4 +60,4 @@ export const DUELIST_TREE: Record<string, TreeNode> = {
   downAirLight: { clip: 'jumpLight', f: [8, 5, 12], link: 0, stun: 18 },
 };
 
-export const duelistNode = (moveName: string): TreeNode | undefined => DUELIST_TREE[moveName.replace('sword_', '')];
+export const duelistNode = (moveName: string): TreeNode | undefined => DUELIST_TREE[moveName];
