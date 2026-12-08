@@ -55,9 +55,14 @@ export const DUELIST_TREE: Record<string, TreeNode> = {
   // Moves outside the strings, slowed to the rig's parryable timings.
   downLight: { clip: 'l2', f: [11, 4, 14], link: 0, stun: 18 },
   upLight: { clip: 'l1', f: [11, 4, 13], link: 0, stun: 18 },
-  airLight: { clip: 'jumpLight', f: [8, 5, 12], link: 0, stun: 18, hb: { x: 38, y: -40, w: 92, h: 92 } }, // Aerial crescent: over the top, down the front diagonal
-  upAirLight: { clip: 'jumpLight', f: [8, 5, 12], link: 0, stun: 18 },
-  downAirLight: { clip: 'jumpLight', f: [8, 5, 12], link: 0, stun: 18 },
+  airLight: { clip: 'jumpLight', f: [8, 5, 8], link: 0, stun: 18, hb: { x: 38, y: -40, w: 92, h: 92 } }, // Aerial crescent: over the top, down the front diagonal
+  upAirLight: { clip: 'jumpLight', f: [8, 5, 8], link: 0, stun: 18 },
+  // Overheads (Ethan, 8 Dec): every Duelist air attack comes down over a held guard; the air heavies are the
+  // Leaping slash, which also BREAKS a guard on contact. Long recovery = the low finish held until landing.
+  airHeavy: { clip: 'jumpHeavy', f: [16, 10, 34], link: 0, stun: 33, hb: { x: 40, y: -52, w: 100, h: 116 } }, // Leaping slash: hop, wheel over the top and down the front
+  upAirHeavy: { clip: 'jumpHeavy', f: [16, 10, 34], link: 0, stun: 33, hb: { x: 40, y: -52, w: 100, h: 116 } },
+  downAirHeavy: { clip: 'jumpHeavy', f: [16, 10, 34], link: 0, stun: 33, hb: { x: 40, y: -52, w: 100, h: 116 } },
+  downAirLight: { clip: 'jumpLight', f: [8, 5, 8], link: 0, stun: 18 },
 };
 
 export const duelistNode = (moveName: string): TreeNode | undefined => DUELIST_TREE[moveName];

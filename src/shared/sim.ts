@@ -230,6 +230,17 @@ export const GUARD_BROKEN_FRAMES = 90; // 1.5 s with no guard and no parry
 const GUARD_PIP_DECAY = 180; // a pip drains 3 s after your last one, then one every 3 s (Ethan)
 // Combo assist (Ethan approved 2026-12-07/08, from the Duelist preview): stick to whoever you're comboing in a crowd.
 const COMBO_KB = 0.5; // combo links push half as far and keep a grounded target on the ground (hit-stun still from full kb)
+// Overheads (Ethan, 8 Dec): Duelist air attacks hit over a held guard (a parry still beats them). The air heavy
+// (Leaping slash) hops up and over, BREAKS a guard it meets, and links into a ground combo when it connects;
+// a whiff lands into a long, punishable recovery.
+export const LEAP_HOP_V = -9.33; // 560 px/s hop on the press
+const LEAP_FWD = 5; // at least 300 px/s forward carry
+export const LEAP_HIT_LAND = 4; // landing after a leap that connected (hit or guard break): act from f4
+export const LEAP_WHIFF_LAND = 34; // landing after a whiffed leap
+export const OVERHEAD_BREAK_STUN = 42; // guard-break stagger from a leap (the meter break's StaggerEnd)
+const LEAP_KB = 0.45; // small push, no pop-up: the target stays in reach of the follow-up
+export const isOverhead = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && (mv.tier === 1 || mv.tier === 2);
+export const isLeap = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && mv.tier === 2;
 const STICKY_MOVES = new Set(['jab', 'sideLight', 'hl', 'ghostStep']); // the light links (Duelist L1, L2, Pommel, dash light)
 const STICK_GAP = 46; // after a link the attacker slides toward this distance (feet to feet)...
 const STICK_MAX = 16; // ...by at most this many px...
@@ -745,6 +756,11 @@ function startMove(s: GameState, p: Player, mv: Move) {
   }
   if (mv.name === 'upSpecial') p.usedUpSpecial = true;
   if (mv.name === 'sideSpecial' && !p.grounded) p.usedSideSpecial = true;
+  if (isLeap(p, mv)) { // Leaping slash: a fresh hop up and over, carried forward (the leap is the tell)
+    p.vy = Math.min(p.vy, LEAP_HOP_V);
+    p.vx = p.facing * Math.max(p.vx * p.facing, LEAP_FWD);
+    p.grounded = false;
+  }
 }
 
 /** How far (px, signed) a grounded player can move by dx without their feet leaving the platform they stand on. */
@@ -888,8 +904,14 @@ function updateAttack(s: GameState, p: Player) {
 
   const wasGrounded = p.grounded;
   integrate(s, p, true, MAX_FALL, base === 'upSpecial' && f < mv.startup + mv.active ? 0.5 : 1);
-  if (!wasGrounded && p.grounded && mv.aerial && f > 1) {
-    setMode(p, 'landing', mv.landLag ?? 4);
+  const duelAir = p.arch === 'duelist' && mv.aerial;
+  if (!wasGrounded && p.grounded && mv.aerial && f > 1 && !(duelAir && f < p.mvStartup + p.mvActive)) {
+    setMode(p, 'landing', isLeap(p, mv) ? (p.moveHit ? LEAP_HIT_LAND : LEAP_WHIFF_LAND) : mv.landLag ?? 4);
+    return;
+  }
+  // Duelist air swing that touched down early: it finishes its live frames on the floor, then lands
+  if (duelAir && p.grounded && f >= p.mvStartup + p.mvActive) {
+    setMode(p, 'landing', isLeap(p, mv) ? (p.moveHit ? LEAP_HIT_LAND : LEAP_WHIFF_LAND) : mv.landLag ?? 4);
     return;
   }
   if (f >= p.mvTotal) {
@@ -1102,7 +1124,9 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   const cy = vic.y - PLAYER_H / 2;
 
   const inParry = (vic.mode === 'shield' || vic.mode === 'parry') && s.frame - vic.shieldPressFrame <= parryWindow(vic);
-  if (covered && (vic.mode === 'shield' || vic.mode === 'shieldstun' || inParry)) {
+  // overhead air slash: comes down over a held guard as a normal hit (a parry still catches it)
+  const overGuard = !!att && isOverhead(att, mv) && !isLeap(att, mv) && !inParry;
+  if (covered && !overGuard && (vic.mode === 'shield' || vic.mode === 'shieldstun' || inParry)) {
     if (inParry) {
       // Melee parries report where the blade met the body (the hitbox centre, clamped to the
       // hurtbox), so the clash flash sits there and the rig can pick a low or high deflect.
@@ -1113,6 +1137,20 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
       }
       parry(s, vic, att, cx, py, s.frame - vic.shieldPressFrame <= PERFECT_PARRY);
       return 'parry';
+    }
+    if (att && isLeap(att, mv)) {
+      // Leaping slash meets a held guard: the guard shatters (same as the meter break) into a stagger
+      vic.guardPips = 0;
+      vic.guardPipTimer = 0;
+      vic.guardBroken = GUARD_BROKEN_FRAMES;
+      setMode(vic, 'shieldbreak', OVERHEAD_BREAK_STUN);
+      vic.vx = dir * 2;
+      att.hitstop = 6;
+      vic.hitstop = 6;
+      att.moveHit = true;
+      setFocus(att, vic);
+      s.events.push({ k: 'guardbreak', a: att.id, v: vic.id, x: vic.x, y: vic.y - PLAYER_H / 2 });
+      return 'block';
     }
     vic.shieldContact = true;
     vic.shieldHp -= att ? moveShieldDmg(att, mv) : mv.dmg * 1.4;
@@ -1183,6 +1221,9 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     const px = Math.max(0, Math.min(STICK_MAX, Math.abs(vic.x - att!.x) + drift - STICK_GAP));
     att!.stickPx = dir * px;
     att!.stickStep = px / STICK_FRAMES;
+  } else if (att && isLeap(att, mv)) {
+    vic.vx = dir * kb * LEAP_KB;
+    vic.vy = vic.grounded ? 0 : -kb * LEAP_KB * 0.5;
   } else {
     vic.vx = lx * kb;
     vic.vy = -ly * kb;

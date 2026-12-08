@@ -456,29 +456,35 @@ const DASH_H: Key[] = [ // run-up uppercut: two quick strides with the blade dra
   { t: F(40), still: true, pose: GUARD },
 ];
 
-const JUMP_L: Key[] = [ // aerial crescent: blade raised behind the head, cut over the top and down the front diagonal
+const JUMP_L: Key[] = [ // quick air slash (overhead): one hand flicks the blade from straight up down the front diagonal
   { t: 0, still: true, pose: AIR },
-  { t: F(4), still: true, pose: A({ local: { torso: -4, head: 4, arm_f_upper: 170, arm_f_lower: 40, hand_f: 0 }, world: { katana: 128 } }) },
-  { t: F(6.5), pose: A({ local: { torso: -12, head: 10, arm_f_upper: 130, arm_f_lower: 14, hand_f: 0 }, world: { katana: 60 } }) },
-  { t: F(8.5), pose: A({ local: { torso: -18, head: 16, arm_f_upper: 92, arm_f_lower: 4, hand_f: 0 }, world: { katana: -4 } }) },
-  { t: F(11), still: true, pose: A({ local: { torso: -22, head: 20, arm_f_upper: 60, arm_f_lower: 4, hand_f: 0 }, world: { katana: -52 } }) },
-  { t: F(22), still: true, pose: AIR },
+  { t: F(4), still: true, pose: A({ local: { torso: -2, head: 2, arm_f_upper: 158, arm_f_lower: 30, hand_f: 0 }, world: { katana: 100 } }) },
+  { t: F(6), pose: A({ local: { torso: -10, head: 8, arm_f_upper: 128, arm_f_lower: 12, hand_f: 0 }, world: { katana: 56 } }) },
+  { t: F(8), pose: A({ local: { torso: -16, head: 14, arm_f_upper: 96, arm_f_lower: 4, hand_f: 0 }, world: { katana: 8 } }) },
+  { t: F(10.5), still: true, pose: A({ local: { torso: -20, head: 18, arm_f_upper: 70, arm_f_lower: 2, hand_f: 0 }, world: { katana: -38 } }) },
+  { t: F(18), still: true, pose: AIR },
 ];
 
-const PLUNGE_DIVE = A({ root: { y: 0 }, local: { torso: 0, head: 10, arm_f_upper: 10, arm_f_lower: 10, hand_f: 0 }, world: { katana: -90, foot_f: -20, foot_b: -30 }, ik: { leg_f: { x: 10, y: HIP + 88 }, leg_b: { x: -12, y: HIP + 86 }, arm_b: { ...GRIP } } });
-const JUMP_H: Key[] = [ // plunge: hang, invert the blade, dive point-first
+// leaping slash (overhead): hop with knees tucked and the blade wound two-handed behind the shoulders,
+// then one big wheel over the top and down the front, legs reaching for the floor; the low finish holds until landing
+const LEAP_TOP = A({ root: { y: -4 }, local: { pelvis: 6, torso: 6, head: -4, arm_f_upper: 200, arm_f_lower: 36, hand_f: 0 }, world: { katana: 196 }, ik: { leg_f: { x: 18, y: HIP + 46 }, leg_b: { x: -14, y: HIP + 54 }, arm_b: { ...GRIP } } });
+const LEAP_LOW = A({ root: { y: 2 }, local: { pelvis: -6, torso: -30, head: 24, arm_f_upper: 44, arm_f_lower: 0, hand_f: 0 }, world: { katana: -76 }, ik: { leg_f: { x: 24, y: HIP + 84 }, leg_b: { x: -16, y: HIP + 80 }, arm_b: { ...GRIP } } });
+const JUMP_H: Key[] = [
   { t: 0, still: true, pose: AIR },
-  { t: F(10), pose: A({ root: { y: -6 }, local: { torso: -6, head: 8, arm_f_upper: 40, arm_f_lower: 90, hand_f: 0 }, world: { katana: -90, foot_f: 20, foot_b: -10 }, ik: { leg_f: { x: 20, y: HIP + 40 }, leg_b: { x: -10, y: HIP + 52 }, arm_b: { ...GRIP } } }) },
-  { t: F(14), still: true, pose: A({ root: { y: -8 }, local: { torso: -6, head: 8, arm_f_upper: 44, arm_f_lower: 92, hand_f: 0 }, world: { katana: -90, foot_f: 20, foot_b: -10 }, ik: { leg_f: { x: 20, y: HIP + 38 }, leg_b: { x: -10, y: HIP + 50 }, arm_b: { ...GRIP } } }) },
-  { t: F(18), still: true, pose: PLUNGE_DIVE },
-  { t: F(60), still: true, pose: PLUNGE_DIVE },
+  { t: F(12), pose: LEAP_TOP },
+  { t: F(16), still: true, pose: A({ ...LEAP_TOP, root: { y: -6 }, local: { ...LEAP_TOP.local, arm_f_upper: 206, torso: 8 }, world: { katana: 204 } }) },
+  { t: F(18.5), pose: A({ local: { pelvis: 2, torso: -4, head: 4, arm_f_upper: 178, arm_f_lower: 22, hand_f: 0 }, world: { katana: 128 }, ik: { leg_f: { x: 20, y: HIP + 60 }, leg_b: { x: -14, y: HIP + 64 }, arm_b: { ...GRIP } } }) },
+  { t: F(20.5), pose: A({ local: { pelvis: -2, torso: -14, head: 12, arm_f_upper: 128, arm_f_lower: 8, hand_f: 0 }, world: { katana: 48 }, ik: { leg_f: { x: 22, y: HIP + 72 }, leg_b: { x: -15, y: HIP + 72 }, arm_b: { ...GRIP } } }) },
+  { t: F(23), pose: A({ local: { pelvis: -5, torso: -24, head: 20, arm_f_upper: 74, arm_f_lower: 2, hand_f: 0 }, world: { katana: -30 }, ik: { leg_f: { x: 24, y: HIP + 80 }, leg_b: { x: -16, y: HIP + 78 }, arm_b: { ...GRIP } } }) },
+  { t: F(26), still: true, pose: LEAP_LOW },
+  { t: F(60), still: true, pose: LEAP_LOW },
 ];
 
-const PLUNGE_LAND: Key[] = [ // blade drives into the floor, pull free
-  { t: 0, still: true, pose: PLUNGE_DIVE },
-  { t: F(3), still: true, pose: P({ root: { x: 0, y: 34 }, local: { torso: -20, head: 18, arm_f_upper: 30, arm_f_lower: 20, hand_f: 0 }, world: { katana: -80 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -28, y: ANKLE }, arm_b: { ...GRIP } } }) },
-  { t: F(12), still: true, pose: P({ root: { x: 0, y: 32 }, local: { torso: -18, head: 16, arm_f_upper: 32, arm_f_lower: 22, hand_f: 0 }, world: { katana: -80 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -28, y: ANKLE }, arm_b: { ...GRIP } } }) },
-  { t: F(30), still: true, pose: GUARD },
+const PLUNGE_LAND: Key[] = [ // slash landing: knees absorb, blade stays low in front, rise to guard
+  { t: 0, still: true, pose: LEAP_LOW },
+  { t: F(4), still: true, pose: P({ root: { x: 4, y: 30 }, local: { torso: -26, head: 22, arm_f_upper: 40, arm_f_lower: 4, hand_f: 0 }, world: { katana: -40 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -26, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(10), still: true, pose: P({ root: { x: 3, y: 26 }, local: { torso: -22, head: 18, arm_f_upper: 44, arm_f_lower: 6, hand_f: 0 }, world: { katana: -36 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -26, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(20), still: true, pose: GUARD },
 ];
 
 // ------------------------------------------------------------------ defence + reactions
@@ -635,14 +641,17 @@ export const DUELIST_CLIPS: Record<string, ClipDef> = {
   dashHeavy: { duration: F(40), loop: false, keys: DASH_H, hot: hotAround(14, 21), hitbox: blade(14, 20), routes: { light: 'hl', heavy: 'hh' }, move: { window: [F(13), F(19)], dist: 42 },
     events: { WindupEnd: F(13), ComboWindowOpen: F(15), ComboCancel: F(18.5), ComboWindowClose: F(32) },
     hit: { kb: 200, up: 480, stop: 0.12, stun: 0.45, guardDmg: 3 } }, // uppercut: pops them up instead of shoving them away
-  jumpLight: { duration: F(22), loop: false, keys: JUMP_L, hot: hotAround(5, 12), hitbox: blade(5, 10),
+  jumpLight: { duration: F(18), loop: false, keys: JUMP_L, hot: hotAround(5, 11), hitbox: blade(5, 10),
     events: { WindupEnd: F(4) },
     hit: { kb: 180, stop: 0.05, stun: 0.3, guardDmg: 1 } },
-  jumpHeavy: { duration: F(60), loop: false, keys: JUMP_H, hot: hotAround(15, 60), hitbox: blade(16, 60),
-    events: { WindupEnd: F(14), DiveStart: F(16) },
-    hit: { kb: 240, stop: 0.09, stun: 0.45, guardDmg: 2 } },
-  plungeLand: { duration: F(30), loop: false, keys: PLUNGE_LAND, hot: hotAround(0, 6), hitbox: blade(0, 4),
-    events: {},
+  jumpHeavy: { duration: F(60), loop: false, keys: JUMP_H, hot: hotAround(15, 27), hitbox: blade(16, 26),
+    events: { WindupEnd: F(16) },
+    // small push, no pop-up: the target stays in reach so the landing can link into a combo
+    hit: { kb: 160, stop: 0.1, stun: 0.55, guardDmg: 2 } },
+  // landing recovery only (no hitbox). After a leaping slash that connected (hit or guard break) it cancels
+  // into a ground starter from f4 (J → Draw cut, K → Overhead chop); after a whiff: no link and 34f recovery (preview.ts)
+  plungeLand: { duration: F(20), loop: false, keys: PLUNGE_LAND, routes: { light: 'l1', heavy: 'heavy' },
+    events: { ComboWindowOpen: 0, ComboCancel: F(4), ComboWindowClose: F(20) },
     hit: { kb: 260, up: 220, stop: 0.09, stun: 0.4, guardDmg: 2 } },
 
   blockstun: { duration: F(12), loop: false, keys: BLOCKSTUN },
