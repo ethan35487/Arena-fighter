@@ -492,12 +492,12 @@ const PARRY: Key[] = [ // tap: outward flick of the blade
   { t: 0, still: true, pose: GUARD },
   { t: F(2), pose: P({ root: { x: -2, y: 13 }, local: { torso: -6, arm_f_upper: 55, arm_f_lower: 60, hand_f: 0 }, world: { katana: 55 } }) },
   { t: F(5), still: true, pose: P({ root: { x: -1, y: 14 }, local: { torso: -4, head: 6, arm_f_upper: 78, arm_f_lower: 70, hand_f: 10 }, world: { katana: 88 }, ik: { arm_b: { ...GRIP } } }) },
-  { t: F(14), still: true, pose: P({ root: { x: -1, y: 14 }, local: { torso: -4, head: 6, arm_f_upper: 74, arm_f_lower: 66, hand_f: 8 }, world: { katana: 84 }, ik: { arm_b: { ...GRIP } } }) },
+  { t: F(22), still: true, pose: P({ root: { x: -1, y: 14 }, local: { torso: -4, head: 6, arm_f_upper: 74, arm_f_lower: 66, hand_f: 8 }, world: { katana: 84 }, ik: { arm_b: { ...GRIP } } }) },
   // whiff: the flick finds nothing, the blade overshoots forward and the back hand lets go for balance.
   // Off-balance and open, so a guessed-wrong parry reads at a glance (and is the punish window)
-  { t: F(18), still: true, pose: P({ root: { x: 5, y: 17 }, local: { torso: -16, head: 14, arm_f_upper: 96, arm_f_lower: 22, hand_f: 0, arm_b_upper: -34, arm_b_lower: 34 }, world: { katana: 48 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -24, y: ANKLE } } }) },
-  { t: F(22), still: true, pose: P({ root: { x: 4, y: 18 }, local: { torso: -14, head: 12, arm_f_upper: 90, arm_f_lower: 24, hand_f: 0, arm_b_upper: -28, arm_b_lower: 36 }, world: { katana: 40 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -24, y: ANKLE } } }) },
-  { t: F(26), still: true, pose: GUARD },
+  { t: F(25), still: true, pose: P({ root: { x: 5, y: 17 }, local: { torso: -16, head: 14, arm_f_upper: 96, arm_f_lower: 22, hand_f: 0, arm_b_upper: -34, arm_b_lower: 34 }, world: { katana: 48 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -24, y: ANKLE } } }) },
+  { t: F(28), still: true, pose: P({ root: { x: 4, y: 18 }, local: { torso: -14, head: 12, arm_f_upper: 90, arm_f_lower: 24, hand_f: 0, arm_b_upper: -28, arm_b_lower: 36 }, world: { katana: 40 }, ik: { leg_f: { x: 30, y: ANKLE }, leg_b: { x: -24, y: ANKLE } } }) },
+  { t: F(30), still: true, pose: GUARD },
 ];
 
 const DEFLECT: Key[] = [ // parry success (high strike): snap their blade up and away, riposte ready
@@ -647,7 +647,8 @@ export const DUELIST_CLIPS: Record<string, ClipDef> = {
 
   blockstun: { duration: F(12), loop: false, keys: BLOCKSTUN },
   // the blade burns white while the parry is live: attackers can read it, and the flick leaves a smear
-  parry: { duration: F(26), loop: false, keys: PARRY, hot: [F(2), F(14)], events: { WindupEnd: F(2), ParryStart: F(2), ParryEnd: F(14), WhiffStart: F(14) } },
+  // easier parry (Ethan, 8 Dec): 16f window f2-f18 plus a 4f early-press grace to f22 (counts as late), whiff stumble 8f (was 12)
+  parry: { duration: F(30), loop: false, keys: PARRY, hot: [F(2), F(22)], events: { WindupEnd: F(2), ParryStart: F(2), ParryEnd: F(22), WhiffStart: F(22) } },
   deflect: { duration: F(18), loop: false, keys: DEFLECT, hot: [0, F(8)], routes: { light: 'l1', heavy: 'heavy' },
     events: { ComboWindowOpen: 0, ComboCancel: F(8), ComboWindowClose: F(18) } },
   deflectLow: { duration: F(18), loop: false, keys: DEFLECT_LOW, hot: [0, F(8)], routes: { light: 'l1', heavy: 'heavy' },

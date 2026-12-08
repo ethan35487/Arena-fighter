@@ -206,18 +206,21 @@ const DODGE_IFRAMES: [number, number] = [2, 8];
 const SHIELD_MAX = 100;
 const SHIELD_DRAIN = 100 / 270; // a full guard held with nothing hitting it lasts 4.5 s (Ethan, 2026-12-07)
 const SHIELD_REGEN = 0.35;
-const PARRY_WINDOW = 8;
-const DUELIST_PARRY_WINDOW = 12; // matches the rig's parry (active f2 to f14)
-const WARDEN_PARRY_WINDOW = 14; // Warden keeps the widest window
+// Easier parry (Ethan, 8 Dec, from the Duelist preview): every window ~33% wider, plus an early-press grace.
+const PARRY_WINDOW = 11; // was 8
+const DUELIST_PARRY_WINDOW = 16; // was 12; matches the rig's parry (live f2 to f18, then the grace to f22)
+const WARDEN_PARRY_WINDOW = 19; // was 14; Warden keeps the widest window
+const PARRY_GRACE = 4; // the window runs this much longer: a tap pressed a touch early still deflects (counts as late)
 const PARRY_STUN = 36;
 // Parry depth (Ethan, 2026-12-07), mirrored from the Duelist preview. Starting numbers, tune by feel.
-const PERFECT_PARRY = 3; // frames after the press (0-3, so 4 frames) that count as a perfect parry
+const PERFECT_PARRY = 5; // frames after the press (0-5, so 6 frames; was 4) that count as a perfect parry
 const LATE_PARRY_STUN = 16; // a late parry only deflects: short stagger, the parrier keeps guarding
 const LATE_PARRY_PUSH = 4;
 const RIPOSTE_WINDOW = 20; // after a perfect parry, a light press within this many frames is the riposte
 const MASH_WINDOW = 60; // a parry that whiffs within 1 s of the previous parry press...
-const MASH_RECOVERY = 21; // ...recovers in 21 frames instead of the normal 5
-const PARRY_TAP = 24; // released this soon after the press with nothing hitting the guard = a whiffed parry
+const MASH_RECOVERY = 21; // ...recovers in 21 frames instead of the normal WHIFF_RECOVERY
+const WHIFF_RECOVERY = 3; // a single missed tap (was 5): the longer window already costs time, so the stumble is shorter
+const PARRY_TAP = 32; // (covers the widest window + grace + perk) released this soon after the press with nothing hitting the guard = a whiffed parry
 const CLASH_STUN = 16; // both fighters' recoil when their live hitboxes meet
 const CLASH_STOP = 6;
 const CLASH_PUSH = 4;
@@ -509,7 +512,7 @@ export function guardCovers(vic: Player, fromX: number) {
 }
 
 function parryWindow(p: Player) {
-  return Math.max(2, (p.arch === 'warden' ? WARDEN_PARRY_WINDOW : p.arch === 'duelist' ? DUELIST_PARRY_WINDOW : PARRY_WINDOW) + modsOf(p).parryWindowAdd);
+  return Math.max(2, (p.arch === 'warden' ? WARDEN_PARRY_WINDOW : p.arch === 'duelist' ? DUELIST_PARRY_WINDOW : PARRY_WINDOW) + modsOf(p).parryWindowAdd) + PARRY_GRACE;
 }
 
 /** Guard or tapped parry ends. A tap that met nothing, within a second of the previous parry press, is mashing: long recovery. */
@@ -518,7 +521,7 @@ function endGuard(s: GameState, p: Player) {
   if (whiff && p.shieldPressFrame - p.parryPrev <= MASH_WINDOW) {
     setMode(p, 'landing', MASH_RECOVERY);
     s.events.push({ k: 'mash', v: p.id });
-  } else setMode(p, 'landing', 5);
+  } else setMode(p, 'landing', whiff ? WHIFF_RECOVERY : 5); // dropping a held guard keeps its 5f
 }
 
 function setMode(p: Player, mode: Mode, timer: number) {
