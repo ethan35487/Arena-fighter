@@ -120,6 +120,13 @@
             <label>Perks <select id="cfg-perks"><option value="on">On</option><option value="off">Off</option></select></label>
           </div>
         </div>
+        <div class="lobby-hero">
+          <div id="lobby-hero-frame" class="hero-frame">
+            <div class="hero-pool"></div><div class="hero-plat"></div>
+            <svg id="lobby-fighter" width="480" height="520" viewBox="0 0 480 520" role="img" aria-label="Your fighter"></svg>
+            <div class="hero-scan"></div>
+          </div>
+        </div>
       </div>
       <div class="row">
         <button id="start" class="primary">Start match</button>
@@ -245,7 +252,7 @@
         <div><h3>Win</h3><p>Knock everyone off the stage. Each fighter has a few lives, and the last one standing wins. A kill gives you back a life, and the leader glows.</p></div>
         <div><h3>Move</h3><p><kbd>A</kbd> <kbd>D</kbd> run, <kbd>Space</kbd> or <kbd>W</kbd> jump (twice for a double jump), <kbd>S</kbd> drops through thin platforms. <kbd>Shift</kbd> or <kbd>O</kbd> dashes.</p></div>
         <div><h3>Attack</h3><p><kbd>J</kbd> light, <kbd>K</kbd> heavy, <kbd>I</kbd> special. Hold a direction to change the move: <kbd>W</kbd>+<kbd>K</kbd> launches. Press the next attack mid-swing to chain a combo, up to three deep.</p></div>
-        <div><h3>Defend</h3><p>Hold <kbd>L</kbd> to block hits from any side (a block from behind costs more guard, so face the threat with <kbd>A</kbd>/<kbd>D</kbd>). Tap <kbd>L</kbd> just before a hit to parry, from any side. A perfect parry gives a free riposte: press <kbd>J</kbd> straight away. Air attacks come down over a block.</p></div>
+        <div><h3>Defend</h3><p>Hold <kbd>L</kbd> to block hits from any side (a block from behind costs more guard, so face the threat with <kbd>A</kbd>/<kbd>D</kbd>). Tap <kbd>L</kbd> just before a hit to parry, from any side. A perfect parry gives a free riposte: press <kbd>J</kbd> straight away. The riposte hits everyone in front of you. Chain parries within 1 s for up to 3 stacks: a wider window and a faster riposte. Air attacks come down over a block.</p></div>
         <div><h3>Break guards</h3><p>Every parry you land fills a pip on that fighter's guard meter, and every hit they block fills part of one. At three their guard breaks: for 1.5 s they can't block or parry. A jumping <kbd>K</kbd> breaks a block on contact.</p></div>
         <div><h3>Pick a target</h3><p>The last fighter you hit gets a ring under their feet, and your swings turn toward them. Tap <kbd>A</kbd> or <kbd>D</kbd> toward someone else to switch.</p></div>
         <div><h3>Streaks</h3><p>Two KOs without dying make you a little faster and let you dash sooner. Four give you a shell that soaks one hit. Dying ends it, and KOing someone on four jumps you straight to two.</p></div>
