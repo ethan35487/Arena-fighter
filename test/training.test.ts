@@ -177,7 +177,7 @@ test('combo drill: J J J, J J K, then J J J on the run', () => {
     if (p.me.mode === 'idle') {
       if (cy.mode !== 'idle') return 0;
       if (run.done('llh') && !run.flags.backed) { if (gap < 260) return p.toward(cy) === B.RIGHT ? B.LEFT : B.RIGHT; run.flags.backed = true; }
-      if (gap > (run.done('llh') ? 110 : 70)) return p.toward(cy);
+      if (gap > (run.done('llh') ? 150 : 70)) return p.toward(cy); // the 14f opener carries further off a run, so start it further out
       return (run.done('llh') ? p.toward(cy) : 0) | p.tap(bit(seq[0]));
     }
     if (run.flags.backed && p.me.mode === 'attack' && !p.me.move) run.flags.backed = false;
