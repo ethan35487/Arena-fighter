@@ -1,0 +1,259 @@
+// Training drills: every drill must be clearable with real inputs on the real sim.
+// Each drill is played by its own "Show me" demo where it has one, and by a simple scripted player otherwise.
+// Run: npx tsx test/training.test.ts
+import assert from 'node:assert/strict';
+import { B } from '../src/shared/input';
+import { DRILLS, TrainingRun, CYAN, AMBER, ME, enderOf } from '../src/shared/training';
+import { duelistNode } from '../src/shared/duelistTree';
+import type { Player } from '../src/shared/sim';
+
+let passed = 0;
+function test(name: string, fn: () => void) {
+  try {
+    fn();
+    passed++;
+    console.log('  ok  ' + name);
+  } catch (e) {
+    console.error('FAIL  ' + name);
+    throw e;
+  }
+}
+const idx = (id: string) => DRILLS.findIndex((d) => d.id === id);
+
+/** A scripted player: holds and taps like a person would (presses need a release in between). */
+class Pilot {
+  last = 0;
+  chainTag = '';
+  constructor(public run: TrainingRun) {}
+  get me() { return this.run.me; }
+  tap(bit: number) { return this.last & bit ? 0 : bit; }
+  toward(p: Player) { return p.x > this.me.x ? B.RIGHT : B.LEFT; }
+  /** Press `bit` once per move, as soon as the current move's combo window opens. */
+  chain(bit: number) {
+    const me = this.me;
+    const node = me.mode === 'attack' && me.move ? duelistNode(me.move) : undefined;
+    const tag = `${me.move}@${this.run.swing}`;
+    if (node?.win && me.moveFrame >= node.win[0] && tag !== this.chainTag) { this.chainTag = tag; return bit; }
+    return 0;
+  }
+  send(m: number) { this.last = m; return m; }
+}
+
+/** Play until the drill clears or `max` frames pass. Returns frames used. */
+function play(run: TrainingRun, brain: (p: Pilot) => number, max = 60 * 60) {
+  const pilot = new Pilot(run);
+  for (let f = 0; f < max; f++) {
+    run.tick(pilot.send(brain(pilot)));
+    if (run.cleared) return f;
+  }
+  assert.fail(`${run.drill.id} not cleared in ${max} frames: ${JSON.stringify(run.prog)}`);
+}
+function demoOnly(run: TrainingRun, max = 600) {
+  run.startDemo();
+  for (let f = 0; f < max && run.demoOn; f++) run.tick(0);
+}
+
+const parryBrain = (p: Pilot) => {
+  const run = p.run;
+  if (p.me.riposte > 0) return p.tap(B.LIGHT);
+  const cy = run.player(CYAN);
+  if (cy.guardBroken > 0) return p.tap(B.LIGHT);
+  const inc = run.incoming().find((i) => i.left <= 2);
+  return inc ? p.tap(B.SHIELD) : 0;
+};
+
+test('nine drills, every goal has text, ids are unique', () => {
+  assert.equal(DRILLS.length, 9);
+  for (const d of DRILLS) {
+    assert.equal(new Set(d.goals.map((g) => g.id)).size, d.goals.length, d.id);
+    for (const g of d.goals) if (g.after) assert.ok(d.goals.some((x) => x.id === g.after), `${d.id}.${g.id} unlocks after a missing goal`);
+  }
+});
+
+test('enderOf names the three kinds of string ender', () => {
+  assert.equal(enderOf('finisher'), 'LLL');
+  assert.equal(enderOf('sword_finisherRise'), 'LLL');
+  assert.equal(enderOf('downHeavy'), 'LLH');
+  assert.equal(enderOf('hll'), 'other');
+  assert.equal(enderOf('jab'), '');
+});
+
+test('move drill: the demo hops onto a platform and drops back through it', () => {
+  const run = new TrainingRun(idx('move'));
+  run.startDemo();
+  let onPlat = false, dropped = false;
+  for (let f = 0; f < 400 && run.demoOn; f++) {
+    run.tick(0);
+    if (run.me.grounded && run.me.y < 600) onPlat = true;
+    if (run.me.dropTimer > 0) dropped = true;
+  }
+  assert.ok(onPlat, 'demo never landed on a platform');
+  assert.ok(dropped, 'demo never dropped through');
+  assert.deepEqual(run.prog, {}, 'a demo must not tick goals');
+});
+
+test('move drill: clears with plain inputs, one small step at a time', () => {
+  const run = new TrainingRun(idx('move'));
+  let t = 0;
+  const frames = play(run, (p) => {
+    const me = p.me;
+    t++;
+    if ((run.prog.gates ?? 0) < 2) return run.flags.gateL ? B.RIGHT : B.LEFT;
+    if (!run.done('plat')) {
+      // stand under the right low platform, jump, then jump again near the top
+      if (me.grounded && me.y > 600 && Math.abs(me.x - 1045) > 30) return me.x < 1045 ? B.RIGHT : B.LEFT;
+      if (me.grounded) { t = 0; return p.tap(B.UP); }
+      return t > 18 && t < 26 ? p.tap(B.UP) : 0;
+    }
+    return B.DOWN;
+  });
+  assert.ok(frames < 60 * 12, `took ${frames} frames`);
+});
+
+test('move drill: a single jump does not reach the low platforms (why the drill teaches the double jump)', () => {
+  const run = new TrainingRun(idx('move'));
+  let minY = 999;
+  for (let f = 0; f < 90; f++) { run.tick(f < 20 ? B.UP : 0); minY = Math.min(minY, run.me.y); }
+  assert.ok(minY > 470, `single jump peaked at ${minY}`);
+});
+
+test('dash drill: cleared by its demo-style inputs', () => {
+  const run = new TrainingRun(idx('dash'));
+  let t = 0;
+  play(run, (p) => {
+    t++;
+    const k = t % 120;
+    if (!run.done('dash')) return k < 3 ? (t % 240 < 120 ? B.RIGHT : B.LEFT) | B.DASH : 0;
+    if (!run.done('air')) return k < 12 ? B.UP : k > 20 && k < 23 ? B.DASH | B.RIGHT : 0;
+    return k < 3 ? B.DASH | (t % 240 < 120 ? B.LEFT : B.RIGHT) : k >= 9 && k < 18 ? B.UP : 0;
+  });
+});
+
+test('strike drill: lights, heavies and a running light', () => {
+  const run = new TrainingRun(idx('strike'));
+  play(run, (p) => {
+    const cy = run.player(CYAN);
+    const gap = Math.abs(cy.x - p.me.x);
+    if (p.me.mode !== 'idle') return 0;
+    if (!run.done('light')) return gap > 70 ? p.toward(cy) : p.tap(B.LIGHT);
+    if (!run.done('heavy')) return gap > 70 ? p.toward(cy) : p.tap(B.HEAVY);
+    // back off, then run in and swing
+    if (!run.flags.backed) { if (gap < 300) return p.toward(cy) === B.RIGHT ? B.LEFT : B.RIGHT; run.flags.backed = true; }
+    return gap > 90 ? p.toward(cy) : p.toward(cy) | p.tap(B.LIGHT);
+  });
+});
+
+test('combo drill: J J J, J J K, then J J J on the run', () => {
+  const run = new TrainingRun(idx('combo'));
+  play(run, (p) => {
+    const cy = run.player(CYAN);
+    const seq = !run.done('lll') ? 'LLL' : !run.done('llh') ? 'LLH' : 'LLL';
+    const bit = (c: string) => (c === 'L' ? B.LIGHT : B.HEAVY);
+    const gap = Math.abs(cy.x - p.me.x);
+    if (p.me.mode === 'idle') {
+      if (cy.mode !== 'idle') return 0;
+      if (run.done('llh') && !run.flags.backed) { if (gap < 260) return p.toward(cy) === B.RIGHT ? B.LEFT : B.RIGHT; run.flags.backed = true; }
+      if (gap > (run.done('llh') ? 110 : 70)) return p.toward(cy);
+      return (run.done('llh') ? p.toward(cy) : 0) | p.tap(bit(seq[0]));
+    }
+    if (run.flags.backed && p.me.mode === 'attack' && !p.me.move) run.flags.backed = false;
+    return (run.done('llh') ? p.toward(cy) : 0) | p.chain(bit(seq[Math.min(2, run.stringLen)]));
+  });
+});
+
+test('block drill: holding L blocks the lights, then the heavies', () => {
+  const run = new TrainingRun(idx('block'));
+  let t = 0;
+  // hold L, letting go for a moment every 2.5 s so the guard never runs dry
+  play(run, () => (t++ % 150 < 140 ? B.SHIELD : 0));
+});
+
+test('a held guard stays up after blocking a hit (it used to drop after the first block)', () => {
+  const run = new TrainingRun(idx('block'));
+  let blocks = 0, afterBlock = 0;
+  for (let f = 0; f < 200; f++) {
+    const ev = run.tick(B.SHIELD);
+    if (ev.some((e) => e.k === 'block')) blocks++;
+    if (blocks && run.me.mode !== 'shieldstun') { afterBlock++; assert.equal(run.me.mode, 'shield'); }
+  }
+  assert.ok(blocks >= 1 && afterBlock > 10);
+});
+
+test('block demo holds the guard', () => {
+  const run = new TrainingRun(idx('block'));
+  run.startDemo();
+  let shield = 0;
+  for (let f = 0; f < 140; f++) { run.tick(0); if (run.me.mode === 'shield' || run.me.mode === 'shieldstun') shield++; }
+  assert.ok(shield > 100, `shield for ${shield} frames`);
+});
+
+test('parry drill: well-timed taps parry, perfect parry and riposte', () => {
+  play(new TrainingRun(idx('parry')), parryBrain);
+});
+
+test('break drill: three parries break Cyan, then a punish lands', () => {
+  play(new TrainingRun(idx('break')), parryBrain);
+});
+
+test('parry drill: the timing ring sees the swing coming', () => {
+  const run = new TrainingRun(idx('parry'));
+  let seen = false;
+  for (let f = 0; f < 400 && !seen; f++) { run.tick(0); seen = run.incoming().some((i) => i.p.id === CYAN && i.left > 0); }
+  assert.ok(seen);
+});
+
+test('crowd drill: focus, switch, and a heavy that catches both', () => {
+  const run = new TrainingRun(idx('crowd'));
+  play(run, (p) => {
+    const cy = run.player(CYAN), am = run.player(AMBER);
+    if (p.me.mode !== 'idle') return 0;
+    if (!run.done('focus')) return Math.abs(cy.x - p.me.x) > 70 ? p.toward(cy) : p.toward(cy) | p.tap(B.LIGHT);
+    if (!run.done('switch')) return Math.abs(am.x - p.me.x) > 70 ? p.toward(am) : p.toward(am) | p.tap(B.LIGHT);
+    if (run.flags.lineUpAt) return 0;
+    const mid = (cy.x + am.x) / 2;
+    const near = Math.abs(cy.x - p.me.x) < Math.abs(am.x - p.me.x) ? cy : am;
+    return Math.abs(near.x - p.me.x) > 64 ? p.toward(near) : (mid > p.me.x ? B.RIGHT : B.LEFT) | p.tap(B.HEAVY);
+  });
+});
+
+test('spar: 12 hits, a parry and a string against two real bots', () => {
+  const run = new TrainingRun(idx('spar'));
+  play(run, (p) => {
+    const foes = run.state.players.filter((q) => q.id !== ME && q.mode !== 'dead' && q.mode !== 'out');
+    if (!foes.length) return 0;
+    const near = foes.sort((a, b) => Math.abs(a.x - p.me.x) - Math.abs(b.x - p.me.x))[0];
+    const inc = run.incoming().find((i) => i.left <= 2 && Math.abs(i.p.x - p.me.x) < 120);
+    if (inc && p.me.mode === 'idle') return p.tap(B.SHIELD);
+    if (p.me.riposte > 0) return p.tap(B.LIGHT);
+    if (p.me.mode === 'attack') return p.chain(B.LIGHT);
+    if (p.me.mode !== 'idle') return 0;
+    if (Math.abs(near.x - p.me.x) > 70 || Math.abs(near.y - p.me.y) > 30) return p.toward(near);
+    return p.toward(near) | p.tap(B.LIGHT);
+  }, 60 * 120);
+});
+
+test('demos never tick goals, and any key takes over', () => {
+  const run = new TrainingRun(idx('strike'));
+  run.startDemo();
+  for (let f = 0; f < 40; f++) run.tick(0);
+  assert.ok(run.demoOn);
+  run.tick(B.LEFT);
+  assert.ok(!run.demoOn);
+  demoOnly(new TrainingRun(idx('combo')));
+});
+
+test('drills keep everyone at 0% so knockback stays small', () => {
+  const run = new TrainingRun(idx('strike'));
+  const pilot = new Pilot(run);
+  let hits = 0;
+  for (let f = 0; f < 60 * 6; f++) {
+    const cy = run.player(CYAN);
+    const m = run.me.mode !== 'idle' ? 0 : Math.abs(cy.x - run.me.x) > 70 ? pilot.toward(cy) : pilot.tap(B.HEAVY);
+    hits += run.tick(pilot.send(m)).filter((e) => e.k === 'hit').length;
+    assert.equal(cy.damage, 0);
+  }
+  assert.ok(hits >= 2, `only ${hits} hits`);
+  assert.ok(run.player(CYAN).lives === 9, 'Cyan fell off');
+});
+
+console.log(`\ntraining tests passed (${passed})`);

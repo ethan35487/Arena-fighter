@@ -1,0 +1,490 @@
+// Beginner Training: nine short drills played as a local solo match against scripted bots.
+//
+// Nothing here touches the network. The client runs the real sim (createMatch + step) at 60 Hz with
+// your keyboard mask, this file supplies the bots' masks, turns the sim's events and state changes into
+// drill signals, and ticks goals off. Training earns no XP. Ethan approved the design on 8 Dec
+// (preview: fighters/duelist/tutorial in the project files).
+
+import { B } from './input';
+import { createMatch, step, GameState, GameEvent, Player, PlayerSetup } from './sim';
+import { DEFAULT_CONFIG, GameConfig } from './config';
+import { STAGE } from './stage';
+import { duelistNode } from './duelistTree';
+import { emptyLoadout } from './progression';
+import { botInput, BotBrain } from '../../server/bot';
+
+export const ME = 1;
+export const CYAN = -1;
+export const AMBER = -2;
+const MAIN = STAGE.platforms[0];
+
+export const TRAINING_CONFIG: GameConfig = {
+  ...DEFAULT_CONFIG,
+  startingLives: 9,
+  maxLives: 9,
+  suddenDeathSeconds: 0,
+  leaderRule: 'off',
+  perks: false,
+  respawnDelayFrames: 45,
+  respawnInvulnFrames: 60,
+};
+
+/** Left and right gates of the first drill (close to the middle, so nobody runs off the edge). */
+export const GATES = [MAIN.x1 + 150, MAIN.x2 - 150];
+/** The two low floating platforms: they glow until you've stood on one. */
+export const LOW_PLATFORMS = STAGE.platforms.filter((p) => p.soft && p.y > 400);
+
+export interface GoalDef { id: string; text: string; need?: number; after?: string }
+export interface BotSpec { id: number; x: number; mode: 'stand' | 'attack' | 'spar'; btn?: 'light' | 'heavy'; every?: number; gap?: number }
+/** A demo step: wait (frames, or until your current move's combo window opens), then hold buttons. */
+export interface DemoStep { wait: number | 'chain'; btn: number; hold?: number }
+
+/** Normalised things that happened this frame, for goals and coach lines. */
+export type Signal =
+  | { k: 'jump' } | { k: 'doubleJump' } | { k: 'drop' } | { k: 'dash'; air: boolean } | { k: 'dashJump' }
+  | { k: 'start'; btn: 'L' | 'H'; running: boolean; chained: boolean; swing: number }
+  | { k: 'hit'; v: number; move: string; btn: 'L' | 'H'; chained: boolean; riposte: boolean; broken: boolean; swing: number; stringLen: number; ender: string }
+  | { k: 'gotHit'; a: number }
+  | { k: 'block'; a: number }
+  | { k: 'parry'; a: number; perfect: boolean }
+  | { k: 'guardbreak'; v: number }
+  | { k: 'mash' };
+
+export interface DrillDef {
+  id: string;
+  chapter: string;
+  title: string;
+  why: string;
+  keys: string[];
+  goals: GoalDef[];
+  me: number;
+  bots: BotSpec[];
+  hint?: string;
+  /** Show the closing timing ring on attackers' swings. */
+  ring?: boolean;
+  /** Keep damage and open edges (the spar). Drills reset everyone to 0% every frame and wall off the stage edges. */
+  keepDamage?: boolean;
+  demo?: DemoStep[];
+  on?(run: TrainingRun, s: Signal): void;
+  update?(run: TrainingRun): void;
+}
+
+const L = B.LIGHT, H = B.HEAVY, SH = B.SHIELD;
+
+export const DRILLS: DrillDef[] = [
+  {
+    id: 'move', chapter: 'Move', title: 'Run and jump', keys: ['A', 'D', 'W', 'S'],
+    why: 'Whoever controls the space picks when the fight starts.',
+    me: 800, bots: [],
+    goals: [
+      { id: 'gates', text: 'Run to both glowing gates (A / D)', need: 2 },
+      { id: 'jump', text: 'Jump (W)' },
+      { id: 'double', text: 'Jump again in the air (W, then W)' },
+      { id: 'plat', text: 'Double-jump up through a glowing platform and land on it', after: 'double' },
+      { id: 'drop', text: 'Hold S to drop back down through it', after: 'plat' },
+    ],
+    update(run) {
+      const me = run.me;
+      if (me.mode === 'dead') return;
+      if (me.x < GATES[0] && !run.flags.gateL) { run.flags.gateL = true; run.bump('gates'); }
+      if (me.x > GATES[1] && !run.flags.gateR) { run.flags.gateR = true; run.bump('gates'); }
+      if (me.grounded && me.y < MAIN.y - 40) run.bump('plat');
+    },
+    on(run, s) {
+      if (s.k === 'jump') run.bump('jump');
+      if (s.k === 'doubleJump') { run.bump('jump'); run.bump('double'); }
+      if (s.k === 'drop') run.bump('drop');
+    },
+    demo: [
+      { wait: 0, btn: B.RIGHT, hold: 14 }, { wait: 2, btn: B.UP, hold: 12 },
+      { wait: 20, btn: B.UP, hold: 10 }, { wait: 80, btn: B.DOWN, hold: 12 },
+    ],
+  },
+  {
+    id: 'dash', chapter: 'Move', title: 'Dash', keys: ['Shift', 'W', 'A', 'D'],
+    why: 'Dash is your fastest way in and out of a fight, and it can carry you back to the stage.',
+    me: 700, bots: [],
+    goals: [
+      { id: 'dash', text: 'Dash along the ground (Shift)', need: 2 },
+      { id: 'air', text: 'Air dash: jump, then Shift' },
+      { id: 'djump', text: 'Dash, then jump the moment it ends (Shift, then W)' },
+    ],
+    on(run, s) {
+      if (s.k === 'dash') run.bump(s.air ? 'air' : 'dash');
+      if (s.k === 'dashJump') run.bump('djump');
+    },
+    demo: [
+      { wait: 0, btn: B.RIGHT | B.DASH, hold: 3 }, { wait: 40, btn: B.LEFT | B.DASH, hold: 3 },
+      { wait: 40, btn: B.UP, hold: 14 }, { wait: 16, btn: B.RIGHT | B.DASH, hold: 3 },
+      { wait: 60, btn: B.LEFT | B.DASH, hold: 3 }, { wait: 9, btn: B.UP, hold: 14 },
+    ],
+  },
+  {
+    id: 'strike', chapter: 'Fight', title: 'Light and heavy', keys: ['J', 'K', 'A', 'D'],
+    why: 'Lights are quick and keep you moving. Heavies hit harder and hit everyone they touch, but you are committed.',
+    me: 640, bots: [{ id: CYAN, x: 860, mode: 'stand' }],
+    goals: [
+      { id: 'light', text: 'Hit {Cyan} with a light (J)', need: 3 },
+      { id: 'heavy', text: 'Hit {Cyan} with a heavy (K)', need: 2 },
+      { id: 'run', text: 'Hit with a light while running (hold A/D, tap J)' },
+    ],
+    on(run, s) {
+      if (s.k !== 'hit' || s.v !== CYAN) return;
+      if (s.btn === 'L' && !s.chained) run.bump('light');
+      if (s.btn === 'H' && !s.chained) run.bump('heavy');
+      if (s.btn === 'L' && run.lastStartRunning) run.bump('run');
+    },
+    demo: [{ wait: 0, btn: B.RIGHT, hold: 26 }, { wait: 0, btn: L, hold: 3 }, { wait: 50, btn: H, hold: 3 }],
+  },
+  {
+    id: 'combo', chapter: 'Fight', title: 'Strings', keys: ['J', 'K'],
+    why: 'The order of J and K picks the move. Press the next button as the blade lands. Lights keep your target close; heavies send them flying.',
+    me: 730, bots: [{ id: CYAN, x: 790, mode: 'stand' }],
+    goals: [
+      { id: 'lll', text: 'Land a full 3-hit string: J J J' },
+      { id: 'llh', text: 'End a string with a heavy: J J K' },
+      { id: 'run3', text: 'Run in and land J J J without stopping (hold A/D)', after: 'lll' },
+    ],
+    on(run, s) {
+      if (s.k === 'start' && !s.chained && (run.stringLen === 1 || run.stringLen === 2)) run.toast('Dropped: press the next button as soon as the blade connects');
+      if (s.k === 'hit' && s.stringLen >= 3 && s.ender === 'LLL') { if (run.done('lll') && run.stringRunning) run.bump('run3'); run.bump('lll'); }
+      if (s.k === 'hit' && s.stringLen >= 3 && s.ender === 'LLH') run.bump('llh');
+    },
+    demo: [{ wait: 0, btn: L, hold: 3 }, { wait: 'chain', btn: L, hold: 3 }, { wait: 'chain', btn: L, hold: 3 }],
+  },
+  {
+    id: 'block', chapter: 'Defend', title: 'Block', keys: ['L'],
+    why: 'Holding L blocks every hit, but you can’t attack while you hold it. Let go to punish.',
+    me: 700, bots: [{ id: CYAN, x: 800, mode: 'attack', btn: 'light', every: 90, gap: 62 }],
+    goals: [
+      { id: 'block', text: 'Hold L and block {Cyan}’s lights', need: 3 },
+      { id: 'heavy', text: '{Cyan} switches to heavies: block 2 of those', need: 2, after: 'block' },
+    ],
+    update(run) {
+      if (run.done('block') && !run.flags.heavies) {
+        run.flags.heavies = true;
+        run.bots.get(CYAN)!.spec.btn = 'heavy';
+        run.bots.get(CYAN)!.spec.every = 100;
+        run.toast('{Cyan} switches to heavies');
+      }
+    },
+    on(run, s) {
+      if (s.k === 'block' && s.a === CYAN) run.bump(run.done('block') ? 'heavy' : 'block');
+      if (s.k === 'gotHit') run.toast('Hold L before the blade lands');
+    },
+    demo: [{ wait: 0, btn: SH, hold: 150 }],
+  },
+  {
+    id: 'parry', chapter: 'Defend', title: 'Parry and riposte', keys: ['L', 'J'],
+    why: 'A parry staggers the attacker and opens a riposte. Mashing L leaves you wide open.',
+    hint: 'Tap L as the ring closes and turns white',
+    ring: true,
+    me: 700, bots: [{ id: CYAN, x: 800, mode: 'attack', btn: 'heavy', every: 125, gap: 62 }],
+    goals: [
+      { id: 'parry', text: 'Parry {Cyan} (tap L as the blade comes)', need: 2 },
+      { id: 'perfect', text: 'Land a perfect parry (white flash)' },
+      { id: 'riposte', text: 'Riposte: tap J straight after a perfect parry' },
+    ],
+    on(run, s) {
+      if (s.k === 'parry') {
+        run.bump('parry');
+        if (s.perfect) run.bump('perfect');
+        else run.toast('Late parry: it only deflects. Tap a touch earlier for a perfect');
+      }
+      if (s.k === 'hit' && s.riposte) run.bump('riposte');
+      if (s.k === 'gotHit') run.toast('Too late: tap L just as the ring turns white');
+      if (s.k === 'mash') run.toast('Mashed: one clean tap, or you stay open for longer');
+    },
+  },
+  {
+    id: 'break', chapter: 'Defend', title: 'Guard break', keys: ['L', 'J', 'K'],
+    why: 'Every parry you suffer fills a pip. The third shatters your guard for 1.5 s. It works on you too.',
+    me: 700, bots: [{ id: CYAN, x: 800, mode: 'attack', btn: 'heavy', every: 96, gap: 62 }],
+    goals: [
+      { id: 'break', text: 'Parry {Cyan} 3 times to break their guard' },
+      { id: 'punish', text: 'Hit {Cyan} while their guard is broken', after: 'break' },
+    ],
+    on(run, s) {
+      if (s.k === 'guardbreak' && s.v === CYAN) { run.bump('break'); run.toast('Guard broken: hit them now!', true); }
+      if (s.k === 'hit' && s.v === CYAN && s.broken) run.bump('punish');
+      if (s.k === 'gotHit') run.toast('Tap L as the blade comes. Pips drain if you wait too long');
+    },
+  },
+  {
+    id: 'crowd', chapter: 'Crowd', title: 'Focus and cleave', keys: ['J', 'K', 'A', 'D'],
+    why: 'Lights hit one fighter, so your combo stays clean. Heavies hit everyone they touch.',
+    me: 800, bots: [{ id: CYAN, x: 940, mode: 'stand' }, { id: AMBER, x: 660, mode: 'stand' }],
+    goals: [
+      { id: 'focus', text: 'Hit {Cyan}: the ring under them is your focus' },
+      { id: 'switch', text: 'Switch: hold A/D toward {Amber} and swing', after: 'focus' },
+      { id: 'cleave', text: 'Hit both with one heavy (K)', after: 'switch' },
+    ],
+    update(run) {
+      if (run.flags.lineUpAt && run.state.frame >= (run.flags.lineUpAt as number)) {
+        run.flags.lineUpAt = 0;
+        // Amber blinks in beside Cyan (hard-light, no walking through you) so one heavy can catch both
+        const cy = run.player(CYAN), am = run.player(AMBER), me = run.me;
+        const side = cy.x >= me.x ? 1 : -1;
+        let x = cy.x + side * 46;
+        if (x < MAIN.x1 + 40 || x > MAIN.x2 - 40) x = cy.x - side * 46;
+        run.place(am, x);
+        run.bots.get(AMBER)!.home = x;
+        run.bots.get(CYAN)!.home = cy.x;
+        run.toast('{Amber} blinks in beside {Cyan}. Catch both with K');
+      }
+    },
+    on(run, s) {
+      if (s.k !== 'hit') return;
+      if (s.v === CYAN) run.bump('focus');
+      if (s.v === AMBER && run.done('focus') && !run.done('switch')) {
+        run.bump('switch');
+        run.flags.lineUpAt = run.state.frame + 40;
+      }
+      if (s.btn === 'H' && run.swingVictims.size >= 2) run.bump('cleave');
+    },
+  },
+  {
+    id: 'spar', chapter: 'Crowd', title: 'Spar', keys: ['J', 'K', 'L', 'Shift'],
+    why: 'Everything at once. The bots fight each other too.',
+    me: 800, keepDamage: true,
+    bots: [{ id: CYAN, x: 1080, mode: 'spar' }, { id: AMBER, x: 520, mode: 'spar' }],
+    goals: [
+      { id: 'hits', text: 'Land 12 hits', need: 12 },
+      { id: 'parry', text: 'Parry anyone' },
+      { id: 'string', text: 'Land a 3-hit string' },
+    ],
+    on(run, s) {
+      if (s.k === 'hit') { run.bump('hits'); if (s.stringLen >= 3) run.bump('string'); }
+      if (s.k === 'parry') run.bump('parry');
+    },
+  },
+];
+
+const BOT_NAMES: Record<number, { name: string; trim: string }> = { [CYAN]: { name: 'Cyan', trim: 'cyan' }, [AMBER]: { name: 'Amber', trim: 'orange' } };
+
+/** Which tree string a move ends: LLL (any finisher), LLH, or another depth-3 move, or '' if it doesn't end one. */
+export function enderOf(move: string): string {
+  const name = move.replace('sword_', '');
+  const node = duelistNode(name);
+  if (!node?.ends) return '';
+  if (name.startsWith('finisher')) return 'LLL';
+  if (name === 'downHeavy') return 'LLH';
+  return 'other';
+}
+/** Is `next` a combo route out of `prev` in the Duelist tree? */
+function routesTo(prev: string, next: string) {
+  const r = duelistNode(prev)?.routes;
+  if (!r) return false;
+  const n = next.replace('sword_', '');
+  return [r.light, r.heavy].some((x) => x === n || (x === 'finisher' && n.startsWith('finisher')));
+}
+
+interface BotState { spec: BotSpec; home: number; cool: number; idle: number; last: number; brain: BotBrain }
+
+export class TrainingRun {
+  readonly drill: DrillDef;
+  state: GameState;
+  prog: Record<string, number> = {};
+  /** Goals finished this frame (for the HUD's tick animation). */
+  justDone: string[] = [];
+  /** Coach lines raised this frame. */
+  toasts: { msg: string; big: boolean }[] = [];
+  cleared = false;
+  /** Frames since the drill started, and since the last goal progress (for the "Press F" nudge). */
+  frames = 0;
+  idleFrames = 0;
+  flags: Record<string, number | boolean> = {};
+  bots = new Map<number, BotState>();
+  // what the drill knows about your swings
+  stringLen = 0;
+  swing = 0;
+  swingVictims = new Set<number>();
+  lastStartRunning = false;
+  /** The current string began with a light swung on the run. */
+  stringRunning = false;
+  private lastHitMove = '';
+  private lastBtn: 'L' | 'H' = 'L';
+  private chained = false;
+  private prevMask = 0;
+  private dashEnd = -999;
+  private prev: Pick<Player, 'mode' | 'grounded' | 'jumps' | 'dropTimer' | 'move' | 'moveFrame' | 'vx' | 'airDashes'>;
+  // demo
+  private demo: DemoStep[] = [];
+  private demoWait = 0;
+  private demoChain = '';
+  private demoHolds: { btn: number; left: number }[] = [];
+  demoOn = false;
+
+  constructor(public readonly index: number, opts: { tapJump?: boolean } = {}) {
+    this.drill = DRILLS[index];
+    const setups: PlayerSetup[] = [
+      { id: ME, name: 'You', arch: 'duelist', tapJump: opts.tapJump !== false, loadout: { ...emptyLoadout(), cosmetics: { trim: 'pink' } } },
+      ...this.drill.bots.map((b): PlayerSetup => ({ id: b.id, name: BOT_NAMES[b.id].name, arch: 'duelist', bot: true, tapJump: true, loadout: { ...emptyLoadout(), cosmetics: { trim: BOT_NAMES[b.id].trim } } })),
+    ];
+    this.state = createMatch(setups, TRAINING_CONFIG);
+    this.place(this.me, this.drill.me);
+    for (const b of this.drill.bots) {
+      this.place(this.player(b.id), b.x);
+      this.bots.set(b.id, { spec: { ...b }, home: b.x, cool: 60, idle: 0, last: 0, brain: { last: 0, cooldown: 0 } });
+    }
+    this.state.itemSpawnTimer = 1e9; // no sword pickups in Training (pickup is a first-match tip)
+    this.prev = this.snap(this.me);
+  }
+
+  get me() { return this.player(ME); }
+  player(id: number) { return this.state.players.find((p) => p.id === id)!; }
+  place(p: Player, x: number) {
+    Object.assign(p, { x, y: MAIN.y, vx: 0, vy: 0, grounded: true, mode: 'idle', timer: 0, move: null });
+    const others = this.state.players.filter((q) => q !== p);
+    const avg = others.length ? others.reduce((a, q) => a + q.x, 0) / others.length : 800;
+    p.facing = avg >= x ? 1 : -1;
+  }
+  goal(id: string) { return this.drill.goals.find((g) => g.id === id); }
+  need(g: GoalDef) { return g.need ?? 1; }
+  done(id: string) { const g = this.goal(id); return !!g && (this.prog[id] ?? 0) >= this.need(g); }
+  unlocked(g: GoalDef) { return !g.after || this.done(g.after); }
+  bump(id: string, n = 1) {
+    const g = this.goal(id);
+    if (!g || this.cleared || this.demoOn || !this.unlocked(g) || this.done(id)) return;
+    this.prog[id] = Math.min(this.need(g), (this.prog[id] ?? 0) + n);
+    this.idleFrames = 0;
+    if (this.done(id)) this.justDone.push(id);
+    else this.justDone.push(''); // progress without finishing: still a tick sound
+    if (this.drill.goals.every((x) => this.done(x.id))) this.cleared = true;
+  }
+  toast(msg: string, big = false) { this.toasts.push({ msg, big }); }
+
+  startDemo() {
+    if (!this.drill.demo) return;
+    this.demo = this.drill.demo.map((d) => ({ ...d }));
+    this.demoWait = 0;
+    this.demoChain = '';
+    this.demoHolds = [];
+    this.demoOn = true;
+  }
+  stopDemo() { this.demoOn = false; this.demo = []; this.demoHolds = []; }
+
+  private demoMask(): number {
+    const me = this.me;
+    while (this.demo.length) {
+      const d = this.demo[0];
+      const node = me.mode === 'attack' && me.move ? duelistNode(me.move) : undefined;
+      const tag = `${me.move}@${this.swing}`;
+      const ready = d.wait === 'chain'
+        ? !!node?.win && me.moveFrame >= node.win[0] && this.demoChain !== tag
+        : this.demoWait >= d.wait;
+      if (!ready) break;
+      this.demo.shift();
+      if (d.wait === 'chain') this.demoChain = tag;
+      this.demoWait = 0;
+      this.demoHolds.push({ btn: d.btn, left: Math.max(2, d.hold ?? 2) });
+    }
+    this.demoWait++;
+    let m = 0;
+    for (const h of this.demoHolds) { m |= h.btn; h.left--; }
+    this.demoHolds = this.demoHolds.filter((h) => h.left > 0);
+    if (!this.demo.length && !this.demoHolds.length && (me.mode === 'idle' || me.mode === 'air')) this.demoOn = false;
+    return m;
+  }
+
+  private botMask(b: BotState, p: Player): number {
+    if (p.mode === 'dead' || p.mode === 'out') return 0;
+    if (b.spec.mode === 'spar') return botInput(this.state, p, b.brain);
+    let m = 0;
+    const me = this.me;
+    b.cool--;
+    if (p.mode !== 'idle') { b.idle = 0; b.last = 0; return 0; }
+    b.idle++;
+    const tap = (bit: number) => { if (!(b.last & bit)) m |= bit; };
+    const dx = me.x - p.x;
+    const toward = dx > 0 ? B.RIGHT : B.LEFT;
+    const meBusy = me.mode === 'hitstun' || me.mode === 'dead' || me.invuln > 0;
+    if (b.spec.mode === 'stand' || meBusy || Math.abs(me.y - p.y) > 40) {
+      if (meBusy) b.cool = Math.max(b.cool, 40); // breathing room after you get hit or parry
+      // a dummy walks back to its spot once things calm down, so drills never end up pinned to an edge
+      if (b.idle > 50 && Math.abs(p.x - b.home) > 14) m |= b.home > p.x ? B.RIGHT : B.LEFT;
+    } else if (Math.abs(dx) > (b.spec.gap ?? 62) + 18) m |= toward;
+    else if (b.cool <= 0) {
+      if (p.facing !== (dx > 0 ? 1 : -1)) m |= toward; // turn first, swing next frame
+      else { tap(b.spec.btn === 'heavy' ? H : L); b.cool = b.spec.every ?? 90; }
+    }
+    b.last = m;
+    return m;
+  }
+
+  private snap(p: Player) {
+    return { mode: p.mode, grounded: p.grounded, jumps: p.jumps, dropTimer: p.dropTimer, move: p.move, moveFrame: p.moveFrame, vx: p.vx, airDashes: p.airDashes };
+  }
+
+  /** One 60 Hz frame. Returns the sim's events (for effects). */
+  tick(myMask: number): GameEvent[] {
+    this.justDone = [];
+    this.toasts = [];
+    if (this.demoOn && myMask) this.stopDemo(); // any key takes over
+    const mask = this.demoOn ? this.demoMask() : this.cleared ? 0 : myMask;
+    const pressed = mask & ~this.prevMask;
+    if (pressed & L) this.lastBtn = 'L';
+    if (pressed & H) this.lastBtn = 'H';
+    this.prevMask = mask;
+    const inputs: Record<number, number> = { [ME]: mask };
+    for (const [id, b] of this.bots) inputs[id] = this.botMask(b, this.player(id));
+    step(this.state, inputs);
+    this.frames++;
+    this.idleFrames++;
+    if (!this.drill.keepDamage) {
+      for (const p of this.state.players) p.damage = 0;
+      // nobody gets knocked (or walks) off the stage in a drill: an invisible wall at each edge of the main floor
+      for (const p of this.state.players) {
+        const x = Math.max(MAIN.x1 + 24, Math.min(MAIN.x2 - 24, p.x));
+        if (x !== p.x) { p.x = x; p.vx = 0; }
+      }
+    }
+
+    const sig: Signal[] = [];
+    const me = this.me, pv = this.prev;
+    if (pv.mode === 'dash' && me.mode !== 'dash') this.dashEnd = this.frames;
+    if (pv.grounded && !me.grounded && me.vy < 0) sig.push(this.frames - this.dashEnd <= 14 ? { k: 'dashJump' } : { k: 'jump' });
+    else if (!me.grounded && me.jumps < pv.jumps) sig.push({ k: 'doubleJump' });
+    if (me.dropTimer > 0 && pv.dropTimer === 0) sig.push({ k: 'drop' });
+    if (me.mode === 'dash' && pv.mode !== 'dash') sig.push({ k: 'dash', air: !me.grounded || me.airDashes < pv.airDashes });
+    if (me.mode === 'attack' && me.move && (me.move !== pv.move || me.moveFrame < pv.moveFrame || pv.mode !== 'attack')) {
+      this.chained = pv.mode === 'attack' && !!pv.move && routesTo(pv.move, me.move);
+      this.swing++;
+      this.swingVictims = new Set();
+      this.lastStartRunning = me.grounded && Math.abs(pv.vx) > 4.5 && !this.chained;
+      if (!this.chained && this.drill.on) this.drill.on(this, { k: 'start', btn: this.lastBtn, running: this.lastStartRunning, chained: false, swing: this.swing });
+      if (!this.chained) { this.stringLen = 0; this.stringRunning = this.lastStartRunning; }
+    }
+    for (const e of this.state.events) {
+      if (e.k === 'hit' && e.a === ME) {
+        const move = me.move ?? '';
+        this.stringLen = this.lastHitMove && routesTo(this.lastHitMove, move) && this.stringLen > 0 ? this.stringLen + 1 : 1;
+        this.lastHitMove = move;
+        this.swingVictims.add(e.v);
+        const v = this.player(e.v);
+        sig.push({ k: 'hit', v: e.v, move, btn: this.chained ? (move.includes('Heavy') || move.startsWith('hh') || move.startsWith('lhh') || move === 'hlh' ? 'H' : 'L') : this.lastBtn, chained: this.chained, riposte: !!e.riposte, broken: !!v && v.guardBroken > 0, swing: this.swing, stringLen: this.stringLen, ender: enderOf(move) });
+        if (enderOf(move)) { this.lastHitMove = ''; }
+      }
+      if (e.k === 'hit' && e.v === ME) sig.push({ k: 'gotHit', a: e.a });
+      if (e.k === 'block' && e.v === ME) sig.push({ k: 'block', a: e.a });
+      if (e.k === 'parry' && e.v === ME) sig.push({ k: 'parry', a: e.a, perfect: e.perfect });
+      if (e.k === 'guardbreak' && e.a === ME) sig.push({ k: 'guardbreak', v: e.v });
+      if (e.k === 'mash' && e.v === ME) sig.push({ k: 'mash' });
+    }
+    if (me.mode === 'idle' && pv.mode === 'attack') this.lastHitMove = this.stringLen >= 1 ? this.lastHitMove : '';
+    for (const s of sig) this.drill.on?.(this, s);
+    this.drill.update?.(this);
+    this.prev = this.snap(me);
+    return this.state.events;
+  }
+
+  /** Frames until each attacker's hitbox comes out, for the parry drill's timing ring. */
+  incoming(): { p: Player; left: number }[] {
+    const out: { p: Player; left: number }[] = [];
+    for (const p of this.state.players) {
+      if (p.id === ME || p.mode !== 'attack' || p.moveFrame >= p.mvStartup) continue;
+      out.push({ p, left: p.mvStartup - p.moveFrame });
+    }
+    return out;
+  }
+}

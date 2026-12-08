@@ -8,6 +8,7 @@ import { Net } from './net';
 import { Keyboard, ACTION_LABELS, keyName } from './keys';
 import { Predictor } from './predict';
 import { ArenaScene, TRIM_CSS } from './render';
+import { Training } from './training';
 import { loadProfile, saveProfile, exportCode, importCode } from './profile';
 import { PERK_UNLOCKS, sanitizePerks } from '../shared/perks';
 import { perkShortNames, renderPerkPicker } from './perkPicker';
@@ -243,10 +244,16 @@ function startGame(state: GameState) {
   $('results').classList.add('hidden');
   $('feed').innerHTML = '';
   $('banner').textContent = '';
+  ensureGame();
+  scene!.myId = myId;
+}
+
+/** Show the game screen and start the Phaser canvas once (shared by online matches and Training). */
+function ensureGame(): ArenaScene {
   show('game-screen');
   if (!game) {
     scene = new ArenaScene();
-    scene.getState = () => predictor?.state ?? null;
+    scene.getState = () => (training.active ? training.state : predictor?.state ?? null);
     game = new Phaser.Game({
       type: Phaser.AUTO,
       parent: 'game',
@@ -260,8 +267,24 @@ function startGame(state: GameState) {
       scene: [scene],
     });
   }
-  scene!.myId = myId;
+  return scene!;
 }
+
+// ---------------------------------------------------------------- training (local, offline: no server, no XP)
+const training = new Training({
+  keys,
+  enterGame: () => {
+    $('results').classList.add('hidden');
+    return ensureGame();
+  },
+  exit: () => show('menu'),
+});
+// The main menu's Training button asks for this; cancelling tells it Training is here.
+window.addEventListener('arena:open-training', (e) => {
+  e.preventDefault();
+  if (!predictor) training.open();
+});
+if (location.hash === '#training') training.open();
 
 function leaveGame() {
   predictor = null;
@@ -277,12 +300,13 @@ function loop(now: number) {
   if (acc > 200) acc = STEP;
   while (acc >= STEP) {
     acc -= STEP;
-    if (predictor) {
+    if (training.active) training.tick(keys.mask(), STEP / 1000);
+    else if (predictor) {
       const input = predictor.tick(keys.mask());
       if (input) net.send({ t: 'in', s: input.s, b: input.b });
     }
   }
-  if (predictor?.state) updateHud(predictor.state);
+  if (predictor?.state && !training.active) updateHud(predictor.state);
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

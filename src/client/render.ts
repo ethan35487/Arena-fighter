@@ -36,6 +36,8 @@ interface Fx {
 export class ArenaScene extends Phaser.Scene {
   getState: () => GameState | null = () => null;
   myId = -1;
+  /** Extra world-space drawing on top of the fighters (Training's gates, platform glow and parry ring). */
+  extraDraw: ((g: Phaser.GameObjects.Graphics, s: GameState) => void) | null = null;
   private world!: Phaser.GameObjects.Graphics;
   private fxg!: Phaser.GameObjects.Graphics;
   private labels = new Map<number, Phaser.GameObjects.Text>();
@@ -176,6 +178,7 @@ export class ArenaScene extends Phaser.Scene {
     const me = s.players.find((p) => p.id === this.myId);
     const foe = me && me.mode !== 'dead' && me.mode !== 'out' ? liveFocus(s, me) : null;
     if (me && foe) drawFocusRing(g, foe, TRIMS[me.trim % TRIMS.length], Math.abs(foe.x - me.x) <= FOCUS_RANGE, Math.min(1, (FOCUS_FRAMES - me.focusAge) / 30));
+    this.extraDraw?.(this.fxg, s);
     // Name tags never overlap: in a pile-up, later tags step up above earlier ones (your own tag stays lowest,
     // nearest your fighter). A thin tick links a raised tag back to its fighter.
     tags.sort((a, b) => (a.p.id === this.myId ? -1 : b.p.id === this.myId ? 1 : a.y - b.y || a.x - b.x));
