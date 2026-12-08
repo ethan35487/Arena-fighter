@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createMatch, step, cloneState, GameState, Player } from '../src/shared/sim';
 import { B } from '../src/shared/input';
+import { STAGE } from '../src/shared/stage';
 import { DEFAULT_CONFIG, FEATURES } from '../src/shared/config';
 
 let passed = 0;
@@ -115,7 +116,7 @@ test('kill credit expires after the window', () => {
   const b = P(s, 2);
   b.lastHitBy = 1;
   b.lastHitFrame = s.frame - DEFAULT_CONFIG.killCreditFrames - 1;
-  b.x = 2000;
+  b.x = STAGE.blast.r + 80;
   step(s, {});
   assert.equal(P(s, 1).kills, 0);
   assert.equal(b.lives, 2);
@@ -137,7 +138,7 @@ test('last player standing wins', () => {
   const s = two();
   run(s, 5);
   P(s, 2).lives = 1;
-  P(s, 2).x = 3000;
+  P(s, 2).x = STAGE.blast.r + 260;
   step(s, {});
   assert.equal(s.phase, 'ended');
   assert.equal(s.winner, 1);

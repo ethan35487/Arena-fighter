@@ -6,6 +6,7 @@ import { DUELIST_CLIPS } from '../src/fighters/duelist';
 import { clipEvents } from '../src/rig/core';
 import { createMatch, step, GameState } from '../src/shared/sim';
 import { B } from '../src/shared/input';
+import { STAGE } from '../src/shared/stage';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -201,10 +202,10 @@ test('a light on the move stops at the ledge instead of carrying you off', () =>
   const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }]);
   for (let i = 0; i < 5; i++) step(s, {});
   const p = s.players[0];
-  while (p.x < 1180) step(s, { 1: B.RIGHT });
+  while (p.x < STAGE.platforms[0].x2 - 100) step(s, { 1: B.RIGHT });
   step(s, { 1: B.LIGHT | B.RIGHT });
   for (let i = 0; i < 25; i++) step(s, { 1: B.RIGHT });
-  assert.ok(p.grounded && p.x <= 1280, `still on the stage (${p.x})`);
+  assert.ok(p.grounded && p.x <= STAGE.platforms[0].x2, `still on the stage (${p.x})`);
 });
 
 test('a held direction on the next light turns the string', () => {
