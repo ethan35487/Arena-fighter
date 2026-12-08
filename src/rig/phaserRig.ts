@@ -60,6 +60,8 @@ export async function loadRigTextures(scene: Phaser.Scene, rig: RigDef, res = 2)
 export class PhaserRig extends Phaser.GameObjects.Container {
   readonly player: RigPlayer;
   facing: 1 | -1 = 1;
+  /** Drawn facing (-1..1). Eases through a turn when set by the caller; hit maths always use facing. */
+  faceVis: number | null = null;
   rigScale: number;
   showHitbox = false;
   private images: { id: string; z: number; img: Phaser.GameObjects.Image; hot?: Phaser.GameObjects.Image }[] = [];
@@ -109,7 +111,8 @@ export class PhaserRig extends Phaser.GameObjects.Container {
   /** Advance animation and pose the images. dt in seconds. */
   tick(dt: number, ctx?: ClipCtx): FrameState {
     const s = this.player.update(dt, ctx);
-    this.setScale(this.facing * this.rigScale, this.rigScale);
+    const fv = this.faceVis === null ? this.facing : Math.sign(this.faceVis || this.facing) * Math.max(0.15, Math.abs(this.faceVis));
+    this.setScale(fv * this.rigScale, this.rigScale);
     for (const e of this.images) {
       const w = s.world[e.id];
       const r = Phaser.Math.DegToRad(-w.rot);

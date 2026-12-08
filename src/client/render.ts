@@ -220,6 +220,7 @@ export class ArenaScene extends Phaser.Scene {
     return f;
   }
 
+  private ring = { id: -1, x: 0, y: 0, fx: 0, fy: 0, t: 0 }; // focus ring slide
   update(_time: number, deltaMs: number) {
     const raw = this.getState();
     this.smoother?.decay(Math.min(0.1, deltaMs / 1000));
@@ -281,7 +282,16 @@ export class ArenaScene extends Phaser.Scene {
     // Your focus (combo assist): a thin ring in your trim under whoever you last hit. Only you see yours.
     const me = s.players.find((p) => p.id === this.myId);
     const foe = me && me.mode !== 'dead' && me.mode !== 'out' ? liveFocus(s, me) : null;
-    if (me && foe) drawFocusRing(g, foe, TRIMS[me.trim % TRIMS.length], Math.abs(foe.x - me.x) <= FOCUS_RANGE, Math.min(1, (FOCUS_FRAMES - me.focusAge) / 30));
+    if (me && foe) {
+      // a new focus: the ring slides over from the old one (ease-out) instead of popping
+      const ring = this.ring;
+      if (ring.id !== foe.id) { Object.assign(ring, ring.id >= 0 ? { fx: ring.x, fy: ring.y } : { fx: foe.x, fy: foe.y }, { id: foe.id, t: 0 }); }
+      ring.t += deltaMs / 1000;
+      const e = 1 - (1 - Math.min(1, ring.t / RING_SLIDE)) ** 3;
+      ring.x = ring.fx + (foe.x - ring.fx) * e;
+      ring.y = ring.fy + (foe.y - ring.fy) * e;
+      drawFocusRing(g, ring.x, ring.y, TRIMS[me.trim % TRIMS.length], Math.abs(foe.x - me.x) <= FOCUS_RANGE, Math.min(1, (FOCUS_FRAMES - me.focusAge) / 30));
+    } else this.ring.id = -1;
     this.extraDraw?.(this.fxg, s);
     // Name tags never overlap: in a pile-up, later tags step up above earlier ones (your own tag stays lowest,
     // nearest your fighter). A thin tick links a raised tag back to its fighter.
@@ -648,9 +658,12 @@ function drawLeaderGround(g: Phaser.GameObjects.Graphics, p: Player, trim: numbe
   g.lineStyle(2, trim, 0.45 + 0.35 * pulse).strokeEllipse(p.x, p.y + 1, 58, 12);
 }
 
+const RING_SLIDE = 0.12; // s for the focus ring to slide to a new target
+
 /** Focus ring: thin and steady in the local player's trim (the leader ring pulses, wider, in the leader's own trim).
  *  Solid while your next swing would turn to them, dashed when they're out of range. */
-function drawFocusRing(g: Phaser.GameObjects.Graphics, p: Player, trim: number, inRange: boolean, alpha: number) {
+function drawFocusRing(g: Phaser.GameObjects.Graphics, x: number, y: number, trim: number, inRange: boolean, alpha: number) {
+  const p = { x, y };
   g.lineStyle(2, trim, 0.9 * alpha);
   if (inRange) {
     g.strokeEllipse(p.x, p.y + 1, 46, 10);

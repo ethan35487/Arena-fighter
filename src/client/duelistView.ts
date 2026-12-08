@@ -41,6 +41,7 @@ const STEP_GAIT = { maxStride: 30, minStance: 0.26, maxLift: 16, reach: 88, legs
 /** Swing standard (8 Dec): every blade attack throws tip sparks while live and scrapes the floor. */
 const SPARK_CLIPS = new Set(Object.keys(DUELIST_CLIPS).filter((k) => DUELIST_CLIPS[k].hitbox?.id === 'blade'));
 const LIGHT_SPARK = new Set(['l1', 'l2', 'l3', 'lhl', 'hll', 'hhl', 'dashLight', 'jumpLight']);
+const TURN_TIME = 3 / 60; // a turn eases through the flip over this long (looks only)
 const SPARK_CAP = 160; // streaks alive at once across every fighter (8-player readability)
 
 interface Streak { x: number; y: number; vx: number; vy: number; len: number; life: number; age: number; color: number; w: number }
@@ -210,6 +211,7 @@ class DuelistView {
     // ---- locomotion (kept running during attacks so recovery blends straight back into movement)
     if (L0.mode === 'dead' || L0.mode === 'out' || L0.mode === '') {
       this.loco.reset(p.facing, p.grounded);
+      this.rig.faceVis = p.facing;
       rp.play('move', true);
     }
     if (!p.grounded && p.jumps < L0.jumps && p.vy < 0 && p.mode === 'air') this.loco.airJump();
@@ -305,6 +307,10 @@ class DuelistView {
     this.rig.setPosition(p.x - h * Math.sin(r), p.y - h + h * Math.cos(r));
     this.rig.setRotation(r);
     this.rig.facing = p.facing;
+    // a turn eases through the flip over 3 frames (looks only; the sim turned at once)
+    const turnStep = (2 / TURN_TIME) * dtReal;
+    const fv = this.rig.faceVis ?? p.facing;
+    this.rig.faceVis = Math.abs(p.facing - fv) <= turnStep ? p.facing : fv + Math.sign(p.facing - fv) * turnStep;
     // floor: standing on a surface, so the blade can't cut below the feet (it rides along the ground instead)
     const ctx = { vx: vx * p.facing, vy, loco, floor: p.grounded }; // ClipCtx plus the Locomotion state the move clip reads
     const fs = this.rig.tick(clipDt, ctx);

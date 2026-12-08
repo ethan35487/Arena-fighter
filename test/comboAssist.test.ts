@@ -145,6 +145,26 @@ test(`focus fades ${FOCUS_FRAMES} frames after your last contact, and a hit on s
   assert.equal(liveFocus(s, a)?.id, 3);
 });
 
+test('a tap of A/D away from your focus snaps it to the nearest fighter that way, even mid-swing', () => {
+  const { s, a, b, c } = crowd(740, 1200);
+  press(s, 1, B.LIGHT, 2); // hit lands later; focus B once it does
+  run(s, 20, {});
+  assert.equal(liveFocus(s, a)?.id, 2);
+  c.x = a.x - 150;
+  press(s, 1, B.LIGHT, 3); // mid-swing tap
+  run(s, 1, { 1: B.LEFT });
+  assert.equal(liveFocus(s, a)?.id, 3, 'tap A moved focus to C');
+  run(s, 1, { 1: B.LEFT }); // still held: not a fresh tap, nothing changes
+  run(s, 1, { 1: B.RIGHT }); // tap toward the opposite side: back to B
+  assert.equal(liveFocus(s, a)?.id, 2);
+  run(s, 1, { 1: B.RIGHT }); // pressing toward your focus never steals it
+  assert.equal(liveFocus(s, a)?.id, 2);
+  b.x = a.x + 60; c.x = a.x + 120;
+  run(s, 1, { 1: 0 });
+  run(s, 1, { 1: B.RIGHT });
+  assert.equal(liveFocus(s, a)?.id, 2, 'C is further than B on the same side: stays on B');
+});
+
 test('parrying someone makes them your focus', () => {
   const { s, a, b } = crowd(745, 1200);
   b.facing = -1;
