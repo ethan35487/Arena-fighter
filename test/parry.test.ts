@@ -47,7 +47,7 @@ function parryWith(lead: number) {
   return { s, a, b, parry };
 }
 
-test('perfect parry (met within 3 frames of the press): full stagger, riposte window, parrier free', () => {
+test('perfect parry (met within 5 frames of the press): full stagger, riposte window, parrier free', () => {
   const { a, b, parry } = parryWith(2);
   assert.ok(parry, 'parry event');
   assert.equal(parry!.perfect, true);
@@ -58,9 +58,14 @@ test('perfect parry (met within 3 frames of the press): full stagger, riposte wi
   assert.equal(b.riposteTarget, a.id);
 });
 
+test('easier parry (8 Dec): 6 perfect frames, then late', () => {
+  assert.equal(parryWith(5).parry?.perfect, true);
+  assert.equal(parryWith(6).parry?.perfect, false);
+});
+
 test('late parry: deflect only, short stagger, parrier keeps guarding, no riposte', () => {
   const { a, b, parry } = parryWith(8);
-  assert.ok(parry, 'still a parry inside the 12-frame Duelist window');
+  assert.ok(parry, 'still a parry inside the 16-frame Duelist window');
   assert.equal(parry!.perfect, false);
   assert.equal(a.mode, 'stunned');
   assert.ok(a.timer <= 16, `short stagger: ${a.timer}`);
@@ -156,24 +161,24 @@ function tapParry(s: GameState, id: number) {
   return { lag: p.mode === 'landing' ? p.timer : 0, mash };
 }
 
-test('anti-mash: a whiffed parry within 1 s of the last press recovers in 21 frames instead of 5', () => {
+test('anti-mash: a whiffed parry within 1 s of the last press recovers in 21 frames instead of 3', () => {
   const { s } = duel();
   const first = tapParry(s, 1);
-  assert.equal(first.lag, 5);
+  assert.equal(first.lag, 3);
   assert.equal(first.mash, false);
   run(s, 20);
   const second = tapParry(s, 1);
   assert.equal(second.lag, 21);
   assert.equal(second.mash, true);
   run(s, 70);
-  assert.equal(tapParry(s, 1).lag, 5, 'deliberate reads a second apart are not punished');
+  assert.equal(tapParry(s, 1).lag, 3, 'deliberate reads a second apart are not punished');
 });
 
 test('anti-mash: a parry that lands never counts toward mashing', () => {
   const { s, b } = parryWith(2);
   run(s, 12, { 1: 0, 2: 0 });
   assert.equal(b.mode, 'idle');
-  assert.equal(tapParry(s, 2).lag, 5);
+  assert.equal(tapParry(s, 2).lag, 3);
 });
 
 test('holding guard is not a whiffed parry', () => {
@@ -214,7 +219,7 @@ test('a tapped parry has no guard behind it: a hit after the window lands', () =
   a.facing = 1;
   b.facing = -1;
   step(s, { 1: 0, 2: B.SHIELD }); // tapped far too early
-  run(s, 5, { 1: 0, 2: 0 });
+  run(s, 12, { 1: 0, 2: 0 });
   step(s, { 1: B.LIGHT, 2: 0 });
   const ev = run(s, 30, { 1: 0, 2: 0 });
   assert.ok(!ev.some((e) => e.k === 'block' || e.k === 'parry'));

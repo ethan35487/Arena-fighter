@@ -334,7 +334,7 @@ class DuelistView {
     this.last = { mode: p.mode, move: p.move, moveFrame: p.moveFrame, jumps: p.jumps, hitFrame: p.lastHitFrame };
   }
 
-  private tipPrev: [number, number] | null = null;
+  tipPrev: [number, number] | null = null;
   /** Blade tip over the last 4 frames: the cut's real direction, for the slash mark on hit. */
   tipHist: [number, number][] = [];
   /** Sparks: kicked off the floor wherever a fast blade drags along it, and flung off the tip of a spark move while it's live. */
@@ -421,6 +421,11 @@ export class DuelistViews {
     if (!h || h.length < 2) return null;
     const dx = h[h.length - 1][0] - h[0][0], dy = h[h.length - 1][1] - h[0][1];
     return Math.hypot(dx, dy) < 4 ? null : Math.atan2(dy, dx);
+  }
+
+  /** This Duelist's blade tip on screen (last drawn frame), for the parry glint. */
+  tip(id: number): [number, number] | null {
+    return this.views.get(id)?.tipPrev ?? null;
   }
 
   cull(id: number) {

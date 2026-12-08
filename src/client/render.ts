@@ -26,6 +26,8 @@ const WHITE = 0xffffff;
 const STAGE_EDGE = 0x5d7396;
 /** Readability caps for crowded matches (8 players). Effects must never be bigger than a fighter. */
 const SPARK_MAX = 24; // hit spark radius cap (a fighter is ~77 px tall)
+/** Parry glint: shown from this many frames before a foe's hitbox comes out, down to this many. */
+const GLINT_LEAD = [8, 2];
 const SLASH_ANGLE = (40 * Math.PI) / 180; // Run-up Uppercut slash mark, above forward (other cuts follow the blade tip)
 const OTHERS_FX = 0.7; // effects between two other players are drawn smaller and fainter than your own
 
@@ -278,6 +280,15 @@ export class ArenaScene extends Phaser.Scene {
       label.setText((s.leader === p.id ? '♛ ' : '') + p.name);
       if (s.leader === p.id) drawLeaderGround(g, p, trim, s.frame);
       tags.push({ l: label, x: Math.max(view.x + 40 * inv, Math.min(view.right - 40 * inv, p.x)), y: Math.max(view.y + tagH + 2, p.y - PLAYER_H - 24), p });
+    }
+    // Parry tell (Ethan, 8 Dec): a brief white glint on a foe's blade 8 to 2 frames before its hitbox comes out,
+    // the moment to tap L for a perfect parry. Not on your own swings.
+    for (const p of s.players) {
+      if (p.id === this.myId || p.mode !== 'attack') continue;
+      const left = p.mvStartup - p.moveFrame;
+      if (left > GLINT_LEAD[0] || left < GLINT_LEAD[1]) continue;
+      const tip = (p.arch === 'duelist' && this.duelists.tip(p.id)) || [p.x + p.facing * 30, p.y - PLAYER_H * 0.6];
+      drawGlint(this.fxg, tip[0], tip[1], TRIMS[p.trim % TRIMS.length], (GLINT_LEAD[0] - left) / (GLINT_LEAD[0] - GLINT_LEAD[1]));
     }
     // Your focus (combo assist): a thin ring in your trim under whoever you last hit. Only you see yours.
     const me = s.players.find((p) => p.id === this.myId);
@@ -768,4 +779,15 @@ function drawFx(g: Phaser.GameObjects.Graphics, f: Fx) {
       break;
     }
   }
+}
+
+/** Parry glint: a white 4-point star with a faint trim halo that swells and fades (u 0..1). */
+function drawGlint(g: Phaser.GameObjects.Graphics, x: number, y: number, trim: number, u: number) {
+  const a = Math.sin(Math.max(0, Math.min(1, u)) * Math.PI);
+  const r = 6 + 8 * a, k = r * 0.22;
+  g.fillStyle(trim, 0.35 * a).fillCircle(x, y, r * 0.9);
+  g.fillStyle(0xffffff, 0.95 * a).fillPoints([
+    { x, y: y - r }, { x: x + k, y: y - k }, { x: x + r, y }, { x: x + k, y: y + k },
+    { x, y: y + r }, { x: x - k, y: y + k }, { x: x - r, y }, { x: x - k, y: y - k },
+  ] as Phaser.Types.Math.Vector2Like[], true);
 }
