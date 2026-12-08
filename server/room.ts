@@ -9,7 +9,16 @@ import { sanitizePerks } from '../src/shared/perks';
 import { trimSlots } from '../src/shared/cosmetics';
 
 const SNAPSHOT_EVERY = 2; // 30 snapshots per second; clients predict in between
-const MAX_QUEUE = 6;
+// Input jitter buffer. The server applies one input per tick. When inputs arrive late (Wi-Fi jitter) the queue runs
+// dry and the server repeats the last buttons; when the server or the network stalls, inputs pile up. The old rule
+// threw away all but 2 as soon as 7 were queued, so every hiccup dropped ticks of the player's own movement and their
+// fighter rubber-banded. Now the queue keeps whatever cushion jitter needs and trims it one input at a time, and only
+// when the cushion went unused for a whole window.
+/** Trim one input when the queue never dropped below this many during the last TRIM_WINDOW ticks. */
+export const TRIM_ABOVE = 3;
+export const TRIM_WINDOW = 120;
+/** A real disaster (several seconds behind): skip to the newest few. */
+export const HARD_CAP = 90;
 
 export interface Member {
   id: number;
@@ -26,6 +35,33 @@ export interface Member {
   brain: BotBrain;
   /** Got the last snapshot, so the next one can be a delta against it. */
   synced?: boolean;
+  /** Jitter-buffer bookkeeping and counters for the F3 overlay. */
+  qMin?: number;
+  qTicks?: number;
+  starved?: number;
+  dropped?: number;
+}
+
+/** Take this tick's input from a member's queue (see the jitter buffer note above). Returns undefined when it ran dry. */
+export function takeInput(m: Member): { s: number; b: number } | undefined {
+  const q = m.queue;
+  if (q.length > HARD_CAP) { m.dropped = (m.dropped ?? 0) + q.length - 4; q.splice(0, q.length - 4); }
+  m.qMin = Math.min(m.qMin ?? Infinity, q.length);
+  m.qTicks = (m.qTicks ?? 0) + 1;
+  if (m.qTicks >= TRIM_WINDOW) {
+    if (m.qMin > TRIM_ABOVE) {
+      // drop the oldest input that repeats its neighbour, so no press or release is lost
+      let i = q.findIndex((x, k) => k + 1 < q.length && x.b === q[k + 1].b);
+      if (i < 0) i = 0;
+      q.splice(i, 1);
+      m.dropped = (m.dropped ?? 0) + 1;
+    }
+    m.qMin = Infinity;
+    m.qTicks = 0;
+  }
+  const next = q.shift();
+  if (!next) m.starved = (m.starved ?? 0) + 1;
+  return next;
 }
 
 export class Room {
@@ -39,6 +75,8 @@ export class Room {
   private lastSent: unknown = null;
   private snapCount = 0;
   private nextBotId = -1;
+  /** Server health for the F3 overlay, set by the main loop: average tick cost and longest gap between loop runs (ms). */
+  static health = { tickMs: 0, gapMs: 0 };
 
   constructor(public code: string) {}
 
@@ -115,7 +153,6 @@ export class Room {
     const m = this.members.find((x) => x.id === id);
     if (!m || !Number.isInteger(seq) || !Number.isInteger(b)) return;
     m.queue.push({ s: seq, b: b & 0xffff });
-    if (m.queue.length > MAX_QUEUE) m.queue.splice(0, m.queue.length - 2); // client running fast or a lag spike: catch up
   }
 
   tick() {
@@ -128,7 +165,7 @@ export class Room {
         if (p) inputs[m.id] = botInput(s, p, m.brain);
         continue;
       }
-      const next = m.queue.shift();
+      const next = takeInput(m);
       if (next) {
         m.lastBtn = next.b;
         m.ack = next.s;
@@ -152,7 +189,9 @@ export class Room {
       for (const m of this.members) {
         if (!m.ws) continue;
         if (m.ws.readyState !== 1) { m.synced = false; continue; }
-        m.ws.send(`{"t":"snap","ack":${m.ack}${!key && m.synced ? delta : full}`);
+        // once a second, with the keyframe: [tick ms, loop gap ms, queued inputs, starved ticks, dropped inputs]
+        const sv = key ? `,"sv":[${Room.health.tickMs.toFixed(2)},${Math.round(Room.health.gapMs)},${m.queue.length},${m.starved ?? 0},${m.dropped ?? 0}]` : '';
+        m.ws.send(`{"t":"snap","ack":${m.ack}${sv}${!key && m.synced ? delta : full}`);
         m.synced = true;
       }
       this.lastSent = cur;

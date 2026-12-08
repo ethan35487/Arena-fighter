@@ -34,8 +34,9 @@ export type ServerMsg =
   | { t: 'joined'; code: string; you: number; lanUrls: string[]; publicUrl: string | null }
   | { t: 'lobby'; players: LobbyPlayer[]; host: number; phase: 'lobby' | 'playing'; config: GameConfig }
   | { t: 'start'; state: GameState }
-  | { t: 'snap'; state: GameState; ack: number; ev: GameEvent[] }
+  /** sv (once a second): [server tick ms, longest server loop gap ms, my queued inputs, starved ticks, dropped inputs]. */
+  | { t: 'snap'; state: GameState; ack: number; ev: GameEvent[]; sv?: number[] }
   /** Delta snapshot: patch `d` turns the snapshot at frame `base` (the last one this player got) into this one. */
-  | { t: 'snap'; d: Patch; base: number; ack: number; ev: GameEvent[]; state?: undefined }
+  | { t: 'snap'; d: Patch; base: number; ack: number; ev: GameEvent[]; state?: undefined; sv?: number[] }
   | { t: 'pong'; c: number }
   | { t: 'error'; msg: string };

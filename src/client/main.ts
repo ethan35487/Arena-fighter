@@ -7,6 +7,7 @@ import { VIEW_H, VIEW_W } from '../shared/stage';
 import { Net } from './net';
 import { Keyboard, ACTION_LABELS, keyName } from './keys';
 import { Predictor } from './predict';
+import { NetStats } from './netStats';
 import { RenderSmoother } from './smooth';
 import { applyPatch } from '../shared/delta';
 import { ArenaScene, TRIM_CSS } from './render';
@@ -270,6 +271,7 @@ net.onMsg = (m: ServerMsg) => {
       else break; // missed the base: wait for the next keyframe (at most a second)
       if (!predictor) startGame(state);
       predictor!.onSnapshot(state, m.ack);
+      netStats.snap(performance.now(), m.sv);
       if (m.ev.length) {
         matchEvents.push(...m.ev);
         scene?.playEvents(m.ev, state);
@@ -348,7 +350,9 @@ let last = performance.now();
 function loop(now: number) {
   acc += now - last;
   last = now;
-  if (acc > 200) acc = STEP;
+  // A hitch shorter than half a second is caught up. Dropping it (the old 200 ms rule) left the server a few ticks
+  // ahead of this client, which showed up as a rubber-band snap on our own fighter.
+  if (acc > 500) acc = STEP;
   while (acc >= STEP) {
     acc -= STEP;
     if (training.active) {
@@ -359,6 +363,8 @@ function loop(now: number) {
       const input = predictor.tick(keys.mask());
       if (input) net.send({ t: 'in', s: input.s, b: input.b });
       if (predictor.state) smoother.onTick(predictor.state, predictor.corrections ?? undefined);
+      const c = predictor.corrections?.get(myId);
+      if (c) netStats.correction(Math.hypot(c.dx, c.dy));
     }
   }
   if (predictor?.state && !training.active) updateHud(predictor.state);
@@ -368,6 +374,7 @@ function loop(now: number) {
 requestAnimationFrame(loop);
 
 // ---- FPS + ping overlay: tells a slow laptop (low FPS) apart from a slow connection (high ping)
+const netStats = new NetStats();
 let pingMs = -1;
 let lastPing = 0;
 let frames = 0;
@@ -379,7 +386,11 @@ function updateStats(now: number) {
     fps = Math.round((frames * 1000) / (now - fpsT));
     frames = 0;
     fpsT = now;
-    if (showStats && predictor) statsBox().textContent = `${fps} FPS · ${pingMs < 0 ? '…' : Math.round(pingMs) + ' ms'}${lowFx ? ' · Low FX' : ''}`;
+    if (showStats && predictor) {
+      statsBox().textContent = `${fps} FPS · ${pingMs < 0 ? '…' : Math.round(pingMs) + ' ms'}${lowFx ? ' · Low FX' : ''}`;
+      const net2 = netStats.line(pingMs);
+      if (net2) statsBox().textContent += `\n${net2}`;
+    }
   }
   if (showStats && predictor && now - lastPing > 1000) {
     lastPing = now;
