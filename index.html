@@ -100,7 +100,7 @@
         </div>
       </div>
       <div class="lobby-body">
-        <div>
+        <div class="lobby-col lobby-players">
           <div class="label">Players <span id="count"></span></div>
           <ul id="players" class="players"></ul>
           <div id="host-bots" class="row small">
@@ -108,23 +108,25 @@
             <button id="remove-bot">− Remove bot</button>
           </div>
         </div>
-        <div>
+        <div class="lobby-col lobby-you">
           <div class="label">Your archetype</div>
           <div id="lobby-archs" class="archs compact"></div>
           <button id="open-fighter-lobby" class="loadout-btn">Loadout: moves, perks and look</button>
+          <div class="lobby-hero">
+            <div id="lobby-hero-frame" class="hero-frame">
+              <div class="hero-pool"></div><div class="hero-plat"></div>
+              <svg id="lobby-fighter" width="480" height="520" viewBox="0 0 480 520" role="img" aria-label="Your fighter"></svg>
+              <div class="hero-scan"></div>
+            </div>
+          </div>
+        </div>
+        <div class="lobby-col lobby-rules">
           <div class="label">Match rules <span id="rules-note" class="muted"></span></div>
           <div class="rules">
             <label>Lives <select id="cfg-lives"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
             <label>Leader glow <select id="cfg-leader"><option value="kills">Most kills</option><option value="lives">Most lives</option><option value="off">Off</option></select></label>
             <label>Sudden death <select id="cfg-sd"><option value="120">2 min</option><option value="180" selected>3 min</option><option value="300">5 min</option><option value="0">Never</option></select></label>
             <label>Perks <select id="cfg-perks"><option value="on">On</option><option value="off">Off</option></select></label>
-          </div>
-        </div>
-        <div class="lobby-hero">
-          <div id="lobby-hero-frame" class="hero-frame">
-            <div class="hero-pool"></div><div class="hero-plat"></div>
-            <svg id="lobby-fighter" width="480" height="520" viewBox="0 0 480 520" role="img" aria-label="Your fighter"></svg>
-            <div class="hero-scan"></div>
           </div>
         </div>
       </div>
