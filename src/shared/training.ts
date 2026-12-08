@@ -198,7 +198,7 @@ export const DRILLS: DrillDef[] = [
   },
   {
     id: 'block', chapter: 'Defend', title: 'Block', keys: ['L'],
-    why: 'Holding L blocks every hit, but you can’t attack while you hold it. Let go to punish.',
+    why: 'Holding L blocks hits from the side you face (A/D turns it), but you can’t attack while you hold it. Let go to punish.',
     me: 700, bots: [{ id: CYAN, x: 800, mode: 'attack', btn: 'light', every: 90, gap: 62 }],
     goals: [
       { id: 'block', text: 'Hold L and block {Cyan}’s lights', need: 3 },
