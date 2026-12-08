@@ -244,6 +244,9 @@ const GUARD_PIP_DECAY = 180; // a pip drains 3 s after your last one, then one e
 // the attacker's swing runs a few frames longer, so the blocker moves first. No stagger or knockback on the attacker.
 export const BLOCK_PIP_LIGHT = 0.25;
 export const BLOCK_PIP_HEAVY = 0.5;
+// All-round guard (Ethan, 8 Dec; replaced directional guard): block and parry work from every side. A block from
+// behind costs this much more meter, so turtling in the middle of a crowd still breaks fast. 1.0 turns it off.
+export const REAR_BLOCK_PIP_MULT = 1.5;
 export const BLOCK_LAG = 5; // frames added to the attacker's recovery and link point, once per swing
 const BLOCK_PUSH = 4; // blocker slide (was 3)
 // Combo assist (Ethan approved 2026-12-07/08, from the Duelist preview): stick to whoever you're comboing in a crowd.
@@ -528,15 +531,15 @@ function updatePlayer(s: GameState, p: Player) {
   }
 }
 
-/** Directional guard: facing locks when guard starts (nothing auto-turns it); A/D turns it to cover the other side. */
+/** Guard facing locks when guard starts (nothing auto-turns it); A/D turns it to face the threat, so blocks cost the front rate. */
 function turnGuard(p: Player) {
   const d = dirX(p);
   if (d !== 0) p.facing = d as 1 | -1;
 }
 
-/** Guard and parry cover only the side the fighter faces. A hit from directly on top counts as the front. */
-export function guardCovers(vic: Player, fromX: number) {
-  return (fromX - vic.x) * vic.facing >= 0;
+/** A hit from the side the fighter faces away from. A hit from directly on top counts as the front. */
+function fromBehind(vic: Player, fromX: number) {
+  return (fromX - vic.x) * vic.facing < 0;
 }
 
 function parryWindow(p: Player) {
@@ -1140,14 +1143,13 @@ function aimAtFocus(s: GameState, p: Player, d: number) {
 /** Returns what happened (hit, block, parry or miss). */
 function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: number, creditId: number, fromX = att ? att.x : vic.x): 'miss' | 'block' | 'parry' | 'armor' | 'hit' {
   if (vic.invuln > 0) return 'miss';
-  const covered = guardCovers(vic, fromX); // attacks from behind go straight through guard and parry
   const cx = (vic.x + (att ? att.x : vic.x)) / 2;
   const cy = vic.y - PLAYER_H / 2;
 
   const inParry = (vic.mode === 'shield' || vic.mode === 'parry') && s.frame - vic.shieldPressFrame <= parryWindow(vic);
   // overhead air slash: comes down over a held guard as a normal hit (a parry still catches it)
   const overGuard = !!att && isOverhead(att, mv) && !isLeap(att, mv) && !inParry;
-  if (covered && !overGuard && (vic.mode === 'shield' || vic.mode === 'shieldstun' || inParry)) {
+  if (!overGuard && (vic.mode === 'shield' || vic.mode === 'shieldstun' || inParry)) {
     if (inParry) {
       // Melee parries report where the blade met the body (the hitbox centre, clamped to the
       // hurtbox), so the clash flash sits there and the rig can pick a low or high deflect.
@@ -1194,7 +1196,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     s.events.push({ k: 'block', a: att ? att.id : creditId, v: vic.id, x: cx, y: cy });
     // blocking fills your own guard meter; if that breaks it, you're knocked out of guard into a stagger
     const by = att ?? s.players.find((q) => q.id === creditId);
-    if (vic.mode !== 'shieldbreak' && by && addGuardPip(s, vic, by, blockedHeavy(att, mv) ? BLOCK_PIP_HEAVY : BLOCK_PIP_LIGHT)) {
+    if (vic.mode !== 'shieldbreak' && by && addGuardPip(s, vic, by, blockPips(vic, att, mv, fromX))) {
       setMode(vic, 'shieldbreak', OVERHEAD_BREAK_STUN);
     }
     return 'block';
@@ -1321,7 +1323,13 @@ function addGuardPip(s: GameState, p: Player, by: Player, n = 1) {
   return true;
 }
 
-/** A blocked heavy costs the blocker half a pip, a light (or a projectile) a quarter. */
+/** Meter a block costs: half a pip for a heavy, a quarter for a light (or a projectile), more from behind. */
+function blockPips(vic: Player, att: Player | null, mv: Move, fromX: number) {
+  const base = blockedHeavy(att, mv) ? BLOCK_PIP_HEAVY : BLOCK_PIP_LIGHT;
+  return fromBehind(vic, fromX) ? base * REAR_BLOCK_PIP_MULT : base;
+}
+
+/** True for a hit that costs the heavy block rate. */
 function blockedHeavy(att: Player | null, mv: Move) {
   if (!att) return false;
   return att.arch === 'duelist' && !mv.aerial ? !isDuelistLight(mv.name) : mv.tier >= 2;
