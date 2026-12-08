@@ -12,6 +12,7 @@ import type { RenderSmoother } from './smooth';
 
 /** Hard cap on live hit effects, so an 8-player pile-up can't snowball the draw cost. */
 const MAX_FX = 60;
+const BURST_WAVE_LIFE = 20; // frames the burst shockwave takes to reach its radius and fade
 /** World px around the view inside which fighters and effects are still drawn (a long swing can reach in). */
 const CULL_PAD = 160;
 import { DuelistViews } from './duelistView';
@@ -32,7 +33,7 @@ const SLASH_ANGLE = (40 * Math.PI) / 180; // Run-up Uppercut slash mark, above f
 const OTHERS_FX = 0.7; // effects between two other players are drawn smaller and fainter than your own
 
 interface Fx {
-  kind: 'spark' | 'core' | 'ring' | 'glitch' | 'shards' | 'slash';
+  kind: 'spark' | 'core' | 'ring' | 'glitch' | 'shards' | 'slash' | 'wave';
   /** Slash direction (radians, screen space) for 'slash'. */
   dir?: number;
   x: number;
@@ -170,6 +171,15 @@ export class ArenaScene extends Phaser.Scene {
           this.addFx('glitch', e.x, e.y, trimOf(e.v), 50, 12);
           if (this.fxLocal) this.shake(140, 0.012);
           break;
+        case 'burst': {
+          // hit-stun cap reached: a hard-light shockwave in the burster's trim, drawn at the push's true reach so
+          // everyone can see who got shoved and why. Trim only: it does no damage, so no white.
+          this.fxLocal = mine(e.v);
+          const f = this.addFx('wave', e.x, e.y - PLAYER_H / 2, trimOf(e.v), e.r, BURST_WAVE_LIFE);
+          if (f) f.size = e.r; // keep the real radius even for other players' bursts
+          if (this.fxLocal) this.shake(90, 0.006);
+          break;
+        }
         case 'kill':
         case 'selfdestruct': {
           const v = this.cameras.main.worldView; // the burst sits on the screen edge nearest the KO
@@ -764,6 +774,13 @@ function drawFx(g: Phaser.GameObjects.Graphics, f: Fx) {
     case 'ring':
       g.lineStyle(4 * (1 - k) + 1, f.color, 1 - k).strokeCircle(f.x, f.y, f.size * (0.4 + k));
       break;
+    case 'wave': {
+      // shockwave: snaps out to full reach (ease-out cubic) as a bright trim band with a soft trailing glow
+      const r = f.size * (1 - (1 - k) ** 3);
+      g.lineStyle(10 * (1 - k), f.color, 0.25 * (1 - k)).strokeCircle(f.x, f.y, Math.max(1, r - 6));
+      g.lineStyle(3 * (1 - k) + 1, f.color, 1 - k * k).strokeCircle(f.x, f.y, Math.max(1, r));
+      break;
+    }
     case 'shards':
       for (let i = 0; i < 10; i++) {
         const a = rnd() * Math.PI * 2;
