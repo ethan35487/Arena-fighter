@@ -388,6 +388,10 @@ class DuelistView {
   }
 
   /** Not drawn this frame (dead, respawning): hide, and snap to the respawn pose when next drawn. */
+  cull() {
+    this.rig.setVisible(false);
+  }
+
   hide() {
     this.rig.setVisible(false);
     this.last.mode = 'dead';
@@ -432,6 +436,11 @@ export class DuelistViews {
     v.seenAt = this.tick;
     v.update(p, s, Math.min(dtSec, 0.1));
     return true;
+  }
+
+  /** Off-screen: keep the animation running (so it looks right coming back into view) but don't draw it. */
+  cull(id: number) {
+    this.views.get(id)?.cull();
   }
 
   deflect(id: number, contactY?: number) {

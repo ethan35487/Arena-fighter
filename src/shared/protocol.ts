@@ -1,3 +1,4 @@
+import type { Patch } from './delta';
 import type { Arch, GameEvent, GameState } from './sim';
 import type { GameConfig } from './config';
 import type { Loadout } from './progression';
@@ -34,5 +35,7 @@ export type ServerMsg =
   | { t: 'lobby'; players: LobbyPlayer[]; host: number; phase: 'lobby' | 'playing'; config: GameConfig }
   | { t: 'start'; state: GameState }
   | { t: 'snap'; state: GameState; ack: number; ev: GameEvent[] }
+  /** Delta snapshot: patch `d` turns the snapshot at frame `base` (the last one this player got) into this one. */
+  | { t: 'snap'; d: Patch; base: number; ack: number; ev: GameEvent[]; state?: undefined }
   | { t: 'pong'; c: number }
   | { t: 'error'; msg: string };

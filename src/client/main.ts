@@ -8,6 +8,7 @@ import { Net } from './net';
 import { Keyboard, ACTION_LABELS, keyName } from './keys';
 import { Predictor } from './predict';
 import { RenderSmoother } from './smooth';
+import { applyPatch } from '../shared/delta';
 import { ArenaScene, TRIM_CSS } from './render';
 import { loadProfile, saveProfile, exportCode, importCode } from './profile';
 import { PERK_UNLOCKS, sanitizePerks } from '../shared/perks';
@@ -50,6 +51,8 @@ let myArch: Arch = (ARCHETYPES.includes(store('arena-fighter.arch') as Arch) ? s
 let predictor: Predictor | null = null;
 let scene: ArenaScene | null = null;
 const smoother = new RenderSmoother();
+/** The last server snapshot, the base that delta snapshots patch. */
+let netBase: GameState | null = null;
 
 // ---- performance settings (saved per browser)
 let lowFx = localStorage.getItem('af.lowFx') === '1';
@@ -252,20 +255,27 @@ net.onMsg = (m: ServerMsg) => {
       $('results-wait').classList.toggle('hidden', hostId === myId);
       break;
     case 'start':
+      netBase = m.state;
       startGame(m.state);
       break;
     case 'pong':
       pingMs = pingMs < 0 ? performance.now() - m.c : pingMs * 0.7 + (performance.now() - m.c) * 0.3;
       break;
-    case 'snap':
-      if (!predictor) startGame(m.state);
-      predictor!.onSnapshot(m.state, m.ack);
+    case 'snap': {
+      // full snapshot, or a delta against the last one we got (mutated in place: nothing else edits it)
+      let state: GameState;
+      if (m.state) state = netBase = m.state;
+      else if (netBase && netBase.frame === m.base) state = netBase = applyPatch(netBase, m.d);
+      else break; // missed the base: wait for the next keyframe (at most a second)
+      if (!predictor) startGame(state);
+      predictor!.onSnapshot(state, m.ack);
       if (m.ev.length) {
         matchEvents.push(...m.ev);
-        scene?.playEvents(m.ev, m.state);
-        feed(m.ev, m.state);
+        scene?.playEvents(m.ev, state);
+        feed(m.ev, state);
       }
       break;
+    }
   }
 };
 
