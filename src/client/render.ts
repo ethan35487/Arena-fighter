@@ -7,7 +7,7 @@ import { activeHit, hitboxRect, liveFocus, GameEvent, GameState, Player, GUARD_P
 import { moveByName } from '../shared/moves';
 import { PLAYER_H, Stage, VIEW_H, VIEW_W } from '../shared/stage';
 import { stageOf } from '../shared/sim';
-import { cameraTarget, CameraRig } from './camera';
+import { cameraWant, CameraRig, CamKick } from './camera';
 import type { RenderSmoother } from './smooth';
 import type { RemoteInterp } from './interp';
 
@@ -28,6 +28,12 @@ const WHITE = 0xffffff;
 const STAGE_EDGE = 0x5d7396;
 /** Readability caps for crowded matches (8 players). Effects must never be bigger than a fighter. */
 const SPARK_MAX = 24; // hit spark radius cap (a fighter is ~77 px tall)
+/** Camera kick sizes (screen px at the peak). A hit kicks KICK_PER_KB per knockback unit, up to KICK_HIT_MAX. */
+const KICK_PER_KB = 0.35;
+const KICK_HIT_MAX = 12;
+const KICK_SMALL = 4;
+const KICK_MEDIUM = 8;
+const KICK_KO = 14;
 /** Parry glint: shown from this many frames before a foe's hitbox comes out, down to this many. */
 const GLINT_LEAD = [8, 2];
 const SLASH_ANGLE = (40 * Math.PI) / 180; // Run-up Uppercut slash mark, above forward (other cuts follow the blade tip)
@@ -65,6 +71,7 @@ export class ArenaScene extends Phaser.Scene {
   /** Stage the background was drawn for; a new match on another stage redraws it and snaps the camera. */
   private bgStage = '';
   private camRig = new CameraRig();
+  private camKick = new CamKick();
   /** Visual smoothing of fighter positions (interpolation + snapshot-correction easing). Set by main. */
   smoother: RenderSmoother | null = null;
   getAlpha: () => number = () => 1;
@@ -112,7 +119,7 @@ export class ArenaScene extends Phaser.Scene {
               }
             }
           }
-          if (e.kb > 14 && this.fxLocal) this.shake(80 + e.kb * 3, Math.min(0.018, e.kb * 0.0005));
+          if (e.kb > 14 && this.fxLocal) this.kickAlong(s, e.a, e.v, Math.min(KICK_HIT_MAX, e.kb * KICK_PER_KB));
           break;
         }
         case 'block':
@@ -148,7 +155,7 @@ export class ArenaScene extends Phaser.Scene {
           // kill-streak shell shattered: white shards (the danger colour), like a guard break but smaller
           this.fxLocal = mine(e.a, e.v);
           this.addFx('shards', e.x, e.y, WHITE, 44, 22);
-          if (this.fxLocal) this.shake(120, 0.006);
+          if (this.fxLocal) this.kickAlong(s, e.a, e.v, KICK_SMALL);
           break;
         case 'streak': {
           const p = s.players.find((q) => q.id === e.id);
@@ -163,7 +170,7 @@ export class ArenaScene extends Phaser.Scene {
         case 'shieldbreak':
           this.fxLocal = mine(e.v);
           this.addFx('shards', e.x, e.y, trimOf(e.v), 60, 30);
-          if (this.fxLocal) this.shake(200, 0.01);
+          if (this.fxLocal) this.kick(0, 1, KICK_MEDIUM); // the shield gives way: a downward thud
           break;
         case 'guardbreak':
           // the guard meter filled: the guard shatters into white shards, then a glitch burst in the broken
@@ -172,7 +179,7 @@ export class ArenaScene extends Phaser.Scene {
           this.addFx('shards', e.x, e.y, WHITE, 56, 22);
           this.addFx('ring', e.x, e.y, trimOf(e.v), 40, 10);
           this.addFx('glitch', e.x, e.y, trimOf(e.v), 50, 12);
-          if (this.fxLocal) this.shake(140, 0.012);
+          if (this.fxLocal) this.kickAlong(s, e.a, e.v, KICK_MEDIUM);
           break;
         case 'burst': {
           // hit-stun cap reached: a hard-light shockwave in the burster's trim, drawn at the push's true reach so
@@ -180,7 +187,7 @@ export class ArenaScene extends Phaser.Scene {
           this.fxLocal = mine(e.v);
           const f = this.addFx('wave', e.x, e.y - PLAYER_H / 2, trimOf(e.v), e.r, BURST_WAVE_LIFE);
           if (f) f.size = e.r; // keep the real radius even for other players' bursts
-          if (this.fxLocal) this.shake(90, 0.006);
+          if (this.fxLocal) this.kick(0, 1, KICK_SMALL);
           break;
         }
         case 'kill':
@@ -191,7 +198,8 @@ export class ArenaScene extends Phaser.Scene {
           // A KO is big news for everyone, so it always gets a burst, but only a small shake unless it's you.
           this.fxLocal = e.k === 'kill' ? mine(e.killer, e.victim) : mine(e.victim);
           this.addFx('glitch', x, y, trimOf(e.victim), 90, 36);
-          this.shake(this.fxLocal ? 260 : 120, this.fxLocal ? 0.016 : 0.004);
+          // the view is yanked towards the KO
+          this.kick(e.x - v.centerX, e.y - v.centerY, this.fxLocal ? KICK_KO : KICK_SMALL);
           break;
         }
       }
@@ -217,8 +225,16 @@ export class ArenaScene extends Phaser.Scene {
     this.backdrop = rt;
   }
 
-  private shake(ms: number, k: number) {
-    if (!this.lowFx) this.cameras.main.shake(ms, k);
+  /** Directional camera kick (screen px at its peak). Never random: Ethan's rule. */
+  private kick(dx: number, dy: number, px: number) {
+    if (!this.lowFx) this.camKick.hit(dx, dy, px);
+  }
+
+  /** Kick along the line from attacker a to victim v (the way the hit pushes). */
+  private kickAlong(s: GameState, a: number, v: number, px: number) {
+    const pa = s.players.find((p) => p.id === a);
+    const pv = s.players.find((p) => p.id === v);
+    if (pa && pv) this.kick(pv.x - pa.x || pa.facing, pv.y - pa.y, px);
   }
 
   private flash(ms: number, r: number, g: number, b: number, force: boolean) {
@@ -360,20 +376,19 @@ export class ArenaScene extends Phaser.Scene {
     for (const f of this.fx) if (f.x > view.x - CULL_PAD && f.x < view.right + CULL_PAD && f.y > view.y - CULL_PAD && f.y < view.bottom + CULL_PAD) drawFx(this.fxg, f);
   }
 
-  /** Frame the live fighters (always including you), easing towards the target every render frame. */
+  /** Your camera: anchored on you, leaning towards the action, zoom in calm steps (rules in camera.ts). */
   private updateCamera(s: GameState, st: Stage, dt: number) {
     const live = s.players.filter((p) => p.mode !== 'dead' && p.mode !== 'out');
     const me = live.find((p) => p.id === this.myId);
     const foe = me ? liveFocus(s, me) : null;
-    const pts = live.map((p) => ({ x: p.x, y: p.y, me: p === me, focus: p === foe }));
-    // combo nudge: you're trading with your focus target right now (a hit, block or parry in the last ~0.6 s)
-    const nudge = !!(me && foe && (me.focusAge < 36 || me.riposte > 0) && Math.abs(foe.x - me.x) < FOCUS_RANGE * 1.5);
+    const pts = live.map((p) => ({ x: p.x, y: p.y, me: p === me, focus: p === foe, grounded: p.grounded }));
     const screenScale = this.scale.displaySize.width / VIEW_W;
-    const target = cameraTarget(pts, st, screenScale, nudge);
-    const c = this.camRig.update(target, Math.min(0.1, dt), st, pts.find((p) => p.me));
+    const step = Math.min(0.1, dt);
+    const c = this.camRig.update(cameraWant(pts, st, screenScale), step, st, screenScale, pts.find((p) => p.me), me?.mode === 'hitstun');
+    this.camKick.update(step);
     const cam = this.cameras.main;
     cam.setZoom(c.zoom);
-    cam.centerOn(c.x, c.y);
+    cam.centerOn(c.x + this.camKick.x / c.zoom, c.y + this.camKick.y / c.zoom);
   }
 
   private label(p: Player) {
@@ -760,6 +775,11 @@ function drawLeaderChevrons(g: Phaser.GameObjects.Graphics, x: number, y: number
   }
 }
 
+/** Off-screen arrow: past this distance (world px) beyond the edge it is at its faintest and smallest. */
+const ARROW_FADE_PX = 900;
+const ARROW_FAR_ALPHA = 0.5;
+const ARROW_FAR_SCALE = 0.75;
+
 /** A fighter outside the camera's view gets an arrow in their trim on the screen edge, pointing at them. */
 function drawOffscreenArrow(g: Phaser.GameObjects.Graphics, p: Player, trim: number, v: Phaser.Geom.Rectangle, inv: number) {
   const cy = p.y - PLAYER_H / 2;
@@ -769,9 +789,12 @@ function drawOffscreenArrow(g: Phaser.GameObjects.Graphics, p: Player, trim: num
   const ax = Math.max(v.x + m, Math.min(v.right - m, p.x));
   const ay = Math.max(v.y + m, Math.min(v.bottom - m, cy));
   const ang = Math.atan2(cy - ay, p.x - ax);
-  const c = Math.cos(ang) * inv;
-  const s = Math.sin(ang) * inv;
-  g.fillStyle(trim, 0.95).fillTriangle(ax + c * 14, ay + s * 14, ax - s * 9, ay + c * 9, ax + s * 9, ay - c * 9);
+  // just off-screen reads strongest (they're about to matter); far away fades and shrinks a little
+  const near = 1 - Math.min(1, Math.hypot(p.x - ax, cy - ay) / ARROW_FADE_PX);
+  const k = ARROW_FAR_SCALE + (1 - ARROW_FAR_SCALE) * near;
+  const c = Math.cos(ang) * inv * k;
+  const s = Math.sin(ang) * inv * k;
+  g.fillStyle(trim, ARROW_FAR_ALPHA + (0.95 - ARROW_FAR_ALPHA) * near).fillTriangle(ax + c * 16, ay + s * 16, ax - s * 10, ay + c * 10, ax + s * 10, ay - c * 10);
 }
 
 function drawFx(g: Phaser.GameObjects.Graphics, f: Fx) {

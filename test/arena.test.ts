@@ -1,10 +1,10 @@
 // Bigger arena (Ethan, 8 Dec): 2 to 4 players keep Neon Foundry, 5+ get the wide Foundry XL. Plus the per-player
-// camera (weighted framing, readable zoom limits, deadband, combo nudge).
+// camera (focused on you, calm zoom steps, deadzone, directional kick).
 // Run: npx tsx test/arena.test.ts
 import assert from 'node:assert/strict';
 import { createMatch, step, stageOf, GameState, PlayerSetup } from '../src/shared/sim';
 import { STAGES, stageFor, VIEW_W, VIEW_H, PLAYER_H } from '../src/shared/stage';
-import { cameraTarget, CameraRig, zoomLimits, framingWeight, camBounds, FIGHTER_WORLD_PX, MIN_FIGHTER_PX, MAX_FIGHTER_PX, CamFighter, CamTarget } from '../src/client/camera';
+import { cameraWant, CameraRig, CamKick, zoomLimits, zoomSteps, camBounds, FIGHTER_WORLD_PX, MIN_FIGHTER_PX, MAX_FIGHTER_PX, LEAN_MAX_X, CamFighter, CamTarget } from '../src/client/camera';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -92,8 +92,23 @@ test('a fighter knocked past the XL side zone is KOd there, not at the old small
 
 // ---------------------------------------------------------------- camera
 
-const me = (x: number, y = XL.platforms[0].y): CamFighter => ({ x, y, me: true });
-const foe = (x: number, y = XL.platforms[0].y, focus = false): CamFighter => ({ x, y, focus });
+const DECK = XL.platforms[0].y;
+const me = (x: number, y = DECK, grounded = true): CamFighter => ({ x, y, me: true, grounded });
+const foe = (x: number, y = DECK, focus = false): CamFighter => ({ x, y, focus });
+const LAPTOP = 1366 / 1600;
+/** Run your camera over a scenario: fighters(t) at each dt, returns every frame's view. */
+function run(fighters: (t: number) => CamFighter[], seconds: number, dt: (i: number) => number = () => 1 / 60, hold = () => false) {
+  const rig = new CameraRig();
+  const out: { t: number; c: CamTarget; step: number }[] = [];
+  for (let t = 0, i = 0; t < seconds; i++) {
+    const pts = fighters(t);
+    const c = rig.update(cameraWant(pts, XL, LAPTOP), dt(i), XL, LAPTOP, pts.find((f) => f.me), hold());
+    out.push({ t, c: { ...c }, step: rig.step });
+    t += dt(i);
+  }
+  return out;
+}
+const stepChanges = (r: { step: number }[]) => r.reduce((n, f, i) => n + (i && f.step !== r[i - 1].step ? 1 : 0), 0);
 
 test('zoom limits keep fighters 80 to 130 screen px tall', () => {
   for (const scale of [0.6, 0.85, 1, 1.2, 1.6]) {
@@ -107,75 +122,102 @@ test('zoom limits keep fighters 80 to 130 screen px tall', () => {
   }
 });
 
-test('two close fighters: the camera zooms in on them', () => {
-  const c = cameraTarget([me(1250), foe(1350)], XL, 1.2);
-  assert.ok(c.zoom > 1.2, `zoom ${c.zoom}`);
-  assert.ok(inView(c, me(1250)) && inView(c, foe(1350)));
+test('the camera stays on you and only leans towards the action', () => {
+  const w = cameraWant([me(700), foe(900), foe(2000), foe(2300, 500)], XL, LAPTOP);
+  assert.ok(w.x > 700 && w.x - 700 <= LEAN_MAX_X, `leans right a little, not to the crowd (${w.x})`);
+  const alone = cameraWant([me(700), foe(2300)], XL, LAPTOP);
+  assert.ok(alone.x > 700 && alone.x <= 700 + LEAN_MAX_X);
 });
 
-test('a spread crowd on a big screen: the whole XL deck fits', () => {
-  const pts = [me(560), foe(1300), foe(2040), foe(800, 750), foe(1840, 750)];
-  const c = cameraTarget(pts, XL, 1.4);
-  for (const f of pts) assert.ok(inView(c, f));
+test('a duel zooms in close; a crowd around you steps out', () => {
+  const steps = zoomSteps(XL, LAPTOP);
+  const duel = run(() => [me(1300), foe(1420)], 3);
+  assert.equal(duel.at(-1)!.step, steps.length - 1);
+  const crowd = run(() => [me(1300), foe(900), foe(1700), foe(1100, 700), foe(1500, 700)], 3);
+  assert.equal(crowd.at(-1)!.step, 0);
 });
 
-test('you are always in shot, even when the crowd is far wider than the view', () => {
-  for (const x of [520, 900, 1300, 2080]) {
-    const pts = [me(x), foe(560), foe(2040), foe(1300, 450), foe(-100, 300)];
-    const c = cameraTarget(pts, XL, 0.85); // small laptop: readability floor stops it fitting everyone
-    assert.ok(inView(c, pts[0]), `me at ${x}`);
-  }
+test('five fighters swirling round you never pump the zoom', () => {
+  // they orbit inside the threat radius at different speeds for 10 s
+  const r = run((t) => [me(1300), ...[0, 1, 2, 3, 4].map((k) => foe(1300 + Math.cos(t * (1.3 + k * 0.7) + k) * (150 + k * 60), DECK - Math.abs(Math.sin(t * (0.9 + k * 0.4))) * 160))], 10);
+  assert.ok(stepChanges(r) <= 1, `${stepChanges(r)} step changes`);
+  // after the first second the zoom never changes direction (no in-out wobble)
+  const z = r.filter((f) => f.t > 1).map((f) => f.c.zoom);
+  let flips = 0;
+  for (let i = 2; i < z.length; i++) if ((z[i] - z[i - 1]) * (z[i - 1] - z[i - 2]) < -1e-12) flips++;
+  assert.equal(flips, 0);
 });
 
-test('stragglers pull the frame less than fighters near you', () => {
-  assert.equal(framingWeight(foe(1500), me(1300)), 1);
-  assert.ok(framingWeight(foe(2600, 300), me(700)) < 0.5);
-  assert.equal(framingWeight(foe(2600, 300, true), me(700)), 1, 'your focus target always counts fully');
-  const near = cameraTarget([me(1000), foe(1300)], XL, 1);
-  const withFar = cameraTarget([me(1000), foe(1300), foe(2500, 200)], XL, 1);
-  const allFull = (2500 + 1000) / 2;
-  assert.ok(withFar.x < allFull - 150, 'the far fighter does not drag the centre to the midpoint');
-  assert.ok(withFar.x >= near.x);
+test('someone bouncing in and out of your threat radius does not move the zoom', () => {
+  const r = run((t) => [me(1300), foe(1420), foe(Math.floor(t / 0.3) % 2 ? 1300 - 430 : 1300 - 700)], 6);
+  assert.equal(stepChanges(r.filter((f) => f.t > 1.5)), 0);
+});
+
+test('the zoom steps out after about half a second of crowding, and back in only after a second', () => {
+  let crowd = false;
+  const r = run((t) => {
+    crowd = t >= 3 && t < 6;
+    return crowd ? [me(1300), foe(950), foe(1650), foe(1300, 650)] : [me(1300), foe(1420)];
+  }, 9);
+  const first = (pred: (f: { t: number; step: number }) => boolean) => r.find(pred)!.t;
+  const out = first((f) => f.t > 3 && f.step < r[0].step) - 3;
+  const back = first((f) => f.t > 6 && f.step === r[0].step) - 6;
+  assert.ok(out >= 0.49 && out < 0.55, `out after ${out.toFixed(2)} s`);
+  assert.ok(back >= 0.99 && back < 1.05, `in after ${back.toFixed(2)} s`);
+});
+
+test('the zoom holds while you are in hit-stun', () => {
+  let stunned = false;
+  const r = run((t) => (stunned = t > 2, t > 2 ? [me(1300)] : [me(1300), foe(950), foe(1650), foe(1300, 650)]), 5, undefined, () => stunned);
+  assert.equal(stepChanges(r.filter((f) => f.t > 2)), 0);
+});
+
+test('small sways and a normal jump do not move the camera', () => {
+  const r = run((t) => [me(1300 + Math.sin(t * 6) * 35, DECK - Math.max(0, Math.sin(t * 3)) * 170, Math.sin(t * 3) <= 0)], 5);
+  const late = r.filter((f) => f.t > 1);
+  const xs = late.map((f) => f.c.x), ys = late.map((f) => f.c.y);
+  assert.ok(Math.max(...xs) - Math.min(...xs) < 1, 'x still');
+  assert.ok(Math.max(...ys) - Math.min(...ys) < 1, 'y still');
+});
+
+test('you stay in shot during a fast launch', () => {
+  const r = run((t) => [me(1300 - Math.min(t, 0.5) * 1800, DECK - Math.min(t, 0.5) * 700, false)], 0.7);
+  for (const f of r) assert.ok(inView(f.c, me(1300 - Math.min(f.t, 0.5) * 1800, DECK - Math.min(f.t, 0.5) * 700)), `t ${f.t.toFixed(2)}`);
+});
+
+test('uneven frame rates give the same camera', () => {
+  let seed = 7;
+  const jitter = () => 1 / 144 + ((seed = (seed * 16807) % 2147483647) / 2147483647) * (1 / 20 - 1 / 144);
+  const scene = (t: number) => [me(1000 + t * 120), foe(1150 + t * 120), foe(t < 2 ? 2400 : 1250)];
+  const a = run(scene, 4).at(-1)!;
+  const b = run(scene, 4, jitter).at(-1)!;
+  assert.equal(a.step, b.step);
+  assert.ok(Math.abs(a.c.x - b.c.x) < 6 && Math.abs(a.c.zoom - b.c.zoom) < 0.01, `${a.c.x}/${b.c.x} ${a.c.zoom}/${b.c.zoom}`);
+});
+
+test('camera kick goes along the hit, springs back, and is never random', () => {
+  const k = new CamKick();
+  k.hit(1, 0, 10);
+  let peak = 0;
+  for (let i = 0; i < 6; i++) { k.update(1 / 60); peak = Math.max(peak, k.x); assert.equal(k.y, 0); }
+  assert.ok(peak > 8 && peak <= 10.01, `peak ${peak}`);
+  for (let i = 0; i < 12; i++) k.update(1 / 60);
+  assert.ok(Math.abs(k.x) < 1, 'settled within ~0.3 s');
 });
 
 test('the view never leaves the blast zones or sinks far under the deck', () => {
   const b = camBounds(XL);
   for (const pts of [[me(-120, 300)], [me(2700, 1400)], [me(1300, -350)]]) {
-    const v = view(cameraTarget(pts, XL, 1));
+    const v = view(run(() => pts, 1).at(-1)!.c);
     assert.ok(v.l >= b.l - 1e-6 && v.r <= b.r + 1e-6 && v.t >= b.t - 1e-6 && v.b <= b.b + 1e-6);
   }
 });
 
-test('the small stage never zooms out past the old fixed view', () => {
-  const c = cameraTarget([me(330), foe(1270), foe(800, 310)], S, 1.5);
-  assert.ok(c.zoom >= 1);
-});
-
-test('combo nudge pushes in about 5% towards your focus target', () => {
-  const pts = [me(1000), foe(1100, undefined, true), foe(1700)];
-  const calm = cameraTarget(pts, XL, 1);
-  const hot = cameraTarget(pts, XL, 1, true);
-  assert.ok(Math.abs(hot.zoom / calm.zoom - 1.05) < 0.001);
-  assert.ok(Math.abs(hot.x - 1050) < Math.abs(calm.x - 1050));
-});
-
-test('zoom deadband: a small change in spread does not move the zoom; a real one does, over about half a second', () => {
+test('spectating (no fighter of your own) frames everyone who fits', () => {
+  const pts = [foe(560), foe(1300), foe(2040)];
   const rig = new CameraRig();
-  rig.update({ x: 1300, y: 700, zoom: 1.2 }, 1 / 60, XL);
-  for (let i = 0; i < 60; i++) rig.update({ x: 1300, y: 700, zoom: 1.2 * 1.03 }, 1 / 60, XL);
-  assert.equal(rig.cur!.zoom, 1.2, 'within the deadband: no pumping');
-  let frames = 0;
-  while (Math.abs(rig.cur!.zoom - 1.0) > 0.01 && frames < 300) { rig.update({ x: 1300, y: 700, zoom: 1.0 }, 1 / 60, XL); frames++; }
-  assert.ok(frames >= 15 && frames <= 45, `settled in ${frames} frames`);
-});
-
-test('the pan is quicker than the zoom', () => {
-  const rig = new CameraRig();
-  rig.update({ x: 1000, y: 700, zoom: 1.2 }, 1 / 60, XL);
-  for (let i = 0; i < 15; i++) rig.update({ x: 1300, y: 700, zoom: 0.9 }, 1 / 60, XL);
-  const panDone = (rig.cur!.x - 1000) / 300;
-  const zoomDone = Math.log(1.2 / rig.cur!.zoom) / Math.log(1.2 / 0.9);
-  assert.ok(panDone > zoomDone, `pan ${panDone.toFixed(2)} vs zoom ${zoomDone.toFixed(2)}`);
+  const c = rig.update(cameraWant(pts, XL, 1.4), 1 / 60, XL, 1.4);
+  for (const f of pts) assert.ok(inView(c, f));
 });
 
 console.log(`arena: ${passed} passed`);
