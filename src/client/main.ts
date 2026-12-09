@@ -22,6 +22,7 @@ import {
 } from '../shared/progression';
 import { CosmeticSlot, DEFAULT_LOADOUT, SLOTS, TRIMS, cosmeticsFor, lockedCosmeticsRemoved } from '../shared/cosmetics';
 import { HeroView } from './menuHero';
+import { getVolume, isMuted, setMuted, setVolume, unlockAudio } from './audio';
 
 const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string }> = {
   duelist: { name: 'Duelist', style: 'Fast, technical combos', trait: 'Longer cancel windows; can chain light into light and cancel on block.' },
@@ -576,6 +577,12 @@ $<HTMLInputElement>('lowfx').addEventListener('change', (e) => {
   localStorage.setItem('af.lowFx', lowFx ? '1' : '0');
   if (scene) scene.lowFx = lowFx;
 });
+$<HTMLInputElement>('volume').value = String(Math.round(getVolume() * 100));
+$<HTMLInputElement>('mute').checked = isMuted();
+$<HTMLInputElement>('volume').addEventListener('input', (e) => setVolume(Number((e.target as HTMLInputElement).value) / 100));
+$<HTMLInputElement>('mute').addEventListener('change', (e) => setMuted((e.target as HTMLInputElement).checked));
+window.addEventListener('pointerdown', unlockAudio);
+window.addEventListener('keydown', unlockAudio);
 setShowStats(showStats);
 $<HTMLInputElement>('netstats').addEventListener('change', (e) => setShowStats((e.target as HTMLInputElement).checked));
 window.addEventListener('keydown', (e) => {
