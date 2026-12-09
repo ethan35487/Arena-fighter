@@ -110,7 +110,10 @@ export const DUELIST_FRONT_RIG: RigDef = {
     { id: 'hand_l', parent: 'arm_l_lower', pivot: [0, 31], part: 'hand', z: 66 },
   ],
   parts,
-  ik: {},
+  ik: {
+    leg_r: { upper: 'leg_r_upper', lower: 'leg_r_lower', end: 'foot_r', bend: -1 },
+    leg_l: { upper: 'leg_l_upper', lower: 'leg_l_lower', end: 'foot_l', bend: 1 },
+  },
   hitboxes: {},
   hurtbox: { x: -24, y: -196, w: 48, h: 196 },
   trail: { bone: 'blade', base: [24, 0], tip: [105, 0] },
@@ -122,6 +125,8 @@ const MIRROR = ['leg_l_upper', 'leg_l_lower', 'foot_l', 'arm_l_upper', 'arm_l_lo
 // Held low guard facing the camera. No breathing sway, no jitter: the only motion is a slow,
 // deliberate weight shift with long holds, the head tracking with it, and a wrist turn of the
 // blade that catches the light. All curves are smoothstep holds (start and end at rest).
+// The feet are planted: the shift moves the pelvis, and leg IK pins both ankles where the
+// neutral stance puts them, so the knees bend to absorb it and the soles never slide.
 const ss = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 /** 0 → 1 → 0 over [a, b, c, d]: rise a..b, hold, fall c..d. */
 const plateau = (t: number, a: number, b: number, c: number, d: number) => ss((t - a) / (b - a)) * (1 - ss((t - c) / (d - c)));
@@ -139,27 +144,45 @@ export function menuPose(t: number): Pose {
   return poseFor(w, r);
 }
 
+/** How far the pelvis sinks at full weight shift, so both knees flex into it (px, +y down). */
+const SHIFT_SINK = 2;
+
 export function poseFor(w: number, roll: number): Pose {
   const yaw: Record<string, number> = {};
   for (const id of MIRROR) yaw[id] = 180;
   yaw.blade = roll * 38;
   yaw.katana = roll * 38;
+  const plant = plantedAnkles();
   return {
-    root: { x: w * 3, y: 9 - Math.abs(w) * 0.6, rot: -w * 1.2 },
+    root: { x: w * 3, y: STANCE_Y + Math.abs(w) * SHIFT_SINK, rot: -w * 1.2 },
     local: {
+      ...STANCE_LEGS,
       pelvis: 0,
       torso: w * 2.2,
       head: -w * 2.6 + 3,
-      leg_r_upper: -17 + w * 1.6, leg_r_lower: 11 - w * 1.4,
-      leg_l_upper: 17 + w * 1.6, leg_l_lower: -11 - w * 1.4,
       arm_r_upper: -24 - w * 1, arm_r_lower: 44, hand_r: -10,
       arm_l_upper: 20 - w * 1, arm_l_lower: -52, hand_l: 14,
       sash_tail: w * 4,
     },
     world: { foot_r: 0, foot_l: 0, katana: -128 + roll * 6 },
+    ik: { leg_r: { ...plant.foot_r }, leg_l: { ...plant.foot_l } },
     scale: { blade: 0.92 },
     yaw,
   };
+}
+
+/** Neutral stance: pelvis height (px, +y down) and leg angles (degrees) that place the feet. */
+const STANCE_Y = 9;
+const STANCE_LEGS = { leg_r_upper: -17, leg_r_lower: 11, leg_l_upper: 17, leg_l_lower: -11 };
+
+let plantCache: Record<'foot_r' | 'foot_l', { x: number; y: number }> | null = null;
+/** Ankle positions of the neutral stance (rig space): where the IK keeps the feet all loop. */
+function plantedAnkles() {
+  if (!plantCache) {
+    const s = solve(DUELIST_FRONT_RIG, { root: { y: STANCE_Y }, local: STANCE_LEGS });
+    plantCache = { foot_r: { x: s.world.foot_r.x, y: s.world.foot_r.y }, foot_l: { x: s.world.foot_l.x, y: s.world.foot_l.y } };
+  }
+  return plantCache;
 }
 
 export function menuFrame(t: number, rig: RigDef = DUELIST_FRONT_RIG, pose: Pose = menuPose(t)): FrameState {
