@@ -21,6 +21,8 @@ import { DuelistViews } from './duelistView';
 // Trim colours live in the shared cosmetics list; the sim gives each player a unique one (Player.trim).
 export { TRIM_HEX as TRIMS, TRIM_CSS } from '../shared/cosmetics';
 import { TRIM_HEX as TRIMS, TRIM_CSS } from '../shared/cosmetics';
+import { playCue } from './audio';
+import { cueFor } from './audioMix';
 const CHASSIS = 0x121624;
 const CHASSIS_EDGE = 0x1e2438;
 const WHITE = 0xffffff;
@@ -95,6 +97,8 @@ export class ArenaScene extends Phaser.Scene {
   /** Feed authoritative events (hits, kills) for effects. */
   playEvents(ev: GameEvent[], s: GameState) {
     for (const e of ev) {
+      const cue = cueFor(e, this.myId);
+      if (cue) playCue(cue);
       const trimOf = (id: number) => TRIMS[(s.players.find((p) => p.id === id)?.trim ?? 0) % TRIMS.length];
       // Screen shake and flashes only for hits you are part of: with 8 players, everyone else's hits would shake constantly.
       const mine = (...ids: number[]) => ids.includes(this.myId);
