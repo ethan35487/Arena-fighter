@@ -18,6 +18,8 @@ export interface GameConfig {
   respawnInvulnFrames: number;
   /** How many frames an early button press is remembered. */
   inputBufferFrames: number;
+  /** Most frames a J or K press waits while you're locked in your own move (inputHold.ts), on top of the buffer. */
+  inputHoldFrames: number;
   /** Loadout perks on or off for this room (host rule). */
   perks: boolean;
 }
@@ -33,6 +35,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   respawnDelayFrames: 90,
   respawnInvulnFrames: 120,
   inputBufferFrames: 5,
+  inputHoldFrames: 24,
   perks: true,
 };
 

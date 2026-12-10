@@ -8,6 +8,7 @@ import { Net } from './net';
 import { Keyboard, ACTION_LABELS, keyName } from './keys';
 import { Predictor } from './predict';
 import { NetStats } from './netStats';
+import { PressLatency } from './pressLatency';
 import { RenderSmoother } from './smooth';
 import { RemoteInterp, eventIds } from './interp';
 import { applyPatch } from '../shared/delta';
@@ -49,6 +50,9 @@ function store(key: string, v?: string): string {
 
 const net = new Net();
 const keys = new Keyboard();
+/** F3 overlay: press-to-motion delay of your own fighter. */
+const pressLatency = new PressLatency();
+keys.onPress = (action, t) => pressLatency.press(action, t);
 let myId = -1;
 let roomCode = '';
 let hostId = -1;
@@ -300,6 +304,7 @@ net.onMsg = (m: ServerMsg) => {
 function startGame(state: GameState) {
   predictor = new Predictor(myId);
   predictor.reset(state);
+  pressLatency.reset();
   smoother.reset();
   smoother.onTick(state);
   interp.reset();
@@ -322,6 +327,9 @@ function ensureGame(): ArenaScene {
     scene.smoother = smoother;
     scene.getInterp = () => (training.active ? null : interp);
     scene.getAlpha = () => acc / STEP;
+    scene.onFrame = (me) => {
+      if (!training.active) pressLatency.frame(me, performance.now());
+    };
     scene.lowFx = lowFx;
     game = new Phaser.Game({
       type: Phaser.AUTO,
@@ -411,7 +419,9 @@ function updateStats(now: number) {
     frames = 0;
     fpsT = now;
     if (showStats && predictor) {
-      statsBox().textContent = `${fps} FPS · ${pingMs < 0 ? '…' : Math.round(pingMs) + ' ms'}${lowFx ? ' · Low FX' : ''}`;
+      const press = pressLatency.median();
+      statsBox().textContent = `${fps} FPS · ${pingMs < 0 ? '…' : Math.round(pingMs) + ' ms'}${lowFx ? ' · Low FX' : ''}`
+        + ` · press→motion ${press < 0 ? '…' : Math.round(press) + ' ms'}`;
       const net2 = netStats.line(pingMs);
       // buf: how far behind the newest snapshot other fighters are drawn (interpolation buffer, grows with jitter)
       if (net2) statsBox().textContent += `\n${net2} · buf ${Math.round(interp.delay * STEP)} ms`;
