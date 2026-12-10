@@ -290,11 +290,20 @@ export const OVERHEAD_BREAK_STUN = 42; // guard-break stagger from a leap (the m
 const LEAP_KB = 0.45; // small push, no pop-up: the target stays in reach of the follow-up
 // Ground vs air (10 Dec): miss with a Duelist air slash and your next touchdown is heavy (Rivals-style hit/whiff
 // landing lag), whether the swing was still out or had finished on the way down, unless something connects before
-// you land. Hopping in and missing costs a beat; a hit keeps its short landing (landLag).
+// you land (a hit, block, parry, shell or armour; a dodge doesn't count). Hopping in and missing costs a beat; a hit
+// keeps its short landing (landLag). An air dash into the floor skips it, at the price of the dash and its cooldown.
 export const AIR_WHIFF_LAND = 12;
+const AIR_LAND_LAG = 4; // landing mid air move, for moves with no landLag of their own
 export const isOverhead = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && (mv.tier === 1 || mv.tier === 2);
 export const isLeap = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && mv.tier === 2;
+/** Duelist air light (Air slash / Aerial crescent, every direction). */
+const isAirSlash = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && mv.tier === 1;
 const STICKY_MOVES = new Set(['jab', 'sideLight', 'hl', 'ghostStep']); // the light links (Duelist L1, L2, Pommel, dash light)
+// The Duelist's heavy links (Overhead chop H, Rising crescent H,H) hold the target too, so the H branch can carry on:
+// they used to knock a grounded foe ~150 px away, out of reach of every follow-up. Only below this much damage (%),
+// so a lone heavy at kill percent still launches; enders always launch.
+const DUELIST_STICKY_HEAVIES = new Set(['sideHeavy', 'hh']);
+export const HEAVY_LINK_MAX_DAMAGE = 80;
 const STICK_GAP = 46; // after a link the attacker slides toward this distance (feet to feet)...
 const STICK_MAX = 16; // ...by at most this many px...
 const STICK_FRAMES = 6; // ...over this many frames once the hit-stop ends
@@ -824,6 +833,7 @@ function startMove(s: GameState, p: Player, mv: Move) {
   }
   if (mv.name === 'upSpecial') p.usedUpSpecial = true;
   if (mv.name === 'sideSpecial' && !p.grounded) p.usedSideSpecial = true;
+  if (isAirSlash(p, mv)) p.airWhiff = true; // until it connects (resolveHits)
   if (isLeap(p, mv)) { // Leaping slash: a fresh hop up and over, carried forward (the leap is the tell)
     p.vy = Math.min(p.vy, LEAP_HOP_V);
     p.vx = p.facing * Math.max(p.vx * p.facing, LEAP_FWD);
@@ -992,17 +1002,15 @@ function updateAttack(s: GameState, p: Player) {
   }
 
   const duelAir = p.arch === 'duelist' && mv.aerial;
-  // first recovery frame: every hit of the live frames has been resolved by now
-  if (duelAir && f === p.mvStartup + p.mvActive + 1) p.airWhiff = !p.moveHit && !isLeap(p, mv);
   const wasGrounded = p.grounded;
   integrate(s, p, true, MAX_FALL, base === 'upSpecial' && f < mv.startup + mv.active ? 0.5 : 1);
   if (!wasGrounded && p.grounded && mv.aerial && f > 1 && !(duelAir && f < p.mvStartup + p.mvActive)) {
-    setMode(p, 'landing', airLandLag(p, mv));
+    landFromAttack(p, mv);
     return;
   }
   // Duelist air swing that touched down early: it finishes its live frames on the floor, then lands
   if (duelAir && p.grounded && f >= p.mvStartup + p.mvActive) {
-    setMode(p, 'landing', airLandLag(p, mv));
+    landFromAttack(p, mv);
     return;
   }
   if (f >= p.mvTotal) {
@@ -1010,11 +1018,16 @@ function updateAttack(s: GameState, p: Player) {
   }
 }
 
-/** Landing lag (frames) for an air attack that touches down mid-move: Duelist swings land heavier on a whiff. */
+function landFromAttack(p: Player, mv: Move) {
+  setMode(p, 'landing', airLandLag(p, mv));
+  p.airWhiff = false;
+}
+
+/** Landing lag (frames) for an air attack that touches down mid-move: the Duelist's air swings land heavier on a whiff. */
 function airLandLag(p: Player, mv: Move): number {
   if (isLeap(p, mv)) return p.moveHit ? LEAP_HIT_LAND : LEAP_WHIFF_LAND;
-  if (p.arch === 'duelist' && !p.moveHit) return AIR_WHIFF_LAND;
-  return mv.landLag ?? 4;
+  if (isAirSlash(p, mv) && p.airWhiff) return AIR_WHIFF_LAND;
+  return mv.landLag ?? AIR_LAND_LAG;
 }
 
 function shieldBreak(s: GameState, p: Player) {
@@ -1086,8 +1099,9 @@ function land(s: GameState, p: Player, pl: Platform, wasGrounded: boolean) {
   p.usedUpSpecial = false;
   p.usedSideSpecial = false;
   p.pendingAirJump = 0;
+  // A touchdown spends a whiffed air slash; mid-attack, updateAttack's landing does it (airLandLag reads it first).
   const heavy = p.airWhiff && !wasGrounded && p.mode === 'air';
-  p.airWhiff = false; // any touchdown spends it (a swing that lands mid-move takes airLandLag instead)
+  if (p.mode !== 'attack') p.airWhiff = false;
   if (heavy) setMode(p, 'landing', AIR_WHIFF_LAND);
   else if (!wasGrounded && p.mode === 'air') p.mode = 'idle';
 }
@@ -1178,7 +1192,7 @@ function resolveHits(s: GameState) {
   }
   for (const h of pending) {
     h.att.hitIds.push(h.vic.id);
-    applyHit(s, h.att, h.vic, h.mv, h.dir, h.att.id);
+    if (applyHit(s, h.att, h.vic, h.mv, h.dir, h.att.id) !== 'miss') h.att.airWhiff = false; // any contact clears a whiffed air slash
   }
 }
 
@@ -1298,6 +1312,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
 
   const src = att ?? s.players.find((q) => q.id === creditId) ?? null;
   const dmg = perkDamage(src, vic, mv);
+  const prevDamage = vic.damage;
   vic.damage = Math.min(999, vic.damage + dmg);
   vic.lastHitBy = creditId;
   vic.lastHitFrame = s.frame;
@@ -1330,7 +1345,9 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     ly = ny;
   }
   // Combo links push only a little and keep a grounded target on the ground; the attacker slides after them.
-  const sticky = !!att && att.grounded && vic.grounded && STICKY_MOVES.has(mv.name);
+  const heavyLink = att?.arch === 'duelist' && DUELIST_STICKY_HEAVIES.has(mv.name) && prevDamage < HEAVY_LINK_MAX_DAMAGE;
+  const link = STICKY_MOVES.has(mv.name) || heavyLink;
+  const sticky = !!att && att.grounded && vic.grounded && link;
   if (sticky) {
     vic.vx = lx * kb * COMBO_KB;
     vic.vy = 0;

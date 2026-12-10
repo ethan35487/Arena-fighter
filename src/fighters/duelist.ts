@@ -589,10 +589,10 @@ export const DUELIST_CLIPS: Record<string, ClipDef> = {
 
   l1: { duration: F(24), loop: false, keys: L1, hot: hotAround(7, 13), hitbox: blade(7, 11), routes: { light: 'l2', heavy: 'l1h' }, linkStart: F(1), move: { window: [F(4), F(11)], dist: 6 },
     events: { WindupEnd: F(6), ComboWindowOpen: F(8), ComboCancel: F(11), ComboWindowClose: F(20) },
-    hit: { kb: 160, stop: 0.05, stun: 0.3, guardDmg: 1 } },
+    hit: { kb: 160, stop: 0.05, stun: 0.35, guardDmg: 1 } }, // 0.35 s (was 0.3): holds them until L,H's Rising launcher lands
   l2: { duration: F(25), loop: false, keys: L2, hot: hotAround(6, 13), hitbox: blade(7, 11), routes: { light: 'l3', heavy: 'l2h' }, linkStart: F(1), move: { window: [F(5), F(12)], dist: 8 },
     events: { WindupEnd: F(5), ComboWindowOpen: F(8), ComboCancel: F(11.5), ComboWindowClose: F(21) },
-    hit: { kb: 180, stop: 0.05, stun: 0.3, guardDmg: 1 } },
+    hit: { kb: 180, stop: 0.05, stun: 0.4, guardDmg: 1 } }, // 0.4 s (was 0.3): holds them until L,L,H's Wheel cleave lands
   l3: { duration: F(32), loop: false, keys: L3, hot: hotAround(9, 15), hitbox: blade(9, 14), linkStart: F(1), move: { window: [F(8), F(13)], dist: 16 },
     events: { WindupEnd: F(8), ComboWindowOpen: F(10), ComboCancel: F(13.5), ComboWindowClose: F(26) },
     hit: { kb: 340, stop: 0.08, stun: 0.42, guardDmg: 2 } },
@@ -610,7 +610,7 @@ export const DUELIST_CLIPS: Record<string, ClipDef> = {
   // 3-deep tree. Depth-2 moves route on; depth-3 moves end the string (no routes).
   hl: { duration: F(30), loop: false, keys: HL, hot: hotAround(10, 15), hitbox: { id: 'pommel', window: [F(11), F(14)] }, routes: { light: 'hll', heavy: 'hlh' }, move: { window: [F(8), F(14)], dist: 10 },
     events: { WindupEnd: F(8), ComboWindowOpen: F(11), ComboCancel: F(14), ComboWindowClose: F(24) },
-    hit: { kb: 140, stop: 0.05, stun: 0.32, guardDmg: 2 } },
+    hit: { kb: 140, stop: 0.05, stun: 0.4, guardDmg: 2 } }, // 0.4 s (was 0.32): holds them until H,L,H's Passing moon-cut lands
   hh: { duration: F(46), loop: false, keys: HH, hot: hotAround(19, 27), hitbox: blade(20, 26), routes: { light: 'hhl', heavy: 'hhh' }, move: { window: [F(18), F(26)], dist: -6 },
     events: { WindupEnd: F(18), ComboWindowOpen: F(21), ComboCancel: F(26), ComboWindowClose: F(38) },
     hit: { kb: 240, up: 140, stop: 0.09, stun: 0.5, guardDmg: 3 } },

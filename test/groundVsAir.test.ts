@@ -88,6 +88,30 @@ test('a whiffed air slash that finished on the way down still lands heavy', () =
   assert.equal(landing, AIR_WHIFF_LAND);
 });
 
+test('a later hit before touchdown wipes the whiff: whiff at the top of a jump, hit on the way down, land light', () => {
+  const { s, a } = duel(50);
+  const ground = a.y;
+  run(s, 4, { 1: B.JUMP, 2: 0 }); // full jump
+  run(s, 1, { 1: B.JUMP | B.LIGHT, 2: 0 }); // first slash, far above B
+  for (let i = 0; i < 60 && a.mode === 'attack'; i++) run(s, 1, { 1: B.JUMP, 2: 0 });
+  assert.equal(a.airWhiff, true, 'first slash whiffed');
+  for (let i = 0; i < 60 && !(a.vy > 0 && ground - a.y < 135); i++) run(s, 1);
+  const ev = run(s, 1, { 1: B.LIGHT, 2: 0 });
+  for (let i = 0; i < 60 && !a.grounded; i++) ev.push(...run(s, 1));
+  assert.equal(hitsOn(ev, 2), 1, 'second slash hits');
+  assert.ok(a.mode !== 'landing' || a.timer <= moveByName('airLight').landLag!, `landing ${a.mode} ${a.timer}`);
+});
+
+test('specials keep their own landing: a whiffed up special is not a heavy landing', () => {
+  const { s, a } = duel(400);
+  run(s, 1, { 1: B.SPECIAL | B.UP, 2: 0 });
+  assert.equal(a.move, 'upSpecial');
+  for (let i = 0; i < 120 && !(a.grounded && a.mode !== 'attack'); i++) run(s, 1);
+  assert.ok(a.grounded);
+  assert.notEqual(a.mode === 'landing' ? a.timer : 0, AIR_WHIFF_LAND);
+  assert.equal(a.airWhiff, false);
+});
+
 test('the Draw cut (J) reaches as far as its blade: a foe 85 px away is hit', () => {
   const { s } = duel(85);
   const ev = run(s, 1, { 1: B.LIGHT });
