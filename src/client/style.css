@@ -357,6 +357,8 @@ body.training #hud, body.training #hud-top, body.training #feed, body.training #
 .tr-panel kbd { font-size: 11px; height: 1.8em; margin-left: 6px; }
 #tr-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 #tr-list button { width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; padding: 7px 10px; }
+#tr-list .tr-sec { grid-column: 1 / -1; margin-top: 8px; color: var(--muted); font-size: 11px; }
+#tr-list .tr-sec b { color: #ff2e63; letter-spacing: .16em; text-transform: uppercase; margin-right: 6px; }
 #tr-list .num { color: #ff2e63; font-weight: 800; }
 #tr-list small { display: block; color: var(--muted); font-size: 11px; }
 #tr-total { font-size: 48px; font-weight: 900; }
