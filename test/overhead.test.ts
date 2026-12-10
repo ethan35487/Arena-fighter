@@ -151,4 +151,34 @@ test('both overheads can still be parried', () => {
   }
 });
 
+test('mashing an air attack on hit never restarts it: no air loop', () => {
+  // Ethan's bug (10 Dec): jump in close and spam K, the Leaping slash "rebounds" and repeats forever. The generic
+  // same-tier hit cancel restarted the leap (and the air slash), so each hit re-armed the arc next to the target.
+  for (const atk of [B.HEAVY, B.LIGHT, B.HEAVY | B.UP, B.LIGHT | B.DOWN]) { // every direction is the same swing
+    for (const press of [4, 8, 12]) {
+      const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }, { id: 2, name: 'B', arch: 'duelist' }]);
+      run(s, 5);
+      const a = P(s, 1), b = P(s, 2);
+      b.x = a.x + 80;
+      a.facing = 1;
+      b.facing = -1;
+      run(s, 20);
+      let restarts = 0, prev = '', prevF = 0, hit = false, inAir = 0;
+      for (let f = 0; f < 150; f++) {
+        run(s, 1, { 1: (f < 4 ? B.JUMP | B.RIGHT : 0) | (f >= press && f % 2 === 0 ? atk : 0) });
+        const cur = a.mode === 'attack' && /^(up|down)?air(Light|Heavy)$/i.test(a.move!) ? a.move!.replace(/^(up|down)?air/i, '') : '';
+        if (cur && cur === prev && a.moveFrame < prevF) restarts++; // the same swing again, whatever direction
+        if (cur) hit ||= a.moveHit;
+        prev = cur;
+        prevF = a.moveFrame;
+        if (cur) inAir++;
+      }
+      const tag = `${atk & B.HEAVY ? 'K' : 'J'}${atk & B.UP ? '+W' : atk & B.DOWN ? '+S' : ''} from f${press}`;
+      assert.ok(hit, `${tag}: the air attack connects`);
+      assert.equal(restarts, 0, `${tag}: restarted ${restarts}x in the air`);
+      assert.ok(inAir < 60, `${tag}: out of the air attack (${inAir}f in it)`);
+    }
+  }
+});
+
 console.log(`overheads: ${passed} passed`);
