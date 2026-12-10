@@ -556,7 +556,7 @@ const STAT_COLUMNS: { head: string; tip: string; get: (p: Player) => number }[] 
   { head: 'G-BREAK', tip: 'Guards broken in others', get: (p) => p.stats.guardBreaks },
   { head: 'BURST', tip: 'Hit-stun burst-outs', get: (p) => p.stats.bursts },
   { head: 'OVERHEAD', tip: 'Overheads landed over a guard', get: (p) => p.stats.overheads },
-  { head: 'CHAIN', tip: 'Longest parry chain (parries in a row)', get: (p) => p.stats.bestChain },
+  { head: 'COMBO', tip: 'Longest combo (hits in a row before the target could act)', get: (p) => p.stats.bestCombo },
   { head: 'RIPOSTE', tip: 'Ripostes landed', get: (p) => p.stats.ripostes },
 ];
 
