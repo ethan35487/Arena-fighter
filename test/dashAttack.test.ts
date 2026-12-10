@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { createMatch, step } from '../src/shared/sim';
 import type { GameEvent, GameState } from '../src/shared/sim';
 import { B } from '../src/shared/input';
+import { duelistNode } from '../src/shared/duelistTree';
+import { LEAP_LAND_MIN } from '../src/shared/leapArc';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -58,11 +60,14 @@ test('air dash + J comes out at once as the Air slash, with the dash exit speed'
   assert.ok(a.dashCd > 0, 'dash cooldown started');
 });
 
-test('air dash + K comes out at once as the Leaping slash (fresh hop)', () => {
-  const { a } = airDashThen(B.HEAVY);
+test('air dash + K comes out at once as the Leaping slash, airborne until its cut comes down', () => {
+  const { s, a } = airDashThen(B.HEAVY);
   assert.equal(a.mode, 'attack');
   assert.equal(a.move, 'airHeavy');
-  assert.ok(a.vy < 0, 'hops up');
+  // no re-hop any more (leapArc.ts): the arc carries on from the dash, and the feet stay up past the hitbox start
+  let air = 0;
+  while (!a.grounded && air < 60) { run(s, 1, { 1: B.RIGHT }); air++; }
+  assert.ok(air >= duelistNode('airHeavy')!.f[0] + LEAP_LAND_MIN - 1, `touched down after ${air}f`);
 });
 
 test('other archetypes still finish the air dash before attacking', () => {
