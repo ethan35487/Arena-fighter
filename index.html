@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Arena Fighter</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/src/client/style.css" />
 </head>
 <body>
@@ -40,8 +40,6 @@
         <div id="menu-play" class="menu-play hidden">
           <button id="close-play" class="back"><kbd>Esc</kbd>BACK</button>
           <label class="field">Your name <input id="name" maxlength="16" placeholder="Name" /></label>
-          <div class="field">Fighter</div>
-          <div id="archs" class="archs compact"></div>
           <div class="play-cards">
             <div class="play-card">
               <div class="kicker">HOST</div>
@@ -88,30 +86,19 @@
 
   <!-- Room lobby -->
   <section id="lobby" class="screen hidden">
-    <div class="panel wide">
-      <div class="lobby-head">
-        <div>
-          <div class="label">Room code</div>
-          <div id="room-code" class="room-code">----</div>
+    <div class="lobby-shell">
+      <header class="lobby-head">
+        <div class="lobby-code">
+          <span class="lobby-kicker">ROOM CODE</span>
+          <b id="room-code" class="room-code">----</b>
         </div>
         <div class="share">
-          <div class="label">Friends join at</div>
+          <span class="lobby-kicker">FRIENDS JOIN AT</span>
           <div id="share-links"></div>
         </div>
-      </div>
-      <div class="lobby-body">
-        <div class="lobby-col lobby-players">
-          <div class="label">Players <span id="count"></span></div>
-          <ul id="players" class="players"></ul>
-          <div id="host-bots" class="row small">
-            <button id="add-bot">+ Add practice bot</button>
-            <button id="remove-bot">− Remove bot</button>
-          </div>
-        </div>
-        <div class="lobby-col lobby-you">
-          <div class="label">Your archetype</div>
-          <div id="lobby-archs" class="archs compact"></div>
-          <button id="open-fighter-lobby" class="loadout-btn">Loadout: moves, perks and look</button>
+      </header>
+      <div class="lobby-main">
+        <aside class="lobby-you">
           <div class="lobby-hero">
             <div id="lobby-hero-frame" class="hero-frame">
               <div class="hero-pool"></div><div class="hero-plat"></div>
@@ -119,22 +106,54 @@
               <div class="hero-scan"></div>
             </div>
           </div>
-        </div>
-        <div class="lobby-col lobby-rules">
-          <div class="label">Match rules <span id="rules-note" class="muted"></span></div>
-          <div class="rules">
-            <label>Lives <select id="cfg-lives"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
-            <label>Leader glow <select id="cfg-leader"><option value="kills">Most kills</option><option value="lives">Most lives</option><option value="off">Off</option></select></label>
-            <label>Sudden death <select id="cfg-sd"><option value="120">2 min</option><option value="180" selected>3 min</option><option value="300">5 min</option><option value="0">Never</option></select></label>
-            <label>Perks <select id="cfg-perks"><option value="on">On</option><option value="off">Off</option></select></label>
+          <div class="lobby-plate">
+            <b id="lobby-hero-name">DUELIST</b>
+            <small id="lobby-hero-sub"></small>
+          </div>
+        </aside>
+        <div class="lobby-content">
+          <div class="tabs" role="tablist" aria-label="Lobby sections">
+            <button id="tab-lobby" class="tab on" role="tab" aria-selected="true" aria-controls="pane-lobby">LOBBY<kbd>1</kbd></button>
+            <button id="tab-character" class="tab" role="tab" aria-selected="false" aria-controls="pane-character">CHARACTER<kbd>2</kbd></button>
+          </div>
+          <div id="pane-lobby" class="pane" role="tabpanel" aria-labelledby="tab-lobby">
+            <section class="lobby-players">
+              <h3 class="lobby-h">PLAYERS <span id="count"></span></h3>
+              <ul id="players" class="players"></ul>
+              <div id="host-bots" class="row small">
+                <button id="add-bot">+ Add practice bot</button>
+                <button id="remove-bot">− Remove bot</button>
+              </div>
+            </section>
+            <section class="lobby-rules">
+              <h3 class="lobby-h">MATCH RULES <span id="rules-note" class="muted"></span></h3>
+              <div class="rules">
+                <label>Lives <select id="cfg-lives"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+                <label>Leader glow <select id="cfg-leader"><option value="kills">Most kills</option><option value="lives">Most lives</option><option value="off">Off</option></select></label>
+                <label>Sudden death <select id="cfg-sd"><option value="120">2 min</option><option value="180" selected>3 min</option><option value="300">5 min</option><option value="0">Never</option></select></label>
+                <label>Perks <select id="cfg-perks"><option value="on">On</option><option value="off">Off</option></select></label>
+              </div>
+            </section>
+          </div>
+          <div id="pane-character" class="pane hidden" role="tabpanel" aria-labelledby="tab-character">
+            <section>
+              <h3 class="lobby-h">CHOOSE YOUR ARCHETYPE</h3>
+              <div id="lobby-archs" class="arch-cards"></div>
+            </section>
+            <section class="char-detail">
+              <h3 class="lobby-h">LOADOUT <span class="muted">unlocked by mastery, always sidegrades</span></h3>
+              <div id="loadout-summary" class="loadout-summary"></div>
+              <button id="open-fighter-lobby" class="loadout-btn">EDIT LOADOUT<span>moves · perks · look</span></button>
+            </section>
           </div>
         </div>
       </div>
-      <div class="row">
+      <footer class="lobby-foot">
         <button id="start" class="primary">Start match</button>
         <span id="wait-note" class="muted"></span>
         <button id="open-controls-2" class="link">Controls</button>
-      </div>
+        <span class="lobby-keys"><kbd>1</kbd><kbd>2</kbd>Switch tab</span>
+      </footer>
     </div>
   </section>
 
@@ -148,6 +167,7 @@
     <div id="banner"></div>
     <div id="hud"></div>
     <div id="help-hint">H: controls</div>
+    <button id="open-pause" class="pause-btn" aria-label="Open match menu" title="Menu (Esc)">&#9776;</button>
     <!-- Training (local drills, see src/client/training.ts) -->
     <div id="tr-hud" class="hidden">
       <div id="tr-prog"></div>
@@ -225,8 +245,6 @@
   <section id="fighter" class="overlay hidden">
     <div class="panel wide">
       <div class="overlay-head"><h2>Fighter</h2><button id="close-fighter" class="back"><kbd>Esc</kbd>DONE</button></div>
-      <div class="label">Fighter</div>
-      <div id="fighter-archs" class="archs compact"></div>
       <div id="mastery"><!-- filled by main.ts -->
         <div class="label">Mastery</div>
         <div id="mastery-head"></div>
@@ -261,6 +279,19 @@
         <div><h3>Stuck in a combo?</h3><p>Nobody stays in hit-stun for more than 1.5 s. Then you burst out with a shockwave that pushes everyone nearby away.</p></div>
         <div><h3>Recover</h3><p><kbd>W</kbd>+<kbd>I</kbd> carries you back when you're knocked off. Hold a direction while launched to bend your angle.</p></div>
       </div>
+    </div>
+  </section>
+
+  <!-- In-match menu: the match keeps running behind it (online, no pausing) -->
+  <section id="pause" class="overlay hidden" role="dialog" aria-label="Match menu">
+    <div class="panel pause-panel">
+      <h2>Match menu</h2>
+      <p class="muted">The match keeps running. Your fighter is standing still while this is open.</p>
+      <button id="pause-resume" class="primary">Resume <kbd>Esc</kbd></button>
+      <button id="pause-controls">Controls</button>
+      <div class="check"><label for="pause-volume">Volume</label> <input type="range" id="pause-volume" min="0" max="100" step="5" /> <label><input type="checkbox" id="pause-mute" /> Mute</label></div>
+      <button id="pause-leave" class="danger">Leave match</button>
+      <p id="pause-confirm" class="muted hidden">Leave and give up your spot? <button id="pause-leave-yes" class="danger">Yes, leave</button> <button id="pause-leave-no">Stay</button></p>
     </div>
   </section>
 
