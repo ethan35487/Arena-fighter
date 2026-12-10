@@ -20,6 +20,10 @@ export const BURST_IFRAMES = 30;
 
 /** Counts continuous hit-stun. Runs every frame for every fighter who is in play, hit-stop frames too. */
 export function trackStun(p: Player) {
+  if (p.mode !== 'hitstun') {
+    p.comboHits = 0;
+    p.comboBy = -1;
+  }
   if (p.mode === 'hitstun') {
     p.stunRun++;
     p.stunFree = 0;

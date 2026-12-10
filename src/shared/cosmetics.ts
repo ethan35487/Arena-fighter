@@ -40,6 +40,9 @@ export interface Cosmetic extends Unlock {
   seam?: Record<string, string>;
   /** Extra seam markup appended to a part. */
   seamAdd?: Record<string, string>;
+  /** Front-view (menu rig) counterparts of seam and seamAdd, keyed by front part id. */
+  seamFront?: Record<string, string>;
+  seamAddFront?: Record<string, string>;
   /** Multiply every seam stroke width (Overcharged). */
   seamWidth?: number;
   smear?: SmearStyle;
@@ -85,6 +88,10 @@ export function assignTrims(players: { id: string; prefs: string[] }[]): Record<
 const s = (d: string, w = 2) => `<path d="${d}" fill="none" stroke="{trim}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
 const VISOR_NECK = s('M 10.5 -9.5 L 4 1', 1.6);
 const dot = (x: number, y: number) => `<rect x="${x}" y="${y}" width="2.6" height="2.6" rx=".5" fill="{trim}"/>`;
+// Front helmet: visor art replaces the whole helmet seam, so each variant keeps the neck line.
+const FRONT_NECK = s('M 0 -9 L 0 1', 1.4);
+const fdot = (x: number, y: number) => `<rect x="${x}" y="${y}" width="2.2" height="2.2" rx=".4" fill="{trim}"/>`;
+const eyeMatrix = (x: number) => [-28, -24, -20].map((y) => fdot(x, y) + fdot(x + 4, y)).join('');
 
 const C = (id: string, slot: CosmeticSlot, level: number, name: string, desc: string, extra: Partial<Cosmetic> = {}): Cosmetic =>
   ({ id: `cosmetic:duelist.${slot}.${id}` as const, fighter: 'duelist', slot, level, name, desc, ...extra });
@@ -98,11 +105,11 @@ export const DUELIST_COSMETICS: Cosmetic[] = [
   C('stock', 'seams', 1, 'Stock', 'Standard joint seams.'),
   C('burst', 'flare', 1, 'Burst', 'A plain ring of trim when you take a stock.', { flare: 'burst' }),
   // ladder
-  C('twin', 'visor', 2, 'Twin', 'Two stacked eye bars.', { seam: { helmet: s('M 8 -25 L 17 -25.5', 2.2) + s('M 10 -18.5 L 16 -19', 2.2) + VISOR_NECK } }),
+  C('twin', 'visor', 2, 'Twin', 'Two stacked eye bars.', { seam: { helmet: s('M 8 -25 L 17 -25.5', 2.2) + s('M 10 -18.5 L 16 -19', 2.2) + VISOR_NECK }, seamFront: { helmetF: s('M -11 -25.5 L 11 -25.5', 2.2) + s('M -8 -19.5 L 8 -19.5', 2.2) + FRONT_NECK } }),
   C('shard', 'smear', 4, 'Shard', 'Faceted, jagged inner edge. Same reach.', { smear: 'shard' }),
   C('graphite', 'chassis', 5, 'Graphite', 'Neutral black-grey. Makes any trim louder.', { palette: { chassis: '#2E3036', chassisHi: '#4A4D55', chassisLo: '#16171A' } }),
   C('shatter', 'flare', 7, 'Shatter', 'Your stock-take breaks into trim shards.', { flare: 'shatter' }),
-  C('chevron', 'visor', 8, 'Chevron', 'A forward-pointing V.', { seam: { helmet: s('M 7 -28.5 L 16.5 -21.5 L 9.5 -13', 2.2) + VISOR_NECK } }),
+  C('chevron', 'visor', 8, 'Chevron', 'A forward-pointing V.', { seam: { helmet: s('M 7 -28.5 L 16.5 -21.5 L 9.5 -13', 2.2) + VISOR_NECK }, seamFront: { helmetF: s('M -11 -27 L 0 -16.5 L 11 -27', 2.2) + FRONT_NECK } }),
   C('ribbed', 'smear', 9, 'Ribbed', 'Hard-light ribs instead of a fill.', { smear: 'ribbed' }),
   C('abyss', 'chassis', 11, 'Abyss', 'Deep navy, almost black.', { palette: { chassis: '#1C2340', chassisHi: '#2F3A63', chassisLo: '#0D1122' } }),
   C('circuit', 'seams', 12, 'Circuit', 'Extra circuit traces on chest and thighs.', {
@@ -111,9 +118,14 @@ export const DUELIST_COSMETICS: Cosmetic[] = [
       thigh: s('M -9 8 L -5 12 L -5 30', 1.4) + `<circle cx="-5" cy="31" r="1.5" fill="{trim}"/>`,
       upperArm: s('M -3 14 L -3 28', 1.3),
     },
+    seamAddFront: {
+      torsoF: s('M -12 -44 L -8 -44 L -6 -38 L -6 -24', 1.4) + `<circle cx="-6" cy="-22" r="1.6" fill="{trim}"/>`,
+      thighF: s('M -8 6 L -5 10 L -5 30', 1.4) + `<circle cx="-5" cy="31" r="1.5" fill="{trim}"/>`,
+      upperArmF: s('M -3 14 L -3 26', 1.3),
+    },
   }),
   C('hexring', 'flare', 13, 'Hex ring', 'A hexagon of light snaps outward.', { flare: 'hexring' }),
-  C('pixel', 'visor', 15, 'Pixel', 'A 2x3 dot-matrix eye.', { seam: { helmet: dot(9, -26) + dot(13, -26) + dot(9.5, -21.5) + dot(13.5, -21.5) + dot(10.5, -17) + dot(14, -17.5) + VISOR_NECK } }),
+  C('pixel', 'visor', 15, 'Pixel', 'A 2x3 dot-matrix eye.', { seam: { helmet: dot(9, -26) + dot(13, -26) + dot(9.5, -21.5) + dot(13.5, -21.5) + dot(10.5, -17) + dot(14, -17.5) + VISOR_NECK }, seamFront: { helmetF: eyeMatrix(-11) + eyeMatrix(5) + FRONT_NECK } }),
   C('afterimage', 'smear', 16, 'Afterimage', 'Ghost blades left along the arc.', { smear: 'afterimage' }),
   C('oxide', 'chassis', 17, 'Oxide', 'Burnt dark rust.', { palette: { chassis: '#3A2C2A', chassisHi: '#574340', chassisLo: '#1C1514' } }),
   C('glitchout', 'flare', 18, 'Glitch-out', 'The stock-take tears into scanline slices.', { flare: 'glitchout' }),
@@ -148,7 +160,7 @@ function lum(hex: string) {
 /** Throws if any cosmetic breaks a readability rule. Run in a unit test. */
 export function validateCosmetics(list = COSMETICS) {
   for (const c of list) {
-    const markup = Object.values({ ...c.seam, ...c.seamAdd }).join('');
+    const markup = Object.values({ ...c.seam, ...c.seamAdd, ...c.seamFront, ...c.seamAddFront }).join('');
     if (markup.includes('{core}') || /#fff(fff)?\b/i.test(markup)) throw new Error(`${c.id}: white is reserved for hitboxes`);
     if (c.palette?.chassis && lum(c.palette.chassis) > 0.05) throw new Error(`${c.id}: chassis too bright`);
   }
@@ -161,7 +173,7 @@ export interface CosmeticLook<R extends RigLike = RigLike> { rig: R; smear: Smea
  * Build the rig this player is drawn with. Unknown or locked ids fall back to defaults
  * (pass `allowed` from isUnlocked so a hand-edited profile can't wear what it hasn't earned).
  */
-export function applyCosmetics<R extends RigLike>(base: R, loadout: Partial<Record<CosmeticSlot, string>>, allowed: (c: Cosmetic) => boolean = () => true): CosmeticLook<R> {
+export function applyCosmetics<R extends RigLike>(base: R, loadout: Partial<Record<CosmeticSlot, string>>, allowed: (c: Cosmetic) => boolean = () => true, view: 'side' | 'front' = 'side'): CosmeticLook<R> {
   const pick = (slot: CosmeticSlot): Cosmetic | undefined => {
     const c = byId(loadout[slot] ?? '');
     return c && c.slot === slot && allowed(c) ? c : byId(DEFAULT_LOADOUT[slot]);
@@ -173,8 +185,9 @@ export function applyCosmetics<R extends RigLike>(base: R, loadout: Partial<Reco
   let width = 1;
   for (const c of items) {
     Object.assign(palette, c.palette);
-    for (const [k, m] of Object.entries(c.seam ?? {})) parts[k] = { ...parts[k], seam: m };
-    for (const [k, m] of Object.entries(c.seamAdd ?? {})) parts[k] = { ...parts[k], seam: (parts[k].seam ?? '') + m };
+    const front = view === 'front';
+    for (const [k, m] of Object.entries(front ? c.seamFront ?? {} : c.seam ?? {})) parts[k] = { ...parts[k], seam: m };
+    for (const [k, m] of Object.entries(front ? c.seamAddFront ?? {} : c.seamAdd ?? {})) parts[k] = { ...parts[k], seam: (parts[k].seam ?? '') + m };
     if (c.seamWidth) width *= c.seamWidth;
   }
   if (width !== 1) {

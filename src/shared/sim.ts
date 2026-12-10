@@ -149,6 +149,9 @@ export interface Player {
   /** Frames of continuous hit-stun so far, and frames since it last ended (burst.ts: the cap resets after STUN_RESET). */
   stunRun: number;
   stunFree: number;
+  /** Hits taken since last actionable, and who landed the latest (-1 = none): a combo counts only one attacker's hits. */
+  comboHits: number;
+  comboBy: number;
   /** Counters for the results screen (matchStats.ts). */
   stats: MatchStats;
 }
@@ -352,7 +355,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0,
       feints: FEINTS_PER_LIFE, feintTimer: 0,
       guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0, blockRev: 0, leapG: 0,
-      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, stats: emptyStats(),
+      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, comboHits: 0, comboBy: -1, stats: emptyStats(),
     };
   });
   return {
@@ -1444,6 +1447,11 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   vic.comboTimer = 0;
   vic.riposte = 0;
   breakChain(vic);
+  if (src) {
+    vic.comboHits = vic.comboBy === src.id ? vic.comboHits + 1 : 1;
+    vic.comboBy = src.id;
+    src.stats.bestCombo = Math.max(src.stats.bestCombo, vic.comboHits);
+  }
   const stop = Math.min(12, 3 + Math.floor(mv.dmg / 3));
   vic.hitstop = stop;
   if (att) {
@@ -1541,7 +1549,6 @@ function parry(s: GameState, vic: Player, att: Player | null, x: number, y: numb
   chainParry(s, vic);
   vic.stats.parries++;
   if (perfect) vic.stats.perfectParries++;
-  vic.stats.bestChain = Math.max(vic.stats.bestChain, vic.parryChain + 1);
   if (att) addGuardPip(s, att, vic);
   if (att) setFocus(vic, att); // you're in a duel with whoever you parried
   vic.flash = perfect ? 10 : 6;
