@@ -131,9 +131,10 @@ function renderArchs() {
     `<div><small>PERKS</small><b>${perks ? esc(perks) : 'None equipped'}</b></div>`;
 }
 
-/** Lobby tabs: Lobby (players, rules) and Character (archetype, loadout). */
-function showLobbyTab(tab: 'lobby' | 'character') {
-  for (const t of ['lobby', 'character']) {
+/** Lobby tabs: Lobby (players, rules), Character (archetype, loadout), Customise (look). */
+type LobbyTab = 'lobby' | 'character' | 'customise';
+function showLobbyTab(tab: LobbyTab) {
+  for (const t of ['lobby', 'character', 'customise']) {
     $(`pane-${t}`).classList.toggle('hidden', t !== tab);
     $(`tab-${t}`).classList.toggle('on', t === tab);
     $(`tab-${t}`).setAttribute('aria-selected', String(t === tab));
@@ -141,11 +142,13 @@ function showLobbyTab(tab: 'lobby' | 'character') {
 }
 $('tab-lobby').addEventListener('click', () => showLobbyTab('lobby'));
 $('tab-character').addEventListener('click', () => showLobbyTab('character'));
+$('tab-customise').addEventListener('click', () => showLobbyTab('customise'));
 window.addEventListener('keydown', (e) => {
   if ($('lobby').classList.contains('hidden') || anyOverlay() || keys.rebinding) return;
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
   if (e.code === 'Digit1') showLobbyTab('lobby');
   else if (e.code === 'Digit2') showLobbyTab('character');
+  else if (e.code === 'Digit3') showLobbyTab('customise');
 });
 
 // ---------------------------------------------------------------- menu
@@ -762,8 +765,8 @@ function renderCosmetics(loadout: Loadout) {
       return `<option value="${c.id}" ${ok ? '' : 'disabled'} ${c.id === cur && ok ? 'selected' : ''}>${esc(c.name)}${ok ? '' : ` (${c.fighter === 'any' ? 'account ' : ''}Lv ${c.level})`}</option>`;
     }).join('')}</select></label>`;
   }).join('');
-  $('cosmetic-slots').innerHTML = rows;
-  $('cosmetic-slots').querySelectorAll<HTMLSelectElement>('select').forEach((sel) =>
+  for (const id of ['cosmetic-slots', 'cosmetic-slots-lobby']) $(id).innerHTML = rows;
+  document.querySelectorAll<HTMLSelectElement>('.cosmetic-slots select').forEach((sel) =>
     sel.addEventListener('change', () => {
       const l = getLoadout(profile, myArch);
       l.cosmetics = { ...l.cosmetics, [sel.dataset.cslot!]: sel.value };
@@ -846,6 +849,16 @@ function closeOverlay(id: 'fighter' | 'howto') {
 }
 for (const b of ['open-fighter', 'open-fighter-2', 'open-fighter-lobby']) $(b).addEventListener('click', () => openOverlay('fighter'));
 $('close-fighter').addEventListener('click', () => closeOverlay('fighter'));
+function showFighterTab(look: boolean) {
+  $('fighter-loadout').classList.toggle('hidden', look);
+  $('fighter-look').classList.toggle('hidden', !look);
+  for (const [id, on] of [['ftab-loadout', !look], ['ftab-look', look]] as const) {
+    $(id).classList.toggle('on', on);
+    $(id).setAttribute('aria-selected', String(on));
+  }
+}
+$('ftab-loadout').addEventListener('click', () => showFighterTab(false));
+$('ftab-look').addEventListener('click', () => showFighterTab(true));
 $('open-howto').addEventListener('click', () => openOverlay('howto'));
 $('close-howto').addEventListener('click', () => closeOverlay('howto'));
 

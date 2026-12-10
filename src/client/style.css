@@ -221,10 +221,19 @@ button.link { background: none; border: none; color: var(--neon); padding: 4px 0
 .perk-slot small, .perk-card small { font-size: 11px; line-height: 1.3; }
 .perk-slot.empty { border-style: dashed; color: var(--muted); }
 .perk-slot:disabled { cursor: default; opacity: .8; }
+.perk-slot.active { border-style: solid; border-color: var(--ui); background: #0d1a24; box-shadow: 0 0 0 1px var(--ui); }
+.perk-pick { display: block; margin-top: 8px; color: var(--ui); }
+.perk-presets { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; margin-top: 8px; }
+.perk-presets .perk-tag { flex-basis: 100%; }
+.perk-preset { flex: 1 1 0; min-width: 120px; text-align: left; padding: 6px 10px; border-radius: 8px; background: #0a0e18; border: 1px solid var(--edge); display: flex; flex-direction: column; gap: 1px; }
+.perk-preset b { color: #fff; font-size: 12px; }
+.perk-preset small { font-size: 11px; color: var(--muted); line-height: 1.3; }
+.perk-preset:disabled { opacity: .4; cursor: default; }
+.perk-clear { margin-top: 6px; }
 .perk-tag { font-size: 10px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); }
 .plus { color: var(--neon); }
 .minus { color: var(--danger); }
-.perk-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 8px; max-height: 280px; overflow: auto; }
+.perk-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 8px; max-height: 260px; overflow: auto; }
 .perk-card.on { border-color: var(--neon); box-shadow: 0 0 0 1px var(--neon), 0 0 14px rgba(0, 240, 255, .2); }
 .perk-card.locked { opacity: .4; cursor: default; }
 .perk-state { color: var(--gold); }
@@ -387,3 +396,7 @@ body.training #hud, body.training #hud-top, body.training #feed, body.training #
 .pause-panel p { margin: 0; }
 button.danger { border-color: #7a2a3a; color: #ff6b81; }
 button.danger:hover, button.danger:focus-visible { border-color: #ff6b81; }
+
+/* Customise tab and the Fighter overlay's tab strip */
+#pane-customise .cosmetic-slots { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 0; align-items: start; }
+.overlay-head .tabs { border-bottom: 0; margin-right: auto; margin-left: 16px; }

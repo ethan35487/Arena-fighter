@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createMatch, step, GameState } from '../src/shared/sim';
 import { B } from '../src/shared/input';
-import { PERKS, MAX_PERKS, perkMods, sanitizePerks } from '../src/shared/perks';
+import { PERKS, PERK_PRESETS, MAX_PERKS, perkMods, sanitizePerks } from '../src/shared/perks';
 import { emptyLoadout } from '../src/shared/progression';
 
 const lo = (perks: string[]) => ({ ...emptyLoadout(), perks });
@@ -21,6 +21,10 @@ function test(name: string, fn: () => void) {
 const run = (s: GameState, n: number, inp: (f: number) => Record<number, number> = () => ({})) => { for (let i = 0; i < n; i++) step(s, inp(i)); };
 const duo = (perksA: string[], perksB: string[] = []) =>
   createMatch([{ id: 1, name: 'A', arch: 'duelist', loadout: lo(perksA) }, { id: 2, name: 'B', arch: 'duelist', loadout: lo(perksB) }]);
+
+test('every preset is a legal loadout that survives sanitising', () => {
+  for (const pr of PERK_PRESETS) assert.deepEqual(sanitizePerks(pr.perks, 'duelist'), pr.perks, pr.name);
+});
 
 test('every perk has an upside and a cost, within the multiplier caps', () => {
   for (const p of PERKS) {

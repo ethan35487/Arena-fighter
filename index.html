@@ -115,6 +115,7 @@
           <div class="tabs" role="tablist" aria-label="Lobby sections">
             <button id="tab-lobby" class="tab on" role="tab" aria-selected="true" aria-controls="pane-lobby">LOBBY<kbd>1</kbd></button>
             <button id="tab-character" class="tab" role="tab" aria-selected="false" aria-controls="pane-character">CHARACTER<kbd>2</kbd></button>
+            <button id="tab-customise" class="tab" role="tab" aria-selected="false" aria-controls="pane-customise">CUSTOMISE<kbd>3</kbd></button>
           </div>
           <div id="pane-lobby" class="pane" role="tabpanel" aria-labelledby="tab-lobby">
             <section class="lobby-players">
@@ -143,7 +144,13 @@
             <section class="char-detail">
               <h3 class="lobby-h">LOADOUT <span class="muted">unlocked by mastery, always sidegrades</span></h3>
               <div id="loadout-summary" class="loadout-summary"></div>
-              <button id="open-fighter-lobby" class="loadout-btn">EDIT LOADOUT<span>moves · perks · look</span></button>
+              <button id="open-fighter-lobby" class="loadout-btn">EDIT LOADOUT<span>moves · perks</span></button>
+            </section>
+          </div>
+          <div id="pane-customise" class="pane hidden" role="tabpanel" aria-labelledby="tab-customise">
+            <section>
+              <h3 class="lobby-h">LOOK <span class="muted">cosmetics only, never change hitboxes or tells</span></h3>
+              <div id="cosmetic-slots-lobby" class="slots cosmetic-slots"></div>
             </section>
           </div>
         </div>
@@ -152,7 +159,7 @@
         <button id="start" class="primary">Start match</button>
         <span id="wait-note" class="muted"></span>
         <button id="open-controls-2" class="link">Controls</button>
-        <span class="lobby-keys"><kbd>1</kbd><kbd>2</kbd>Switch tab</span>
+        <span class="lobby-keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Switch tab</span>
       </footer>
     </div>
   </section>
@@ -244,16 +251,25 @@
   <!-- Fighter: mastery, moves, perks, look -->
   <section id="fighter" class="overlay hidden">
     <div class="panel wide">
-      <div class="overlay-head"><h2>Fighter</h2><button id="close-fighter" class="back"><kbd>Esc</kbd>DONE</button></div>
+      <div class="overlay-head"><h2>Fighter</h2>
+        <div class="tabs" role="tablist" aria-label="Fighter sections">
+          <button id="ftab-loadout" class="tab on" role="tab" aria-selected="true">LOADOUT</button>
+          <button id="ftab-look" class="tab" role="tab" aria-selected="false">CUSTOMISE</button>
+        </div><button id="close-fighter" class="back"><kbd>Esc</kbd>DONE</button></div>
       <div id="mastery"><!-- filled by main.ts -->
+        <div id="fighter-loadout">
         <div class="label">Mastery</div>
         <div id="mastery-head"></div>
         <div class="xpbar"><div id="mastery-fill"></div></div>
-        <div id="move-slots" class="slots"></div>
         <div class="label">Perks <span id="perks-note" class="muted"></span></div>
         <div id="perk-slots"></div>
-        <div class="label">Look <span class="muted">unlocked by mastery · trims are free, the lobby keeps them unique</span></div>
-        <div id="cosmetic-slots" class="slots"></div>
+        <div class="label">Moves <span class="muted">sidegrades unlocked by mastery</span></div>
+        <div id="move-slots" class="slots"></div>
+        </div>
+        <div id="fighter-look" class="hidden">
+          <div class="label">Look <span class="muted">unlocked by mastery · trims are free, the lobby keeps them unique</span></div>
+          <div id="cosmetic-slots" class="slots cosmetic-slots"></div>
+        </div>
         <details class="save">
           <summary class="muted">Progress is saved in this browser only. Back it up</summary>
           <textarea id="save-code" rows="2" spellcheck="false" placeholder="Paste a save code here to load it"></textarea>
