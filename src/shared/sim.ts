@@ -19,6 +19,9 @@ import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
 export const ARCHETYPES: Arch[] = ['duelist', 'brawler', 'skirmisher', 'warden'];
 
+/** swing / heavySwing: the last windup frame, so the whoosh peaks as the hitbox opens. */
+export type ActKind = 'swing' | 'heavySwing' | 'dash' | 'jump' | 'doubleJump' | 'land' | 'step' | 'bodyFloor' | 'bodyWall' | 'feint';
+
 export type Mode =
   | 'idle' | 'air' | 'jumpsquat' | 'attack' | 'dash' | 'landing'
   | 'hitstun' | 'shield' | 'shieldstun' | 'shieldbreak' | 'stunned' | 'clash'
@@ -146,6 +149,8 @@ export type GameEvent =
   | { k: 'clash'; a: number; v: number; x: number; y: number }
   /** A parry whiffed within a second of the last one: the long recovery. */
   | { k: 'mash'; v: number }
+  /** Something a fighter just did that has a sound (audio only; the sim never reads it). Emitted on the frame it happens. */
+  | { k: 'act'; id: number; act: ActKind; x: number; y: number; soft?: true }
   | { k: 'armor'; a: number; v: number; x: number; y: number }
   | { k: 'shell'; a: number; v: number; x: number; y: number }
   | { k: 'streak'; id: number; tier: number; bounty: boolean }
@@ -219,6 +224,10 @@ const DOUBLE_JUMP_V = -14.67; // 880 px/s
 const JUMPSQUAT = 3;
 const AIR_JUMP_DELAY = 3; // W in the air waits this long so W+attack can become an up-aerial
 const DASH_FRAMES = 11;
+const STEP_MIN_VX = 3; // px/frame: below this a fighter is walking out of a stop, not running, so no footstep
+const STEP_FRAMES = 14; // frames between footsteps at run speed
+const BODY_IMPACT_V = 5; // px/frame: a knocked-back fighter hitting a wall this hard makes a thud
+const LAND_SOUND_VY = 4; // px/frame: softer touchdowns (tiny hops) stay silent
 const DASH_SPEED_GROUND = 13.33; // 800 px/s (was 900): 147 px dash
 const DASH_SPEED_AIR = 11.5; // 690 px/s (was 780)
 const DASH_COOLDOWN = 20;
@@ -440,6 +449,7 @@ function updatePlayer(s: GameState, p: Player) {
     case 'idle':
     case 'air':
       actionable(s, p);
+      if (p.mode === 'idle' && p.grounded && Math.abs(p.vx) > STEP_MIN_VX && s.frame % STEP_FRAMES === 0) emitAct(s, p, 'step');
       break;
     case 'jumpsquat':
       p.timer++;
@@ -449,6 +459,7 @@ function updatePlayer(s: GameState, p: Player) {
       if (p.timer >= JUMPSQUAT) {
         const stillHeld = held(p, p.jumpFromUp ? B.UP : B.JUMP);
         p.vy = (stillHeld ? JUMP_V : SHORT_HOP_V) * modsOf(p).jumpMul;
+        emitAct(s, p, 'jump');
         p.grounded = false;
         p.mode = 'air';
         p.timer = 0;
@@ -512,7 +523,7 @@ function updatePlayer(s: GameState, p: Player) {
         break;
       }
       if (consume(p, B.DASH)) {
-        startDash(p);
+        startDash(s, p);
         break;
       }
       if (consume(p, B.JUMP | (p.tapJump ? B.UP : 0))) {
@@ -588,7 +599,7 @@ function actionable(s: GameState, p: Player) {
       p.pendingAirJump = 0;
       return;
     }
-    if (--p.pendingAirJump === 0 && p.jumps > 0 && !p.grounded) doubleJump(p);
+    if (--p.pendingAirJump === 0 && p.jumps > 0 && !p.grounded) doubleJump(s, p);
   }
 
   if (tryAttack(s, p, !p.grounded)) return;
@@ -603,7 +614,7 @@ function actionable(s: GameState, p: Player) {
 
   if (p.buffer & B.DASH && p.dashCd === 0 && (p.grounded || p.airDashes > 0)) {
     consume(p, B.DASH);
-    startDash(p);
+    startDash(s, p);
     return;
   }
 
@@ -619,7 +630,7 @@ function actionable(s: GameState, p: Player) {
       return;
     }
   } else if (p.jumps > 0) {
-    if (consume(p, B.JUMP)) doubleJump(p);
+    if (consume(p, B.JUMP)) doubleJump(s, p);
     else if (p.tapJump && p.pendingAirJump === 0 && consume(p, B.UP)) p.pendingAirJump = AIR_JUMP_DELAY;
   }
 
@@ -662,7 +673,8 @@ function hopCut(p: Player) {
   if (p.prev & key && !(p.btn & key)) p.vy *= HOP_CUT;
 }
 
-function doubleJump(p: Player) {
+function doubleJump(s: GameState, p: Player) {
+  emitAct(s, p, 'doubleJump');
   p.jumps--;
   p.vy = DOUBLE_JUMP_V * modsOf(p).jumpMul;
   p.fastFall = false;
@@ -673,7 +685,8 @@ function doubleJump(p: Player) {
   }
 }
 
-function startDash(p: Player) {
+function startDash(s: GameState, p: Player) {
+  emitAct(s, p, 'dash');
   let dx = dirX(p);
   let dy = (held(p, B.DOWN) ? 1 : 0) - (held(p, B.UP) ? 1 : 0);
   if (p.grounded) dy = 0; // ground dash is horizontal
@@ -828,10 +841,17 @@ function moveShieldDmg(p: Player, mv: Move): number {
   return mv.shieldDmg ?? mv.dmg * 1.4;
 }
 
+function emitAct(s: GameState, p: Player, act: ActKind) {
+  const under = act === 'step' || act === 'land' || act === 'bodyFloor' ? platformUnder(s, p) : undefined;
+  s.events.push({ k: 'act', id: p.id, act, x: p.x, y: p.y - PLAYER_H / 2, soft: under?.soft || undefined });
+}
+
 function updateAttack(s: GameState, p: Player) {
   const mv = moveByName(p.move!);
   p.moveFrame++;
   const f = p.moveFrame;
+
+  if (f === p.mvStartup) emitAct(s, p, mv.tier >= 2 ? 'heavySwing' : 'swing');
 
   // Duelist combo tree: J/K inside the window queues the next move; it comes out at the cancel frame, hit or whiff.
   const node = p.arch === 'duelist' && p.grounded ? duelistNode(mv.name) : undefined;
@@ -859,6 +879,7 @@ function updateAttack(s: GameState, p: Player) {
     p.route = '';
     p.lunge = p.nudge = 0;
     p.vx *= 0.5;
+    emitAct(s, p, 'feint');
     setMode(p, 'landing', FEINT_RECOVERY);
     return;
   }
@@ -1009,7 +1030,7 @@ function integrate(s: GameState, p: Player, gravity = true, maxFall = MAX_FALL, 
     if (p.x + PLAYER_HW <= pl.x1 || p.x - PLAYER_HW >= pl.x2) continue;
     const crossedTop = p.vy >= 0 && prevY <= pl.y + 0.01 && p.y >= pl.y;
     if (crossedTop && !(pl.soft && p.dropTimer > 0)) {
-      land(p, pl, wasGrounded);
+      land(s, p, pl, wasGrounded);
       continue;
     }
     if (!pl.soft && p.y > pl.y && p.y - PLAYER_H < pl.y + pl.h) {
@@ -1018,20 +1039,23 @@ function integrate(s: GameState, p: Player, gravity = true, maxFall = MAX_FALL, 
         p.vy = Math.max(0, -p.vy * 0.3);
       } else {
         p.x = p.x < (pl.x1 + pl.x2) / 2 ? pl.x1 - PLAYER_HW : pl.x2 + PLAYER_HW;
+        if (p.mode === 'hitstun' && Math.abs(p.vx) > BODY_IMPACT_V) emitAct(s, p, 'bodyWall');
         p.vx = p.mode === 'hitstun' ? -p.vx * 0.4 : 0;
       }
     }
   }
 }
 
-function land(p: Player, pl: Platform, wasGrounded: boolean) {
+function land(s: GameState, p: Player, pl: Platform, wasGrounded: boolean) {
   // A hard spike onto solid ground bounces instead of sticking.
   if (p.mode === 'hitstun' && p.vy > 12 && !pl.soft) {
     p.y = pl.y;
+    emitAct(s, p, 'bodyFloor');
     p.vy = -p.vy * 0.45;
     return;
   }
   p.y = pl.y;
+  if (!wasGrounded && p.vy >= LAND_SOUND_VY) emitAct(s, p, 'land');
   p.vy = 0;
   p.grounded = true;
   p.fastFall = false;
