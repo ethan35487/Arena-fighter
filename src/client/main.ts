@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { PLAYABLE_ARCHETYPES, playableArch } from '../shared/roster';
 import { ARCHETYPES, Arch, GameEvent, GameState, Player } from '../shared/sim';
 import type { LobbyPlayer, ServerMsg } from '../shared/protocol';
 import type { GameConfig } from '../shared/config';
@@ -32,6 +33,7 @@ const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string }> = 
   warden: { name: 'Warden', style: 'Defence and punishes', trait: 'A larger parry window.' },
 };
 
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const menuHero = new HeroView($('menu-fighter') as unknown as SVGSVGElement, $('hero-frame'));
 const lobbyHero = new HeroView($('lobby-fighter') as unknown as SVGSVGElement, $('lobby-hero-frame'));
@@ -57,7 +59,7 @@ let myId = -1;
 let roomCode = '';
 let hostId = -1;
 let lobbyPlayers: LobbyPlayer[] = [];
-let myArch: Arch = (ARCHETYPES.includes(store('arena-fighter.arch') as Arch) ? store('arena-fighter.arch') : 'duelist') as Arch;
+let myArch: Arch = playableArch(store('arena-fighter.arch'));
 let predictor: Predictor | null = null;
 let scene: ArenaScene | null = null;
 const smoother = new RenderSmoother();
@@ -104,29 +106,47 @@ function show(id: 'menu' | 'lobby' | 'game-screen') {
   lobbyHero.run(id === 'lobby');
 }
 
-/** Every archetype picker (menu Play panel, lobby, Fighter overlay). */
-function renderAllArchs() {
-  renderArchs($('archs'), false);
-  renderArchs($('lobby-archs'), true);
-  renderArchs($('fighter-archs'), true);
-}
-
-function renderArchs(el: HTMLElement, compact: boolean) {
+/** Character tab: one card per archetype. Unfinished fighters are shown, clearly locked. */
+function renderArchs() {
+  const el = $('lobby-archs');
   el.innerHTML = ARCHETYPES.map((a) => {
     const i = ARCH_INFO[a];
-    return `<button class="arch ${a === myArch ? 'on' : ''}" data-arch="${a}"><b>${i.name} <span class="lv">Lv ${fighterLevel(profile, a)}</span></b><small>${i.style}. ${i.trait}</small></button>`;
+    const open = PLAYABLE_ARCHETYPES.includes(a);
+    const badge = open ? `<span class="lv">LV ${fighterLevel(profile, a)}</span>` : '<span class="soon">COMING SOON</span>';
+    return `<button class="arch-card ${a === myArch ? 'on' : ''}" data-arch="${a}" ${open ? '' : 'disabled'} aria-pressed="${a === myArch}"><b>${i.name.toUpperCase()}</b>${badge}<em>${i.style}</em><small>${i.trait}</small></button>`;
   }).join('');
-  el.querySelectorAll<HTMLButtonElement>('.arch').forEach((b) =>
+  el.querySelectorAll<HTMLButtonElement>('.arch-card:not([disabled])').forEach((b) =>
     b.addEventListener('click', () => {
       myArch = b.dataset.arch as Arch;
       store('arena-fighter.arch', myArch);
-      renderAllArchs();
+      renderArchs();
       renderMastery();
+      refreshHero();
       if (roomCode) net.send({ t: 'arch', arch: myArch, loadout: myLoadout() });
     }),
   );
-  void compact;
+  const perks = perkShortNames(myLoadout().perks);
+  $('loadout-summary').innerHTML =
+    `<div><small>MASTERY</small><b>Lv ${fighterLevel(profile, myArch)}</b></div>` +
+    `<div><small>PERKS</small><b>${perks ? esc(perks) : 'None equipped'}</b></div>`;
 }
+
+/** Lobby tabs: Lobby (players, rules) and Character (archetype, loadout). */
+function showLobbyTab(tab: 'lobby' | 'character') {
+  for (const t of ['lobby', 'character']) {
+    $(`pane-${t}`).classList.toggle('hidden', t !== tab);
+    $(`tab-${t}`).classList.toggle('on', t === tab);
+    $(`tab-${t}`).setAttribute('aria-selected', String(t === tab));
+  }
+}
+$('tab-lobby').addEventListener('click', () => showLobbyTab('lobby'));
+$('tab-character').addEventListener('click', () => showLobbyTab('character'));
+window.addEventListener('keydown', (e) => {
+  if ($('lobby').classList.contains('hidden') || anyOverlay() || keys.rebinding) return;
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
+  if (e.code === 'Digit1') showLobbyTab('lobby');
+  else if (e.code === 'Digit2') showLobbyTab('character');
+});
 
 // ---------------------------------------------------------------- menu
 
@@ -135,7 +155,7 @@ const codeInput = $<HTMLInputElement>('code');
 nameInput.value = store('arena-fighter.name');
 const urlRoom = new URLSearchParams(location.search).get('room');
 if (urlRoom) codeInput.value = urlRoom.toUpperCase().slice(0, 4);
-renderAllArchs();
+renderArchs();
 
 async function ensureConnected() {
   if (net.open) return;
@@ -188,7 +208,7 @@ function renderLobby(players: LobbyPlayer[], config: GameConfig) {
   $('room-code').textContent = roomCode;
   $('count').textContent = `(${players.length}/${config.maxPlayers})`;
   $('players').innerHTML = players
-    .map((p) => `<li><span class="swatch" style="background:${TRIM_CSS[p.trim % 8]}"></span>${esc(p.name)}${p.id === myId ? ' <span class="muted">(you)</span>' : ''}<span class="tag">${ARCH_INFO[p.arch].name}${p.id === hostId ? ' · host' : ''}${p.bot ? ' · bot' : ''}</span>${p.perks.length ? `<span class="perks">${esc(perkShortNames(p.perks))}</span>` : ''}</li>`)
+    .map((p) => `<li class="${p.id === myId ? 'me' : ''}" style="--trim:${TRIM_CSS[p.trim % 8]}"><span class="swatch"></span><span class="pname">${esc(p.name)}${p.id === myId ? ' <em>YOU</em>' : ''}</span><span class="tag">${p.id === hostId ? '<b>HOST</b>' : ''}${p.bot ? '<b>BOT</b>' : ''}${ARCH_INFO[p.arch].name}</span>${p.perks.length ? `<span class="perks">${esc(perkShortNames(p.perks))}</span>` : ''}</li>`)
     .join('');
   $('host-bots').classList.toggle('hidden', !isHost);
   const startBtn = $<HTMLButtonElement>('start');
@@ -359,7 +379,7 @@ const training = new Training({
   setProfile: (p) => {
     profile = p;
     saveProfile(profile);
-    renderAllArchs();
+    renderArchs();
     renderMastery();
   },
   arch: () => myArch,
@@ -630,7 +650,7 @@ function awardXp(s: GameState): string {
     .filter(([, v]) => v)
     .map(([k, v]) => `${k} ${v}`)
     .join(' · ');
-  renderAllArchs();
+  renderArchs();
   renderMastery();
   return `<div class="xp-gain">+${xp.total} ${ARCH_INFO[me.arch].name} XP <span class="muted">(${parts})</span></div>` +
     (after > before ? `<div class="lvl-up">Level ${after}!${fresh.map((u) => ` Unlocked <b>${esc(u.name)}</b>.`).join('')}</div>` : '');
@@ -737,7 +757,7 @@ $('save-import').addEventListener('click', () => {
   profile = p;
   saveProfile(profile);
   if (p.name) nameInput.value = p.name;
-  renderAllArchs();
+  renderArchs();
   renderMastery();
   if (roomCode) net.send({ t: 'loadout', loadout: myLoadout() });
   $('save-note').textContent = 'Progress loaded.';
@@ -772,6 +792,7 @@ function openOverlay(id: 'fighter' | 'howto') {
 }
 function closeOverlay(id: 'fighter' | 'howto') {
   $(id).classList.add('hidden');
+  if (id === 'fighter') renderArchs();
 }
 for (const b of ['open-fighter', 'open-fighter-2', 'open-fighter-lobby']) $(b).addEventListener('click', () => openOverlay('fighter'));
 $('close-fighter').addEventListener('click', () => closeOverlay('fighter'));
@@ -820,6 +841,8 @@ function refreshHero() {
   for (const h of [menuHero, lobbyHero]) h.set(myArch, l.cosmetics, (c) => isUnlocked(profile, c));
   $('hero-name').textContent = ARCH_INFO[myArch].name.toUpperCase();
   $('hero-sub').textContent = `Mastery Lv ${fighterLevel(profile, myArch)} · ${ARCH_INFO[myArch].style}${myArch === 'duelist' ? '' : ' · rig coming soon'}`;
+  $('lobby-hero-name').textContent = ARCH_INFO[myArch].name.toUpperCase();
+  $('lobby-hero-sub').textContent = `${nameInput.value.trim() || 'New player'} · Lv ${fighterLevel(profile, myArch)}`;
   $('profile-name').textContent = nameInput.value.trim() || 'New player';
   $('profile-lv').textContent = `Account Lv ${accountLevel(profile)}`;
 }

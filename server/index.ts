@@ -7,7 +7,8 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Room, Member } from './room';
-import { ARCHETYPES, Arch } from '../src/shared/sim';
+import type { Arch } from '../src/shared/sim';
+import { playableArch as cleanArch } from '../src/shared/roster';
 import { TICK_RATE } from '../src/shared/config';
 import type { ClientMsg, ServerMsg } from '../src/shared/protocol';
 import { Loadout, sanitizeLoadout } from '../src/shared/progression';
@@ -96,7 +97,6 @@ wss.on('connection', (ws: WebSocket) => {
   let room: Room | null = null;
   const send = (m: ServerMsg) => ws.readyState === 1 && ws.send(JSON.stringify(m));
   const cleanName = (n: unknown) => String(n ?? '').replace(/[^\w \-.!?]/g, '').trim().slice(0, 16) || `Player ${id}`;
-  const cleanArch = (a: unknown): Arch => (ARCHETYPES.includes(a as Arch) ? (a as Arch) : 'duelist');
 
   const enter = (r: Room, msg: { name: string; arch: Arch; tapJump: boolean; loadout?: Loadout }) => {
     room = r;

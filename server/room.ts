@@ -1,6 +1,7 @@
 import { diff, KEYFRAME_EVERY } from '../src/shared/delta';
 import type { WebSocket } from 'ws';
-import { createMatch, forfeit, step, Arch, ARCHETYPES, GameEvent, GameState } from '../src/shared/sim';
+import { createMatch, forfeit, step, Arch, GameEvent, GameState } from '../src/shared/sim';
+import { PLAYABLE_ARCHETYPES } from '../src/shared/roster';
 import { DEFAULT_CONFIG, GameConfig, sanitizeConfig } from '../src/shared/config';
 import type { LobbyPlayer, ServerMsg } from '../src/shared/protocol';
 import { emptyLoadout, Loadout, sanitizeLoadout } from '../src/shared/progression';
@@ -104,7 +105,7 @@ export class Room {
     const id = this.nextBotId--;
     const n = this.members.filter((m) => m.bot).length + 1;
     this.members.push({
-      id, name: `Bot ${n}`, arch: ARCHETYPES[(n - 1) % 4], tapJump: true, bot: true, loadout: emptyLoadout(), ws: null,
+      id, name: `Bot ${n}`, arch: PLAYABLE_ARCHETYPES[(n - 1) % PLAYABLE_ARCHETYPES.length], tapJump: true, bot: true, loadout: emptyLoadout(), ws: null,
       queue: [], lastBtn: 0, ack: 0, brain: { last: 0, cooldown: 0 },
     });
     this.broadcastLobby();
