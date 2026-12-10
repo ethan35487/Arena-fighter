@@ -62,8 +62,8 @@ const parryBrain = (p: Pilot) => {
   return inc ? p.tap(B.SHIELD) : 0;
 };
 
-test('thirteen drills, every goal has text, ids are unique', () => {
-  assert.equal(DRILLS.length, 13);
+test('fourteen drills, every goal has text, ids are unique', () => {
+  assert.equal(DRILLS.length, 14);
   assert.equal(new Set(DRILLS.map((d) => d.id)).size, DRILLS.length);
   for (const d of DRILLS) {
     assert.equal(new Set(d.goals.map((g) => g.id)).size, d.goals.length, d.id);
@@ -344,6 +344,22 @@ test('drills keep everyone at 0% so knockback stays small', () => {
   }
   assert.ok(hits >= 2, `only ${hits} hits`);
   assert.ok(run.player(CYAN).lives === 9, 'Cyan fell off');
+});
+
+test('feint drill: feint a heavy to bait the parry, then punish the whiff', () => {
+  const run = new TrainingRun(idx('feint'));
+  let t = 0;
+  play(run, (p) => {
+    const me = p.me;
+    t++;
+    const cy = run.player(CYAN);
+    if (me.mode === 'attack' && me.moveFrame >= 5) return p.tap(B.SPECIAL);
+    if (run.flags.feintAt !== undefined && run.flags.feintAt !== -999 && cy.mode !== 'shield' && cy.mode !== 'parry' && me.mode === 'idle') return p.tap(B.LIGHT);
+    if (run.flags.feintAt !== -999 && run.flags.feintAt !== undefined && me.mode === 'idle' && Math.abs(cy.x - me.x) > 70) return p.toward(cy);
+    if ((run.flags.feintAt === undefined || run.flags.feintAt === -999) && me.mode === 'idle' && Math.abs(cy.x - me.x) < 120 && t % 40 === 0) return p.tap(B.HEAVY);
+    return 0;
+  });
+  assert.ok(run.done('feint') && run.done('punish'));
 });
 
 console.log(`\ntraining tests passed (${passed})`);

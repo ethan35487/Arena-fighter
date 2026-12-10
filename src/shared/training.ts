@@ -11,6 +11,7 @@ import { DEFAULT_CONFIG, GameConfig } from './config';
 import { STAGE } from './stage';
 import { duelistNode } from './duelistTree';
 import { emptyLoadout } from './progression';
+import { FEINT_VARIANT, FEINTS_PER_LIFE } from './feint';
 import { botInput, BotBrain } from '../../server/bot';
 
 export const ME = 1;
@@ -38,8 +39,9 @@ export interface GoalDef { id: string; text: string; need?: number; after?: stri
 /**
  * stand: a dummy. attack: walks in and swings `btn` every `every` frames. guard: holds L facing you.
  * leap: jumps at you and throws the Leaping slash (air heavy). spar: the online bot brain.
+ * baitParry: taps L the moment your heavy starts winding up, then lets go (so a feint leaves it whiffing).
  */
-export interface BotSpec { id: number; x: number; mode: 'stand' | 'attack' | 'guard' | 'leap' | 'spar'; btn?: 'light' | 'heavy'; every?: number; gap?: number }
+export interface BotSpec { id: number; x: number; mode: 'stand' | 'attack' | 'guard' | 'leap' | 'spar' | 'baitParry'; btn?: 'light' | 'heavy'; every?: number; gap?: number }
 /** A demo step: wait (frames, or until your current move's combo window opens), then hold buttons. */
 export interface DemoStep { wait: number | 'chain'; btn: number; hold?: number }
 
@@ -54,7 +56,9 @@ export type Signal =
   | { k: 'guardbreak'; v: number }
   /** Your own guard broke: the guard meter filled, or the shield ran dry. */
   | { k: 'guardbroken' }
-  | { k: 'mash' };
+  | { k: 'mash' }
+  /** You cancelled a heavy's windup with Feint. */
+  | { k: 'feint' };
 
 export interface DrillDef {
   id: string;
@@ -72,6 +76,8 @@ export interface DrillDef {
   openEdges?: boolean;
   /** Keep damage and open edges (the spar). Drills reset everyone to 0% every frame and wall off the stage edges. */
   keepDamage?: boolean;
+  /** Equip the Feint sidegrade with unlimited feints (the feint drill). */
+  feint?: boolean;
   demo?: DemoStep[];
   on?(run: TrainingRun, s: Signal): void;
   update?(run: TrainingRun): void;
@@ -86,6 +92,10 @@ const LEAP_RANGE = 120;
 const LEAP_PRESS = 9;
 /** A guarding bot raises its shield when you're this close (px). */
 const GUARD_RANGE = 240;
+/** The baiting bot holds its parry this many frames (about one parry window) before letting go. */
+const BAIT_HOLD = 14;
+/** A hit counts as a feint punish if it lands within this many frames (1.5 s) of the feint. */
+const FEINT_PUNISH_FRAMES = 90;
 const isAirMove = (move: string) => move.startsWith('air') || move.includes('Air');
 
 export const DRILLS: DrillDef[] = [
@@ -254,6 +264,25 @@ export const DRILLS: DrillDef[] = [
       if (s.k === 'gotHit') run.toast('Too late: tap L just as the ring turns white');
       if (s.k === 'mash') run.toast('Mashed: one clean tap, or you stay open for longer');
     },
+  },
+  {
+    id: 'feint', chapter: 'Defend', title: 'Feint', keys: ['K', 'I', 'J'], feint: true,
+    why: 'Tap I while a heavy winds up and it cancels into a fake. A bot that parries on the windup swings its parry at nothing, and you get 8 frames with no guard of your own to cash in before it recovers. You have 3 per life in a match.',
+    hint: 'Start a heavy (K), tap I mid-windup, then hit {Cyan} once their parry whiffs',
+    me: 700, bots: [{ id: CYAN, x: 790, mode: 'baitParry', gap: 62 }],
+    goals: [
+      { id: 'feint', text: 'Start a heavy (K) and cancel it with I' },
+      { id: 'punish', text: 'Punish: hit {Cyan} right after their parry whiffs', need: 2, after: 'feint' },
+    ],
+    on(run, s) {
+      if (s.k === 'feint') { run.bump('feint'); run.flags.feintAt = run.frames; }
+      if (s.k === 'hit' && s.v === CYAN && run.frames - Number(run.flags.feintAt ?? -999) <= FEINT_PUNISH_FRAMES) {
+        run.flags.feintAt = -999;
+        run.bump('punish');
+      }
+      if (s.k === 'gotHit') run.toast('Tap I during the windup, before the blade comes out');
+    },
+    update(run) { run.me.feints = FEINTS_PER_LIFE; },
   },
   {
     id: 'break', chapter: 'Defend', title: 'Guard break', keys: ['L', 'J', 'K'],
@@ -451,6 +480,7 @@ export class TrainingRun {
       ...this.drill.bots.map((b): PlayerSetup => ({ id: b.id, name: BOT_NAMES[b.id].name, arch: 'duelist', bot: true, tapJump: true, loadout: { ...emptyLoadout(), cosmetics: { trim: BOT_NAMES[b.id].trim } } })),
     ];
     this.state = createMatch(setups, TRAINING_CONFIG);
+    if (this.drill.feint) this.me.variants.feint = FEINT_VARIANT;
     this.place(this.me, this.drill.me);
     for (const b of this.drill.bots) {
       this.place(this.player(b.id), b.x);
@@ -527,6 +557,7 @@ export class TrainingRun {
       b.last = !close || (p.mode === 'idle' && b.last & SH) ? 0 : SH | (p.facing !== (me.x > p.x ? 1 : -1) ? toward : 0);
       return b.last;
     }
+    if (b.spec.mode === 'baitParry') return this.baitMask(b, p);
     b.cool--;
     if (b.spec.mode === 'leap') return this.leapMask(b, p, toward);
     let m = 0;
@@ -546,6 +577,17 @@ export class TrainingRun {
     }
     b.last = m;
     return m;
+  }
+
+  /** Parry the moment your heavy winds up, hold briefly, then let go and stand there. */
+  private baitMask(b: BotState, p: Player): number {
+    const me = this.me;
+    const winding = me.mode === 'attack' && this.lastBtn === 'H' && me.moveFrame < me.mvStartup;
+    if (b.air > 0) { b.air--; b.last = b.air > 0 ? SH : 0; return b.last; }
+    if (p.mode !== 'idle') { b.last = 0; return 0; }
+    if (winding && !(b.last & SH)) { b.air = BAIT_HOLD; b.last = SH; return SH; }
+    b.last = 0;
+    return 0;
   }
 
   /** Walk in, jump at you, and throw the Leaping slash near the top of the jump. */
@@ -623,6 +665,7 @@ export class TrainingRun {
       if (e.k === 'guardbreak' && e.a === ME) sig.push({ k: 'guardbreak', v: e.v });
       if ((e.k === 'guardbreak' || e.k === 'shieldbreak') && e.v === ME) sig.push({ k: 'guardbroken' });
       if (e.k === 'mash' && e.v === ME) sig.push({ k: 'mash' });
+      if (e.k === 'act' && e.id === ME && e.act === 'feint') sig.push({ k: 'feint' });
     }
     if (me.mode === 'idle' && pv.mode === 'attack') this.lastHitMove = this.stringLen >= 1 ? this.lastHitMove : '';
     for (const s of sig) this.drill.on?.(this, s);
