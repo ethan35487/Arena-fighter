@@ -1,9 +1,12 @@
 // Overheads (Ethan, 8 Dec): Duelist air attacks come down over a held guard. The air light (Air slash) is a
-// normal hit through guard; the air heavy (Leaping slash) hops up and over and BREAKS the guard on contact,
+// normal hit through guard; the air heavy (Leaping slash) arcs over and drops onto the target from wherever it's
+// pressed (leapArc.ts), BREAKS the guard on contact,
 // links into a ground combo when it connects, and lands into a long recovery when it whiffs. Parry beats both.
 // Run: npx tsx test/overhead.test.ts
 import assert from 'node:assert/strict';
-import { createMatch, step, GameEvent, GameState, GUARD_BROKEN_FRAMES, LEAP_HIT_LAND, LEAP_WHIFF_LAND, LEAP_HOP_V } from '../src/shared/sim';
+import { createMatch, step, GameEvent, GameState, GUARD_BROKEN_FRAMES, LEAP_HIT_LAND, LEAP_WHIFF_LAND } from '../src/shared/sim';
+import { duelistNode } from '../src/shared/duelistTree';
+import { LEAP_LAND_MIN, LEAP_RISE_MAX } from '../src/shared/leapArc';
 import { B } from '../src/shared/input';
 
 let passed = 0;
@@ -51,11 +54,55 @@ function untilLanded(s: GameState, bBtn: number, max = 120) {
   return ev;
 }
 
-test('air heavy is the Leaping slash: a fresh hop up on the press', () => {
+/** A full jump (or a short hop) toward a standing B, K pressed `press` frames after the jump input. */
+function leapAt(gap: number, press: number, hop = false) {
+  const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }, { id: 2, name: 'B', arch: 'duelist' }]);
+  run(s, 5);
+  const a = P(s, 1), b = P(s, 2);
+  b.x = a.x + gap;
+  a.facing = 1;
+  b.facing = -1;
+  run(s, 20);
+  let vyBefore = 0, vyAfter = 0, pressY = 0, touchdown = -1;
+  const ev: GameEvent[] = [];
+  for (let f = 0; f < 90; f++) {
+    if (f === press) { vyBefore = a.vy; pressY = a.y; }
+    ev.push(...run(s, 1, { 1: (f < (hop ? 1 : 20) ? B.JUMP : 0) | (f === press ? B.HEAVY : 0) }));
+    if (f === press) vyAfter = a.vy;
+    if (f > press && touchdown < 0 && a.grounded) touchdown = f - press;
+  }
+  return { a, b, ev, vyBefore, vyAfter, pressY, touchdown };
+}
+const leapNode = duelistNode('airHeavy')!;
+
+test('air heavy is the Leaping slash: no re-hop, it carries on from the air motion', () => {
   const { a } = jumpIn(400, B.HEAVY, 0);
   assert.equal(a.mode, 'attack');
   assert.equal(a.move, 'airHeavy');
-  assert.ok(a.vy <= LEAP_HOP_V + 1, `hops up (vy ${a.vy})`);
+  for (const press of [16, 22, 28]) { // rising slowly, at the top, falling: the vertical speed carries straight on
+    const t = leapAt(400, press);
+    assert.ok(Math.abs(t.vyAfter - t.vyBefore) < 1.5, `press f${press}: vy ${t.vyBefore} -> ${t.vyAfter}`);
+  }
+  const fast = leapAt(400, 4); // jump + K together: the fast rise tucks into the arc
+  assert.ok(fast.vyAfter >= LEAP_RISE_MAX, `rise capped (vy ${fast.vyAfter})`);
+});
+
+test('the arc touches down while the cut comes down, wherever it was pressed', () => {
+  const land = leapNode.f[0] + leapNode.f[1]; // aims LEAP_LAND_EARLY before this; capped gravity from high up runs on
+  const earliest = leapNode.f[0] + LEAP_LAND_MIN;
+  for (const [press, hop] of [[4, false], [12, false], [22, false], [32, false], [4, true], [12, true]] as const) {
+    const t = leapAt(400, press, hop);
+    assert.ok(t.touchdown >= earliest - 1 && t.touchdown <= land + 1, `press f${press}${hop ? ' hop' : ''}: touchdown ${t.touchdown}f, want ${earliest}-${land}`);
+  }
+});
+
+test('a standing target in reach is hit from any point of a jump (no swinging over their head)', () => {
+  for (const gap of [70, 110, 150]) {
+    for (let press = 4; press <= 36; press += 4) {
+      const t = leapAt(gap, press);
+      assert.ok(t.ev.some((e) => e.k === 'hit' && e.a === t.a.id), `gap ${gap}, press f${press}: whiffed`);
+    }
+  }
 });
 
 test('Leaping slash into a held guard breaks it: guardbreak event, stagger, no guard for the break', () => {

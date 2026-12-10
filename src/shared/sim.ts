@@ -15,6 +15,8 @@ import { burstOuts, trackStun } from './burst';
 import { emptyStats } from './matchStats';
 import type { MatchStats } from './matchStats';
 import { canFeint, FEINT_RECOVERY, FEINTS_PER_LIFE } from './feint';
+import { floorBelow, LEAP_LAND_EARLY, LEAP_LAND_MIN, LEAP_MAX_FALL, leapArc, leapCarry, leapTarget } from './leapArc';
+import { BLOCK_RECOIL_FRAMES, BLOCK_RECOIL_PX, BLOCK_REVERSAL, blockedActionFrame, blockLagFor } from './blockEdge';
 import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_GAP, PARRY_CHAIN_WINDOW } from './parryChain';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
@@ -128,8 +130,12 @@ export interface Player {
   guardPipTimer: number;
   /** Frames left with a broken guard: L does nothing (no guard, no parry). */
   guardBroken: number;
-  /** Frames this swing already paid for being blocked (BLOCK_LAG, once per swing). */
+  /** Frames this swing was stretched for being blocked (blockEdge.ts; grows only, so every blocker gets the edge). */
   blockLag: number;
+  /** Frames left to swing straight out of a held guard after block-stun (blockEdge.ts BLOCK_REVERSAL). */
+  blockRev: number;
+  /** Gravity of the current Leaping slash arc, px/frame^2 (leapArc.ts; 0 = not leaping). */
+  leapG: number;
   /** Combo assist: the player you last hit, were blocked by or parried (-1 = none), and frames since that contact. */
   focus: number;
   focusAge: number;
@@ -214,7 +220,8 @@ const STREAK_DASH_CD_MUL = 0.85;
 export const streakTier = (p: Player) => (p.streak >= STREAK_T2 ? 2 : p.streak >= STREAK_T1 ? 1 : 0);
 const dashCdOf = (p: Player) => Math.round((DASH_COOLDOWN + modsOf(p).dashCdAdd) * (streakTier(p) >= 1 ? STREAK_DASH_CD_MUL : 1));
 const RUN_SPEED = 6; // 360 px/s (Ethan, 2026-12-08: was 420, 15% slower)
-const DASH_HEAVY_RUNUP = 0.5; // Run-up Uppercut windup speed, share of run speed (matches the Duelist preview)
+const DASH_HEAVY_RUNUP = 0.5; // dash attack windup speed floor (Run-up Uppercut, Ghost Step), share of run speed (matches the Duelist preview)
+const DASH_ATTACK_MIN = 3; // frames into a dash before J/K can turn it into a dash attack (ground) or an air attack (air)
 const RUN_ACCEL = 0.25; // fraction of the gap to top speed closed per frame (~0.13 s to full run)
 // Duelist attacking on the move (Ethan, 2026-12-07): lights move with you, heavies commit.
 const LIGHT_MOVE = 0.7; // grounded lights keep up to 70% of run speed, either way, and A/D steers them
@@ -267,23 +274,20 @@ const SHIELDBREAK_STUN = 150;
 export const GUARD_PIPS = 3;
 export const GUARD_BROKEN_FRAMES = 90; // 1.5 s with no guard and no parry
 const GUARD_PIP_DECAY = 180; // a pip drains 3 s after your last one, then one every 3 s (Ethan)
-// Block cost (Ethan approved 8 Dec, from the Duelist preview): blocking keeps you alive, parrying wins. A blocked hit
-// fills the BLOCKER's own meter (turtle too long and it breaks into a stagger), pushes them back a bit further, and
-// the attacker's swing runs a few frames longer, so the blocker moves first. No stagger or knockback on the attacker.
-export const BLOCK_PIP_LIGHT = 0.25;
-export const BLOCK_PIP_HEAVY = 0.5;
+// Block cost (Ethan approved 8 Dec, halved 10 Dec): blocking keeps you alive, parrying wins. A blocked hit fills the
+// BLOCKER's own meter (turtle too long and it breaks into a stagger) and pushes them back a bit. The block edge
+// (blockEdge.ts) stretches the attacker's swing so the blocker moves first. No stagger or knockback on the attacker.
+export const BLOCK_PIP_LIGHT = 0.125;
+export const BLOCK_PIP_HEAVY = 0.25;
 // All-round guard (Ethan, 8 Dec; replaced directional guard): block and parry work from every side. A block from
 // behind costs this much more meter, so turtling in the middle of a crowd still breaks fast. 1.0 turns it off.
 export const REAR_BLOCK_PIP_MULT = 1.5;
-export const BLOCK_LAG = 5; // frames added to the attacker's recovery and link point, once per swing
-const BLOCK_PUSH = 4; // blocker slide (was 3)
+const BLOCK_PUSH = 2; // blocker slide, px/frame (was 4): the block edge recoils the attacker instead, so the punish reaches
 // Combo assist (Ethan approved 2026-12-07/08, from the Duelist preview): stick to whoever you're comboing in a crowd.
 const COMBO_KB = 0.5; // combo links push half as far and keep a grounded target on the ground (hit-stun still from full kb)
 // Overheads (Ethan, 8 Dec): Duelist air attacks hit over a held guard (a parry still beats them). The air heavy
-// (Leaping slash) hops up and over, BREAKS a guard it meets, and links into a ground combo when it connects;
-// a whiff lands into a long, punishable recovery.
-export const LEAP_HOP_V = -9.33; // 560 px/s hop on the press
-const LEAP_FWD = 5; // at least 300 px/s forward carry
+// (Leaping slash) arcs up and over from wherever it's pressed and drops onto the target (leapArc.ts), BREAKS a
+// guard it meets, and links into a ground combo when it connects; a whiff lands into a long, punishable recovery.
 export const LEAP_HIT_LAND = 4; // landing after a leap that connected (hit or guard break): act from f4
 export const LEAP_WHIFF_LAND = 34; // landing after a whiffed leap
 export const OVERHEAD_BREAK_STUN = 42; // guard-break stagger from a leap (the meter break's StaggerEnd)
@@ -345,7 +349,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0,
       feints: FEINTS_PER_LIFE, feintTimer: 0,
-      guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0,
+      guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0, blockRev: 0, leapG: 0,
       focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, stats: emptyStats(),
     };
   });
@@ -429,6 +433,7 @@ function tickTimers(s: GameState, p: Player) {
   if (p.flash > 0) p.flash--;
   if (p.riposte > 0) p.riposte--;
   if (p.feintTimer > 0) p.feintTimer--;
+  if (p.blockRev > 0) p.blockRev--;
   decayChain(s, p);
   if (p.comboTimer > 0 && --p.comboTimer === 0) p.combo = 0;
   if (p.guardBroken > 0) p.guardBroken--;
@@ -493,12 +498,19 @@ function updatePlayer(s: GameState, p: Player) {
     case 'dash':
       p.timer++;
       // Duelist dash attack: heavy during a ground dash (Run-up Uppercut, or Ghost Step if equipped).
-      if (p.arch === 'duelist' && p.grounded && p.dashY === 0 && p.timer >= 3 && p.buffer & B.HEAVY) {
+      if (p.arch === 'duelist' && p.grounded && p.dashY === 0 && p.timer >= DASH_ATTACK_MIN && p.buffer & B.HEAVY) {
         consume(p, B.HEAVY);
         p.facing = (p.dashX >= 0 ? 1 : -1);
         p.dashCd = dashCdOf(p);
         p.chain = 0;
         startMove(s, p, slotMove(p, p.variants.dashAttack === 'ghostStep' ? 'ghostStep' : 'dashThrust'));
+        break;
+      }
+      // Duelist air dash: J/K cuts it short into the air attack (Air slash, Leaping slash) with the dash's exit speed,
+      // instead of the press waiting out the whole dash. A buffered special keeps the dash (it isn't held, see inputHold).
+      if (p.arch === 'duelist' && !p.grounded && p.timer >= DASH_ATTACK_MIN && p.buffer & (B.LIGHT | B.HEAVY) && !(p.buffer & B.SPECIAL)) {
+        endDash(p);
+        tryAttack(s, p, true);
         break;
       }
       if (p.timer >= DODGE_IFRAMES[0] && p.timer <= DODGE_IFRAMES[1] + modsOf(p).dodgeIframeAdd && !p.respawnInvuln) p.invuln = Math.max(p.invuln, 1);
@@ -509,13 +521,7 @@ function updatePlayer(s: GameState, p: Player) {
         p.vy = p.dashY * DASH_SPEED_AIR * modsOf(p).dashSpeedMul;
       }
       integrate(s, p, false);
-      if (p.timer >= DASH_FRAMES) {
-        p.vx *= 0.5;
-        p.vy *= 0.4;
-        p.mode = p.grounded ? 'idle' : 'air';
-        p.timer = 0;
-        p.dashCd = dashCdOf(p);
-      }
+      if (p.timer >= DASH_FRAMES) endDash(p);
       break;
     case 'attack':
       updateAttack(s, p);
@@ -537,6 +543,8 @@ function updatePlayer(s: GameState, p: Player) {
         endGuard(s, p);
         break;
       }
+      // Block reversal: just out of block-stun, an attack comes straight out of the held guard (no guard drop).
+      if (p.blockRev > 0 && tryAttack(s, p, false)) break;
       p.timer++; // frames held: the client shows the guard bubble once it's clearly a hold
       turnGuard(p);
       p.shieldHp -= SHIELD_DRAIN;
@@ -571,6 +579,7 @@ function updatePlayer(s: GameState, p: Player) {
         // Still holding L after a blocked hit: stay in guard (a hold means a hold). The parry window
         // doesn't reopen: that needs a fresh press, and shieldContact stops a release from becoming a tap.
         const keepGuard = p.mode === 'shieldstun' && p.grounded && held(p, B.SHIELD) && p.guardBroken === 0 && p.shieldHp > 0;
+        if (p.mode === 'shieldstun') p.blockRev = BLOCK_REVERSAL + 1; // tickTimers takes one before the first check
         p.mode = keepGuard ? 'shield' : p.grounded ? 'idle' : 'air';
         if (keepGuard) p.timer = 30; // already a clear hold: the client shows the guard bubble straight away
         p.move = null;
@@ -629,6 +638,7 @@ function actionable(s: GameState, p: Player) {
   if (p.grounded && p.buffer & B.SHIELD && held(p, B.SHIELD)) {
     consume(p, B.SHIELD);
     setMode(p, 'shield', 0);
+    p.blockRev = 0; // a fresh guard: the reversal is only for the guard that just blocked
     p.vx *= 0.5;
     integrate(s, p);
     return;
@@ -705,6 +715,15 @@ function doubleJump(s: GameState, p: Player) {
     p.vx = d * AIR_SPEED * modsOf(p).airSpeedMul;
     p.facing = d as 1 | -1;
   }
+}
+
+/** A dash ends (run out, or cut short by an air attack): most of its speed bleeds off and the cooldown starts. */
+function endDash(p: Player) {
+  p.vx *= 0.5;
+  p.vy *= 0.4;
+  p.mode = p.grounded ? 'idle' : 'air';
+  p.timer = 0;
+  p.dashCd = dashCdOf(p);
 }
 
 function startDash(s: GameState, p: Player) {
@@ -834,11 +853,30 @@ function startMove(s: GameState, p: Player, mv: Move) {
   if (mv.name === 'upSpecial') p.usedUpSpecial = true;
   if (mv.name === 'sideSpecial' && !p.grounded) p.usedSideSpecial = true;
   if (isAirSlash(p, mv)) p.airWhiff = true; // until it connects (resolveHits)
-  if (isLeap(p, mv)) { // Leaping slash: a fresh hop up and over, carried forward (the leap is the tell)
-    p.vy = Math.min(p.vy, LEAP_HOP_V);
-    p.vx = p.facing * Math.max(p.vx * p.facing, LEAP_FWD);
-    p.grounded = false;
-  }
+  p.leapG = 0;
+  p.blockRev = 0; // the reversal is spent once you swing
+  if (isLeap(p, mv)) startLeap(s, p);
+}
+
+/**
+ * Leaping slash: carried forward onto the fighter in front (your focus first), the current motion bends into one
+ * arc that lands as the cut finishes (leapArc.ts). No floor under it (over a pit): plain air physics, no aim.
+ */
+function startLeap(s: GameState, p: Player) {
+  p.fastFall = false;
+  p.grounded = false;
+  const platforms = stageOf(s).platforms;
+  const under = floorBelow(platforms, p.x, p.y);
+  const frames = p.mvStartup + p.mvActive - LEAP_LAND_EARLY;
+  const fwd = p.vx * p.facing;
+  const foe = under === undefined ? null : leapTarget(p, liveFocus(s, p), s.players, under);
+  const air = AIR_SPEED * modsOf(p).airSpeedMul;
+  p.vx = p.facing * leapCarry(foe ? (foe.x - p.x) * p.facing : undefined, frames, fwd, Math.max(air, fwd));
+  const floor = floorBelow(platforms, p.x + p.vx * frames, p.y) ?? under;
+  if (floor === undefined) return;
+  const arc = leapArc(floor - p.y, p.vy, frames, p.mvStartup + LEAP_LAND_MIN);
+  p.vy = arc.vy;
+  p.leapG = arc.g;
 }
 
 /** How far (px, signed) a grounded player can move by dx without their feet leaving the platform they stand on. */
@@ -929,7 +967,8 @@ function updateAttack(s: GameState, p: Player) {
   // Cancels: on hit, a higher-tier attack can interrupt the rest of this move.
   // Duelist combo-tree moves only cancel into specials this way; their strings use the routes above.
   const window = (p.arch === 'duelist' ? DUELIST_CANCEL_WINDOW : CANCEL_WINDOW) + modsOf(p).cancelWindowAdd;
-  if (p.moveHit && f > p.mvStartup + p.blockLag && f <= p.mvStartup + p.mvActive + window + p.blockLag) {
+  const cancelFrom = p.blockLag ? blockedActionFrame(p) : p.mvStartup; // on block, not before the blocker's edge
+  if (p.moveHit && f > cancelFrom && f <= (p.blockLag ? cancelFrom : p.mvStartup + p.mvActive) + window) {
     const next: Tier | 0 = p.buffer & B.SPECIAL ? 3 : p.buffer & B.HEAVY ? 2 : p.buffer & B.LIGHT ? 1 : 0;
     const inString = !!node && (!!node.routes || !!node.ends);
     const allowed = inString ? next === 3 : next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3);
@@ -950,7 +989,8 @@ function updateAttack(s: GameState, p: Player) {
   if ((base === 'finisher' || base === 'dashThrust') && f === p.mvStartup) p.vx = p.facing * (base === 'finisher' ? 7 : 12);
   if (base === 'finisherRecoil' && f === 1) p.vx = -p.facing * 8;
   if (base === 'riposte' && f === 5) p.vx = p.facing * 8; // the lunge in (rig root motion f5-f11)
-  if (base === 'ghostStep' && f > p.mvStartup && f <= p.mvStartup + p.mvActive) p.vx = p.facing * 13; // passes through them
+  const ghostLive = base === 'ghostStep' && f > p.mvStartup && f <= p.mvStartup + p.mvActive;
+  if (ghostLive) p.vx = p.facing * 13; // passes through them
   // Duelist string moves that travel: Passing moon-cut slides through, Sky-piercer and Rending leap hop.
   if (p.arch === 'duelist' && p.grounded) {
     if (base === 'hlh' && f === p.mvStartup) p.vx = p.facing * 11;
@@ -969,7 +1009,7 @@ function updateAttack(s: GameState, p: Player) {
     const d = dirX(p);
     const air = AIR_SPEED * modsOf(p).airSpeedMul;
     if (d) p.vx = Math.max(-air, Math.min(air, p.vx + d * AIR_ACCEL * 0.6));
-  } else if (p.grounded && base !== 'sideSpecial' && !(base === 'ghostStep' && f <= p.mvStartup + p.mvActive)) {
+  } else if (p.grounded && base !== 'sideSpecial' && !ghostLive) {
     const d = dirX(p);
     if (p.arch === 'duelist' && isDuelistLight(mv.name) && !mv.aerial) {
       // light on the move: A/D drives the body up to 70% of run speed, no plant
@@ -979,9 +1019,11 @@ function updateAttack(s: GameState, p: Player) {
       if (Math.abs(room) < Math.abs(p.vx)) p.vx = room; // a swing never carries you off a ledge
     } else if (p.lunge > 0 && f < p.mvStartup) {
       p.vx *= HEAVY_GLIDE; // carried heavy: glide through the windup instead of a dead stop
-    } else if (base === 'dashThrust' && f < p.mvStartup) {
-      // Run-up Uppercut: the dash bleeds off as usual, but the two strides of the windup never drop below
-      // half-run (no dead stop), then the cut surges at the strike. Never off a ledge.
+    } else if ((base === 'dashThrust' && f < p.mvStartup) || (base === 'ghostStep' && f <= p.mvStartup)) {
+      // Dash attack windup (Run-up Uppercut strides, Ghost Step glide): the dash bleeds off as usual but never
+      // drops below half-run (no dead stop), then the cut surges at the strike. Never off a ledge. At full dash
+      // speed through the windup, Ghost Step slid past anyone in close range before the cut came out.
+      // Ghost Step's surge starts the frame after its strike frame, so that frame stays in the windup (no dip).
       p.vx = p.facing * Math.max(p.vx * p.facing * 0.8, RUN_SPEED * DASH_HEAVY_RUNUP);
       const room = ledgeRoom(s, p, p.vx);
       if (Math.abs(room) < Math.abs(p.vx)) p.vx = room;
@@ -1003,7 +1045,8 @@ function updateAttack(s: GameState, p: Player) {
 
   const duelAir = p.arch === 'duelist' && mv.aerial;
   const wasGrounded = p.grounded;
-  integrate(s, p, true, MAX_FALL, base === 'upSpecial' && f < mv.startup + mv.active ? 0.5 : 1);
+  if (p.leapG > 0) integrate(s, p, true, LEAP_MAX_FALL, p.leapG / GRAVITY);
+  else integrate(s, p, true, MAX_FALL, base === 'upSpecial' && f < mv.startup + mv.active ? 0.5 : 1);
   if (!wasGrounded && p.grounded && mv.aerial && f > 1 && !(duelAir && f < p.mvStartup + p.mvActive)) {
     landFromAttack(p, mv);
     return;
@@ -1280,11 +1323,9 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
       if (att.arch === 'duelist') att.moveHit = true; // Duelist can cancel on block
     }
     vic.hitstop = 3;
-    if (att) setFocus(att, vic);
-    if (att && att.mode === 'attack' && !att.blockLag) {
-      // blocked: the rest of this swing (recovery and its link point) runs BLOCK_LAG frames longer
-      att.blockLag = BLOCK_LAG;
-      att.mvTotal += BLOCK_LAG;
+    if (att) {
+      setFocus(att, vic);
+      setFocus(vic, att); // the blocker's punish turns to whoever they blocked
     }
     if (vic.shieldHp <= 0) shieldBreak(s, vic);
     else {
@@ -1298,6 +1339,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     if (vic.mode !== 'shieldbreak' && by && addGuardPip(s, vic, by, blockPips(vic, att, mv, fromX))) {
       setMode(vic, 'shieldbreak', OVERHEAD_BREAK_STUN);
     }
+    if (att && att.mode === 'attack' && vic.mode === 'shieldstun') blockEdge(s, att, vic, dir);
     return 'block';
   }
 
@@ -1434,7 +1476,30 @@ function addGuardPip(s: GameState, p: Player, by: Player, n = 1) {
   return true;
 }
 
-/** Meter a block costs: half a pip for a heavy, a quarter for a light (or a projectile), more from behind. */
+/**
+ * A held block hands the blocker the next move: the attacker's swing is stretched and they recoil a little. This
+ * hit just reset the blocker's stun, so anyone else this guard blocked this frame is stretched to match it too.
+ */
+function blockEdge(s: GameState, att: Player, vic: Player, dir: number) {
+  stretchBlocked(att, vic.timer);
+  for (const e of s.events) {
+    if (e.k !== 'block' || e.v !== vic.id || e.a === att.id) continue;
+    const other = s.players.find((q) => q.id === e.a);
+    if (other && other.mode === 'attack') stretchBlocked(other, vic.timer);
+  }
+  att.stickPx = -dir * BLOCK_RECOIL_PX;
+  att.stickStep = BLOCK_RECOIL_PX / BLOCK_RECOIL_FRAMES;
+}
+
+/** Stretch a blocked swing so its owner acts BLOCK_EDGE frames after `stun` runs out; it only ever grows. */
+function stretchBlocked(att: Player, stun: number) {
+  const lag = blockLagFor(att, stun);
+  if (lag <= att.blockLag) return;
+  att.mvTotal += lag - att.blockLag;
+  att.blockLag = lag;
+}
+
+/** Meter a block costs: BLOCK_PIP_HEAVY for a heavy, BLOCK_PIP_LIGHT for a light (or a projectile), more from behind. */
 function blockPips(vic: Player, att: Player | null, mv: Move, fromX: number) {
   const base = blockedHeavy(att, mv) ? BLOCK_PIP_HEAVY : BLOCK_PIP_LIGHT;
   return fromBehind(vic, fromX) ? base * REAR_BLOCK_PIP_MULT : base;

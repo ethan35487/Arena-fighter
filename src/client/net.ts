@@ -21,6 +21,16 @@ export class Net {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
   }
 
+  /** Leaves on purpose: onClose is not called, because that path reports a lost connection. */
+  leave() {
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) {
+      ws.onclose = null;
+      ws.close();
+    }
+  }
+
   get open() {
     return !!this.ws && this.ws.readyState === WebSocket.OPEN;
   }
