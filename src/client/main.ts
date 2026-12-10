@@ -24,6 +24,7 @@ import {
 } from '../shared/progression';
 import { CosmeticSlot, DEFAULT_LOADOUT, SLOTS, TRIMS, cosmeticsFor, lockedCosmeticsRemoved } from '../shared/cosmetics';
 import { HeroView } from './menuHero';
+import { applyUiScale, getUiScale, setUiScale } from './uiScale';
 import { getVolume, isMuted, setMuted, setVolume, unlockAudio } from './audio';
 
 const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string }> = {
@@ -34,6 +35,8 @@ const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string }> = 
 };
 
 
+/** From this many players the HUD cards shrink so the row of them still fits one line on a laptop. */
+const HUD_COMPACT_PLAYERS = 6;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const menuHero = new HeroView($('menu-fighter') as unknown as SVGSVGElement, $('hero-frame'));
 const lobbyHero = new HeroView($('lobby-fighter') as unknown as SVGSVGElement, $('lobby-hero-frame'));
@@ -469,6 +472,7 @@ function updateHud(s: GameState) {
   if (s.frame === hudFrame) return;
   hudFrame = s.frame;
   if (s.frame % 3 === 0 || s.phase === 'ended') {
+    $('hud').classList.toggle('many', s.players.length >= HUD_COMPACT_PLAYERS);
     $('hud').innerHTML = s.players
       .map((p) => {
         const trim = TRIM_CSS[p.trim % 8];
@@ -480,7 +484,7 @@ function updateHud(s: GameState) {
           <div class="nm" style="color:${trim}">${s.leader === p.id ? '♛ ' : ''}${esc(p.name)}</div>
           <div class="ar">${ARCH_INFO[p.arch].name}</div>
           <div class="dmg" style="color:${col}">${p.eliminated ? '—' : Math.floor(p.damage) + '%'}</div>
-          <div class="meta"><span>${pips}</span><span>${p.kills} KO</span><span>${status}</span></div>
+          <div class="meta"><span>${pips}</span><span>${p.kills} KO</span><span class="st">${status}</span></div>
         </div>`;
       })
       .join('');
@@ -612,6 +616,9 @@ $<HTMLInputElement>('volume').value = String(Math.round(getVolume() * 100));
 $<HTMLInputElement>('mute').checked = isMuted();
 $<HTMLInputElement>('volume').addEventListener('input', (e) => setVolume(Number((e.target as HTMLInputElement).value) / 100));
 $<HTMLInputElement>('mute').addEventListener('change', (e) => setMuted((e.target as HTMLInputElement).checked));
+applyUiScale();
+$<HTMLSelectElement>('ui-scale').value = String(getUiScale());
+$<HTMLSelectElement>('ui-scale').addEventListener('change', (e) => setUiScale(Number((e.target as HTMLSelectElement).value)));
 window.addEventListener('pointerdown', unlockAudio);
 window.addEventListener('keydown', unlockAudio);
 setShowStats(showStats);

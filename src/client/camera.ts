@@ -2,7 +2,8 @@
 // Focus rules (Ethan, 8 Dec: "more focused on your character", but zoom must not pump in a scrum):
 // 1. Your fighter is the anchor. The view leans part of the way towards the action (fighters inside THREAT_R and
 //    your focus target), never so far that you leave the frame.
-// 2. Zoom is ZOOM_STEPS fixed steps between the readability limits (fighters 80-130 screen px tall). It steps out
+// 2. Zoom is ZOOM_STEPS fixed steps between the readability limits (fighters 120-170 screen px tall; a crowd of
+//    CROWD_PLAYERS or more widens the floor a little). It steps out
 //    only once the wider step has been needed for STEP_OUT_S, and in only after STEP_IN_S with slack, so fighters
 //    swirling around you don't move it. It holds while you're in hit-stun. Each step glides on a damped ease.
 // 3. Position follows through a deadzone (small sways and normal jumps don't move it), then eases. A hard clamp
@@ -40,12 +41,17 @@ export interface CamFighter {
 
 /** Drawn height of a fighter at zoom 1 in world px (rig head to soles, a bit over the 70 px hurtbox). */
 export const FIGHTER_WORLD_PX = 77;
-export const MIN_FIGHTER_PX = 80;
-export const MAX_FIGHTER_PX = 130;
-/** Space kept around the framed fighters, in world px (more above for name tags and guard pips). */
-export const PAD_X = 220;
-export const PAD_TOP = 180;
-export const PAD_BOTTOM = 170; // the HUD cards cover the bottom of the screen
+export const MIN_FIGHTER_PX = 120;
+export const MAX_FIGHTER_PX = 170;
+/** From this many players in the match the zoom floor drops to CROWD_FLOOR of MIN_FIGHTER_PX, so a scrum stays in
+ *  view. Counts everyone not yet out (not who is alive this second), so the zoom doesn't pump as fighters die. */
+export const CROWD_PLAYERS = 6;
+export const CROWD_FLOOR = 0.85;
+/** Space kept around the framed fighters, in world px (more above for name tags and guard pips). The view is
+ *  tighter than it was, so these are smaller than when fighters were 80-130 px. */
+export const PAD_X = 150;
+export const PAD_TOP = 110;
+export const PAD_BOTTOM = 110; // the HUD cards cover the bottom of the screen
 /** Fighters this close to you (px) are threats: they are framed and the view leans towards them. */
 export const THREAT_R = 450;
 /** Your focus target is framed up to this far away (px). */
@@ -68,13 +74,15 @@ export const STEP_IN_SLACK = 0.08;
 /** Ease times (s) for the damped zoom glide and the pan. */
 export const ZOOM_EASE_S = 0.22;
 export const PAN_EASE_S = 0.12;
+/** Vertical follow is slower, so a jump never snaps the view up and down. */
+export const PAN_EASE_Y_S = 0.3;
 /** Deadzone (world px): the camera only moves once its target leaves this box. Airborne is taller so jumps don't bob it. */
 export const DEADZONE_X = 50;
 export const DEADZONE_Y_GROUND = 40;
 export const DEADZONE_Y_AIR = 150;
 /** Margin (world px) that keeps you inside the view whatever the easing is doing. */
-const ME_MARGIN_X = 150;
-const ME_MARGIN_Y = 130;
+const ME_MARGIN_X = 110;
+const ME_MARGIN_Y = 40; // a thin safe band: at the close steps the view is only ~400 world px tall, so a wide one would bob on every jump
 
 /** The world rectangle the camera may show: inside the blast zones, and not too far below the deck. */
 export function camBounds(st: Stage) {
@@ -85,18 +93,18 @@ export function camBounds(st: Stage) {
 /**
  * Zoom limits for this screen. screenScale = CSS px per world px at zoom 1 (canvas display width / 1600).
  * The readability floor wins over the stage's widest view: on a small laptop screen the big stage won't fit
- * whole, and far fighters get arrows instead of shrinking below MIN_FIGHTER_PX.
+ * whole, and far fighters get arrows instead of shrinking below MIN_FIGHTER_PX (or the crowd floor).
  */
-export function zoomLimits(st: Stage, screenScale: number) {
+export function zoomLimits(st: Stage, screenScale: number, crowd = false) {
   const px = FIGHTER_WORLD_PX * Math.max(0.1, screenScale);
-  const min = Math.max(st.camera.minZoom, MIN_FIGHTER_PX / px);
+  const min = Math.max(st.camera.minZoom, (MIN_FIGHTER_PX * (crowd ? CROWD_FLOOR : 1)) / px);
   const max = Math.max(min, Math.min(st.camera.maxZoom, MAX_FIGHTER_PX / px));
   return { min, max };
 }
 
 /** The fixed zoom steps, widest first, evenly spaced in log zoom between the limits. */
-export function zoomSteps(st: Stage, screenScale: number) {
-  const { min, max } = zoomLimits(st, screenScale);
+export function zoomSteps(st: Stage, screenScale: number, crowd = false) {
+  const { min, max } = zoomLimits(st, screenScale, crowd);
   return Array.from({ length: ZOOM_STEPS }, (_, i) => min * Math.pow(max / min, i / (ZOOM_STEPS - 1)));
 }
 
@@ -108,13 +116,13 @@ export function fitStep(steps: number[], need: number) {
 }
 
 /** Where your camera wants to look (before the zoom steps, deadzone and easing). */
-export function cameraWant(fighters: CamFighter[], st: Stage, screenScale = 1): CamWant {
+export function cameraWant(fighters: CamFighter[], st: Stage, screenScale = 1, crowd = false): CamWant {
   const me = fighters.find((f) => f.me);
   if (!me) return frameAll(fighters, st);
   const myMid = me.y - PLAYER_H / 2;
   const framed = fighters.filter((f) => f.me || Math.hypot(f.x - me.x, f.y - me.y) <= (f.focus ? FOCUS_FRAME_R : THREAT_R));
   if (framed.length === 1) {
-    const steps = zoomSteps(st, screenScale);
+    const steps = zoomSteps(st, screenScale, crowd);
     const near = nearest(fighters, me);
     const lean = near ? clampAbs((near.x - me.x) * ALONE_LEAN, LEAN_MAX_X) : 0;
     return { x: me.x + lean, y: myMid, need: steps[Math.floor(steps.length / 2)] };
@@ -206,9 +214,9 @@ export class CameraRig {
     this.cur = null;
   }
 
-  /** `hold` freezes the zoom step (you're in hit-stun). `me` is re-checked against the eased view, so you stay in shot. */
-  update(want: CamWant, dt: number, st: Stage, screenScale: number, me?: CamFighter, hold = false): CamTarget {
-    const steps = zoomSteps(st, screenScale);
+  /** `hold` freezes the zoom step (you're in hit-stun). `crowd` widens the zoom floor (CROWD_PLAYERS or more in the match). `me` is re-checked against the eased view, so you stay in shot. */
+  update(want: CamWant, dt: number, st: Stage, screenScale: number, me?: CamFighter, hold = false, crowd = false): CamTarget {
+    const steps = zoomSteps(st, screenScale, crowd);
     if (!this.cur) {
       this.step = fitStep(steps, want.need);
       this.pendingDir = 0;
@@ -222,7 +230,7 @@ export class CameraRig {
     this.anchor.y = follow(this.anchor.y, want.y, dzY);
     const c = this.cur;
     const [x, vx] = smoothDamp(c.x, this.anchor.x, this.vel.x, PAN_EASE_S, dt);
-    const [y, vy] = smoothDamp(c.y, this.anchor.y, this.vel.y, PAN_EASE_S, dt);
+    const [y, vy] = smoothDamp(c.y, this.anchor.y, this.vel.y, PAN_EASE_Y_S, dt);
     const [lz, vz] = smoothDamp(Math.log(c.zoom), Math.log(steps[this.step]), this.vel.z, ZOOM_EASE_S, dt);
     this.vel = { x: vx, y: vy, z: vz };
     return (this.cur = clampToStage(keepInShot({ x, y, zoom: Math.exp(lz) }, me), st));

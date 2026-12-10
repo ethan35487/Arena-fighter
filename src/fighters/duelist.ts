@@ -20,8 +20,11 @@ const body = (d: string, fill = '{chassis}') =>
   `<path d="${d}" fill="${fill}" stroke="{chassisLo}" stroke-width="1.2" stroke-linejoin="round"/>`;
 const line = (d: string, color = '{chassisLo}', w = 1.2) =>
   `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+/** Neon seams and blade lines are drawn this much heavier than the first pass so the trim reads on a small screen
+ *  (visibility pass, 10 Dec). Shapes and bone positions are untouched, so hitboxes and frame data don't move. */
+const SEAM_BOLD = 1.5;
 const seam = (d: string, w = 2) =>
-  `<path d="${d}" fill="none" stroke="{trim}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  `<path d="${d}" fill="none" stroke="{trim}" stroke-width="${w * SEAM_BOLD}" stroke-linecap="round" stroke-linejoin="round"/>`;
 
 // ------------------------------------------------------------------ parts (local space, pivot at 0,0)
 const parts: RigDef['parts'] = {
@@ -91,7 +94,7 @@ const parts: RigDef['parts'] = {
       body('M -7 -2 L 5 -2 Q 13 0 17 3.5 L 18 6 L -8 6 Z') +
       line('M 4 1 L 9 5') +
       `<rect x="-8.5" y="5.5" width="27" height="3" rx="1.2" fill="{chassisLo}"/>`,
-    seam: `<rect x="-8.5" y="6.5" width="27" height="2.2" rx="1.1" fill="{trim}"/>`, // glowing sole
+    seam: `<rect x="-8.5" y="6.2" width="27" height="${2.2 * SEAM_BOLD}" rx="1.6" fill="{trim}"/>`, // glowing sole
   },
   upperArm: {
     box: [-14, -14, 28, 52],
@@ -127,8 +130,8 @@ const parts: RigDef['parts'] = {
     hot: {
       base: `<path d="M 13.5 -2.6 L 92 -3.2 Q 101 -2.4 105.5 1.7 L 13.5 2 Z" fill="{core}"/>`,
       seam:
-        `<path d="M 13.5 -2.6 L 92 -3.2 Q 101 -2.4 105.5 1.7 L 13.5 2 Z" fill="none" stroke="{trim}" stroke-width="2.2" stroke-linejoin="round"/>` +
-        `<path d="M 15 0 L 100 -0.4" stroke="{core}" stroke-width="2" stroke-linecap="round"/>`,
+        `<path d="M 13.5 -2.6 L 92 -3.2 Q 101 -2.4 105.5 1.7 L 13.5 2 Z" fill="none" stroke="{trim}" stroke-width="${2.2 * SEAM_BOLD}" stroke-linejoin="round"/>` +
+        `<path d="M 15 0 L 100 -0.4" stroke="{core}" stroke-width="${2 * SEAM_BOLD}" stroke-linecap="round"/>`,
     },
   },
 };

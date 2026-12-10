@@ -13,6 +13,9 @@ export interface Platform {
 /** Size of the camera's view at zoom 1. The world is bigger than this; the camera (client/camera.ts) moves and zooms. */
 export const VIEW_W = 1600;
 export const VIEW_H = 900;
+/** Closest zoom any stage allows. High on purpose: the per-screen cap in client/camera.ts (fighters at most
+ *  170 screen px tall) is what actually stops the zoom, so small laptop screens can still reach it. */
+const CAMERA_MAX_ZOOM = 4;
 
 export interface Stage {
   id: StageId;
@@ -26,7 +29,7 @@ export interface Stage {
   blastMin: { l: number; r: number; t: number; b: number };
   respawn: { x: number; y: number }[];
   /** Camera zoom limits (1 = 1600x900 of world on screen). minZoom is the widest it ever goes; client/camera.ts
-   *  also keeps fighters 80 to 130 screen px tall, which can tighten both. */
+   *  also keeps fighters 120 to 170 screen px tall, which can tighten both. */
   camera: { minZoom: number; maxZoom: number };
 }
 
@@ -51,7 +54,7 @@ const FOUNDRY: Stage = {
     { x: 1045, y: 470 },
   ],
   // never wider than the old fixed view (the whole stage fits); it zooms in on a close fight
-  camera: { minZoom: 1, maxZoom: 1.6 },
+  camera: { minZoom: 1, maxZoom: CAMERA_MAX_ZOOM },
 };
 
 // The wide Foundry for 5 to 8 players (Ethan, 8 Dec): a 1600 px main deck (+67%) and five soft platforms in three
@@ -80,7 +83,7 @@ const FOUNDRY_XL: Stage = {
     { x: 1840, y: 750 },
   ],
   // at 0.8 the whole 1600 px deck plus 200 px of air fits (on screens big enough to keep fighters 80 px tall)
-  camera: { minZoom: 0.8, maxZoom: 1.6 },
+  camera: { minZoom: 0.8, maxZoom: CAMERA_MAX_ZOOM },
 };
 
 export const STAGES: Record<StageId, Stage> = { foundry: FOUNDRY, foundryXL: FOUNDRY_XL };
