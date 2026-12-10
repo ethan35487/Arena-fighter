@@ -966,12 +966,15 @@ function updateAttack(s: GameState, p: Player) {
 
   // Cancels: on hit, a higher-tier attack can interrupt the rest of this move.
   // Duelist combo-tree moves only cancel into specials this way; their strings use the routes above.
+  // In the air, a Duelist air attack has no same-tier cancel: every direction's air heavy is the Leaping slash (and
+  // every air light the Air slash), so a re-press on hit restarted the same swing, re-armed the leap's arc beside the
+  // target and looped. Touched down early, the ground cancel still applies.
   const window = (p.arch === 'duelist' ? DUELIST_CANCEL_WINDOW : CANCEL_WINDOW) + modsOf(p).cancelWindowAdd;
   const cancelFrom = p.blockLag ? blockedActionFrame(p) : p.mvStartup; // on block, not before the blocker's edge
   if (p.moveHit && f > cancelFrom && f <= (p.blockLag ? cancelFrom : p.mvStartup + p.mvActive) + window) {
     const next: Tier | 0 = p.buffer & B.SPECIAL ? 3 : p.buffer & B.HEAVY ? 2 : p.buffer & B.LIGHT ? 1 : 0;
     const inString = !!node && (!!node.routes || !!node.ends);
-    const allowed = inString ? next === 3 : next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3);
+    const allowed = inString ? next === 3 : next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3 && !(mv.aerial && !p.grounded));
     if (next && allowed && tryAttack(s, p, !p.grounded, true)) {
       updateAttack(s, p);
       return;
