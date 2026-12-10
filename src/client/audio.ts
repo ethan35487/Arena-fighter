@@ -1,4 +1,4 @@
-// Combat sound engine. Blade clashes and swings are real CC0 recordings (public/sfx, credits in CREDITS.md),
+// Combat sound engine. Blade clashes, heavy steel and swings are real CC0 recordings (public/sfx, credits in CREDITS.md),
 // pitched per cue and layered with synthesised weight: a low thump and an inharmonic metal ring tail.
 // Hits, footwork and the rest stay synthesised, and every sampled cue falls back to synthesis until its files load.
 // Hard-light flavour is a faint top layer at most.
@@ -15,8 +15,10 @@ const PITCH_SPREAD = 0.06;
 /** Random loudness spread per play (fraction below full) so repeats don't sound robotic. */
 const GAIN_SPREAD = 0.15;
 const NOISE_SECONDS = 1;
+/** Loudness of the heavy clash set relative to the light one: the recordings are quieter, so they get a boost. */
+const HEAVY_BOOST = 1.5;
 /** Recorded clips live in public/sfx as <name>1.ogg .. <name><count>.ogg. */
-const SAMPLE_SETS: Record<string, number> = { clash: 10, swing: 10 };
+const SAMPLE_SETS: Record<string, number> = { clash: 10, swing: 10, heavy: 8 };
 const SAMPLE_BASE = '/sfx/';
 
 type Osc = OscillatorType;
@@ -206,8 +208,9 @@ function sample(v: Voice, name: string, rate: number, gain: number, lowpass = 90
   return true;
 }
 
-/** Steel-on-steel contact: a recorded clash (rate < 1 = bigger blades), or the synthesised click and scrape. */
-function steelStrike(v: Voice, gain: number, rate = 1, delay = 0) {
+/** Steel-on-steel contact: a recorded clash (heavy = the mace/sword set; rate < 1 = bigger blades), or the synthesised click and scrape. */
+function steelStrike(v: Voice, gain: number, rate = 1, delay = 0, heavy = false) {
+  if (heavy && sample(v, 'heavy', rate, 0.9 * gain * HEAVY_BOOST, 9000, delay)) return;
   if (sample(v, 'clash', rate, 0.9 * gain, 9000, delay)) return;
   noise(v, 'highpass', 5000, 4000, 0.012, 0.8 * gain);
   noise(v, 'bandpass', 2500, 7500, 0.07, 0.55 * gain, 0, 3);
@@ -238,18 +241,18 @@ const RECIPES: Record<CueId, (v: Voice) => void> = {
   riposteHit: (v) => {
     cut(v, 1.2, 100, 0.26);
     noise(v, 'lowpass', 1800, 250, 0.2, 0.6);
-    steelStrike(v, 0.8, 0.9);
+    steelStrike(v, 0.8, 0.9, 0, true);
     ring(v, 1500, 0.3, 0.2);
   },
   // Block: blade on a guard, damped, short so it reads as "absorbed".
   block: (v) => {
-    steelStrike(v, 0.7, 0.62);
+    steelStrike(v, 0.7, 0.85, 0, true);
     ring(v, 640, 0.14, 0.3);
     tone(v, 'sine', 140, 70, 0.09, 0.6);
   },
   // Clash: two blades meeting mid-swing, brighter and longer than a block.
   clash: (v) => {
-    steelStrike(v, 1, 0.8);
+    steelStrike(v, 1, 0.95, 0, true);
     ring(v, 1250, 0.5, 0.4);
     ring(v, 1810, 0.35, 0.18, 0.004);
     tone(v, 'sine', 160, 80, 0.07, 0.4);
@@ -262,8 +265,8 @@ const RECIPES: Record<CueId, (v: Voice) => void> = {
   },
   // Perfect parry: the same steel, bigger and longer, with a faint hard-light shimmer above.
   perfectParry: (v) => {
-    steelStrike(v, 1.1, 1.05);
-    steelStrike(v, 0.8, 0.72, 0.012);
+    steelStrike(v, 1.1, 1, 0, true);
+    steelStrike(v, 0.8, 0.72, 0.012, true);
     ring(v, 1720, 1.2, 0.5);
     ring(v, 2290, 0.9, 0.25, 0.006);
     tone(v, 'sine', 100, 45, 0.2, 0.8);
@@ -271,8 +274,8 @@ const RECIPES: Record<CueId, (v: Voice) => void> = {
   },
   // Guard break: a big clang, then the shield shattering.
   guardBreak: (v) => {
-    steelStrike(v, 1.2, 0.6);
-    steelStrike(v, 0.8, 0.8, 0.015);
+    steelStrike(v, 1.2, 0.8, 0, true);
+    steelStrike(v, 0.8, 0.65, 0.015, true);
     ring(v, 880, 0.9, 0.5);
     ring(v, 1470, 0.6, 0.25, 0.01);
     for (let i = 0; i < 3; i++) noise(v, 'bandpass', 6500 - i * 800, 3500, 0.06, 0.3, 0.06 + i * 0.07, 4);
@@ -286,7 +289,7 @@ const RECIPES: Record<CueId, (v: Voice) => void> = {
   // KO: heavy cut, a deep boom and a low steel toll.
   ko: (v) => {
     cut(v, 1.3, 90, 0.4);
-    steelStrike(v, 0.7, 0.55);
+    steelStrike(v, 0.7, 0.7, 0, true);
     tone(v, 'sine', 130, 30, 0.6, 1);
     noise(v, 'lowpass', 2600, 200, 0.5, 0.55);
     ring(v, 480, 0.8, 0.28, 0.02);
