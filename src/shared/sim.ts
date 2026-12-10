@@ -257,9 +257,9 @@ const PARRY_GRACE = 4; // the window runs this much longer: a tap pressed a touc
 const PARRY_STUN = 36;
 // Parry depth (Ethan, 2026-12-07), mirrored from the Duelist preview. Starting numbers, tune by feel.
 export const PERFECT_PARRY = 5; // frames after the press (0-5, so 6 frames; was 4) that count as a perfect parry
-const LATE_PARRY_STUN = 16;
-const PARRY_IFRAMES = 4; // a parry's i-frames (they hold through its hit-stop freeze)
-const PARRY_STOP = 8; // hit-stop on both sides of a perfect parry (a late parry holds half) // a late parry only deflects: short stagger, the parrier keeps guarding
+const LATE_PARRY_STUN = 16; // a late parry only deflects: short stagger, the parrier keeps guarding
+const PARRY_IFRAMES = 4; // frames of i-frames after a parry (they hold through its hit-stop freeze)
+const PARRY_STOP = 8; // frames of hit-stop on both sides of a perfect parry (a late parry holds half)
 const LATE_PARRY_PUSH = 4;
 const RIPOSTE_WINDOW = 20; // after a perfect parry, a light press within this many frames is the riposte
 const MASH_WINDOW = 60; // a parry that whiffs within 1 s of the previous parry press...
@@ -612,10 +612,11 @@ function parryWindow(p: Player) {
  * parries in a crowd works and the press isn't left to whiff. Not for respawn, burst or dash invulnerability.
  */
 function queuedParry(s: GameState, p: Player) {
-  if (p.respawnInvuln || p.mode === 'dash' || p.guardBroken > 0) return false;
+  if (p.respawnInvuln || p.guardBroken > 0) return false;
   if (s.frame - p.parryChainAt > PARRY_IFRAMES + PARRY_STOP) return false; // these i-frames aren't a parry's (burst, respawn)
   if (p.shieldPressFrame <= p.parryChainAt || s.frame - p.shieldPressFrame > parryWindow(p)) return false;
-  return p.mode === 'shield' || p.mode === 'parry' || (p.buffer & B.SHIELD) !== 0;
+  // Idle covers the freeze after a perfect parry; never mid-attack, so a riposte already started isn't cancelled.
+  return p.mode === 'shield' || p.mode === 'parry' || (p.mode === 'idle' && p.grounded && (p.buffer & B.SHIELD) !== 0);
 }
 
 /** Guard or tapped parry ends. A tap that met nothing, within a second of the previous parry press, is mashing: long recovery. */

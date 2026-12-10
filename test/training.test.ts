@@ -405,7 +405,7 @@ test('chain drill: a human-paced player (one tap per blade, held 6 frames) clear
     }
   }
   assert.ok(run.cleared, JSON.stringify(run.prog));
-  assert.ok(Math.max(...gaps) <= 50, `parry gaps ${gaps}`);
+  assert.ok(gaps.length >= 3 && Math.max(...gaps) <= 50, `parry gaps ${gaps}`);
 });
 
 console.log(`\ntraining tests passed (${passed})`);
