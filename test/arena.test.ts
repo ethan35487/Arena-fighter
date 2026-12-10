@@ -191,6 +191,12 @@ test('small sways and a short hop do not move the camera', () => {
   assert.ok(Math.max(...ys) - Math.min(...ys) < 1, 'y still');
 });
 
+test('a full jump (170 px) moves the camera only a little vertically', () => {
+  const r = run((t) => [me(1300, DECK - Math.max(0, Math.sin(t * 3)) * 170, Math.sin(t * 3) <= 0)], 6);
+  const ys = r.filter((f) => f.t > 1).map((f) => f.c.y);
+  assert.ok(Math.max(...ys) - Math.min(...ys) < 20, `bob ${(Math.max(...ys) - Math.min(...ys)).toFixed(1)}`);
+});
+
 test('you stay in shot during a fast launch', () => {
   const r = run((t) => [me(1300 - Math.min(t, 0.5) * 1800, DECK - Math.min(t, 0.5) * 700, false)], 0.7);
   for (const f of r) assert.ok(inView(f.c, me(1300 - Math.min(f.t, 0.5) * 1800, DECK - Math.min(f.t, 0.5) * 700)), `t ${f.t.toFixed(2)}`);

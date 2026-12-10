@@ -74,13 +74,15 @@ export const STEP_IN_SLACK = 0.08;
 /** Ease times (s) for the damped zoom glide and the pan. */
 export const ZOOM_EASE_S = 0.22;
 export const PAN_EASE_S = 0.12;
+/** Vertical follow is slower, so a jump never snaps the view up and down. */
+export const PAN_EASE_Y_S = 0.3;
 /** Deadzone (world px): the camera only moves once its target leaves this box. Airborne is taller so jumps don't bob it. */
 export const DEADZONE_X = 50;
 export const DEADZONE_Y_GROUND = 40;
 export const DEADZONE_Y_AIR = 150;
 /** Margin (world px) that keeps you inside the view whatever the easing is doing. */
 const ME_MARGIN_X = 110;
-const ME_MARGIN_Y = 80; // the view is only ~400 world px tall at the close steps, so a full jump does nudge it
+const ME_MARGIN_Y = 40; // a thin safe band: at the close steps the view is only ~400 world px tall, so a wide one would bob on every jump
 
 /** The world rectangle the camera may show: inside the blast zones, and not too far below the deck. */
 export function camBounds(st: Stage) {
@@ -228,7 +230,7 @@ export class CameraRig {
     this.anchor.y = follow(this.anchor.y, want.y, dzY);
     const c = this.cur;
     const [x, vx] = smoothDamp(c.x, this.anchor.x, this.vel.x, PAN_EASE_S, dt);
-    const [y, vy] = smoothDamp(c.y, this.anchor.y, this.vel.y, PAN_EASE_S, dt);
+    const [y, vy] = smoothDamp(c.y, this.anchor.y, this.vel.y, PAN_EASE_Y_S, dt);
     const [lz, vz] = smoothDamp(Math.log(c.zoom), Math.log(steps[this.step]), this.vel.z, ZOOM_EASE_S, dt);
     this.vel = { x: vx, y: vy, z: vz };
     return (this.cur = clampToStage(keepInShot({ x, y, zoom: Math.exp(lz) }, me), st));
