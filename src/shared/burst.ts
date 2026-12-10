@@ -27,7 +27,7 @@ export function trackStun(p: Player) {
   if (p.mode === 'hitstun') {
     p.stunRun++;
     p.stunFree = 0;
-  } else if (p.stunRun > 0 && ++p.stunFree >= STUN_RESET) {
+  } else if (p.stunRun !== 0 && ++p.stunFree >= STUN_RESET) { // (a follow-up ender can leave it below 0)
     p.stunRun = 0;
     p.stunFree = 0;
   }
