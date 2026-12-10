@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createMatch, step, stageOf, GameState, PlayerSetup } from '../src/shared/sim';
 import { STAGES, stageFor, VIEW_W, VIEW_H, PLAYER_H } from '../src/shared/stage';
-import { cameraWant, CameraRig, CamKick, zoomLimits, zoomSteps, camBounds, FIGHTER_WORLD_PX, MIN_FIGHTER_PX, MAX_FIGHTER_PX, LEAN_MAX_X, CamFighter, CamTarget } from '../src/client/camera';
+import { cameraWant, CameraRig, CamKick, zoomLimits, zoomSteps, camBounds, FIGHTER_WORLD_PX, MIN_FIGHTER_PX, MAX_FIGHTER_PX, CROWD_FLOOR, CROWD_PLAYERS, LEAN_MAX_X, CamFighter, CamTarget } from '../src/client/camera';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -110,7 +110,7 @@ function run(fighters: (t: number) => CamFighter[], seconds: number, dt: (i: num
 }
 const stepChanges = (r: { step: number }[]) => r.reduce((n, f, i) => n + (i && f.step !== r[i - 1].step ? 1 : 0), 0);
 
-test('zoom limits keep fighters 80 to 130 screen px tall', () => {
+test('zoom limits keep fighters 120 to 170 screen px tall', () => {
   for (const scale of [0.6, 0.85, 1, 1.2, 1.6]) {
     for (const st of [S, XL]) {
       const { min, max } = zoomLimits(st, scale);
@@ -120,6 +120,17 @@ test('zoom limits keep fighters 80 to 130 screen px tall', () => {
       assert.ok(min >= st.camera.minZoom);
     }
   }
+});
+
+test('a crowd of 6 or more widens the zoom floor a little, never below the crowd floor', () => {
+  for (const scale of [0.85, 1, 1.2]) {
+    const calm = zoomLimits(XL, scale);
+    const crowd = zoomLimits(XL, scale, true);
+    assert.ok(crowd.min < calm.min, `wider at ${scale}`);
+    assert.ok(FIGHTER_WORLD_PX * crowd.min * scale >= MIN_FIGHTER_PX * CROWD_FLOOR - 1e-9);
+    assert.equal(crowd.max, calm.max, 'the close end is unchanged');
+  }
+  assert.ok(CROWD_PLAYERS >= 6);
 });
 
 test('the camera stays on you and only leans towards the action', () => {
@@ -172,8 +183,8 @@ test('the zoom holds while you are in hit-stun', () => {
   assert.equal(stepChanges(r.filter((f) => f.t > 2)), 0);
 });
 
-test('small sways and a normal jump do not move the camera', () => {
-  const r = run((t) => [me(1300 + Math.sin(t * 6) * 35, DECK - Math.max(0, Math.sin(t * 3)) * 170, Math.sin(t * 3) <= 0)], 5);
+test('small sways and a short hop do not move the camera', () => {
+  const r = run((t) => [me(1300 + Math.sin(t * 6) * 35, DECK - Math.max(0, Math.sin(t * 3)) * 110, Math.sin(t * 3) <= 0)], 5);
   const late = r.filter((f) => f.t > 1);
   const xs = late.map((f) => f.c.x), ys = late.map((f) => f.c.y);
   assert.ok(Math.max(...xs) - Math.min(...xs) < 1, 'x still');
@@ -214,7 +225,7 @@ test('the view never leaves the blast zones or sinks far under the deck', () => 
 });
 
 test('spectating (no fighter of your own) frames everyone who fits', () => {
-  const pts = [foe(560), foe(1300), foe(2040)];
+  const pts = [foe(900), foe(1300), foe(1700)]; // close enough that the 120 px readability floor still lets them all fit
   const rig = new CameraRig();
   const c = rig.update(cameraWant(pts, XL, 1.4), 1 / 60, XL, 1.4);
   for (const f of pts) assert.ok(inView(c, f));

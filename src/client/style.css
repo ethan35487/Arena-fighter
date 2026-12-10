@@ -166,24 +166,37 @@ button.link { background: none; border: none; color: var(--neon); padding: 4px 0
 #game-screen { padding: 0; background: #000; }
 #game { position: absolute; inset: 0; }
 #game canvas { display: block; }
-#hud-top { position: absolute; top: 10px; left: 0; right: 0; text-align: center; pointer-events: none; }
-#timer { display: inline-block; padding: 4px 14px; border-radius: 6px; background: rgba(5, 6, 10, .7); border: 1px solid var(--edge); font-weight: 700; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
+#hud-top { position: absolute; top: 10px; left: 0; right: 0; text-align: center; pointer-events: none; zoom: var(--ui-scale, 1); }
+#timer { display: inline-block; padding: 5px 16px; font-size: 17px; border-radius: 6px; background: rgba(5, 6, 10, .7); border: 1px solid var(--edge); font-weight: 700; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
 #timer.sd { color: var(--danger); border-color: var(--danger); }
-#feed { position: absolute; top: 10px; right: 12px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; pointer-events: none; }
-#feed div { background: rgba(5, 6, 10, .75); border: 1px solid var(--edge); padding: 3px 10px; border-radius: 5px; font-size: 14px; animation: fade 4s forwards; }
+#feed { position: absolute; top: 10px; right: 12px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; pointer-events: none; zoom: var(--ui-scale, 1); }
+#feed div { background: rgba(5, 6, 10, .75); border: 1px solid var(--edge); padding: 4px 11px; border-radius: 5px; font-size: 16px; animation: fade 4s forwards; }
 @keyframes fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
 #banner { position: absolute; top: 30%; left: 0; right: 0; text-align: center; font-size: 52px; font-weight: 800; letter-spacing: 4px; pointer-events: none; text-shadow: 0 0 20px currentColor; }
-#hud { position: absolute; bottom: 10px; left: 0; right: 0; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 0 10px; pointer-events: none; }
-.card { min-width: 132px; background: rgba(9, 12, 20, .85); border: 1px solid var(--edge); border-top: 3px solid; border-radius: 6px; padding: 6px 10px; }
-.card .nm { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
-.card .ar { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
-.card .dmg { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; }
-.card .meta { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
-.card .pip { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 2px; transform: rotate(45deg); }
+#hud { position: absolute; bottom: 10px; left: 0; right: 0; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 0 10px; pointer-events: none; zoom: var(--ui-scale, 1); }
+.card { min-width: 150px; background: rgba(9, 12, 20, .88); border: 1px solid var(--edge); border-top: 4px solid; border-radius: 6px; padding: 6px 12px 7px; }
+.card .nm { font-weight: 700; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
+.card .ar { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; }
+.card .dmg { font-size: 38px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.card .meta { display: flex; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
+.card .pip { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 3px; transform: rotate(45deg); }
+/* 6+ players: one slimmer row. The archetype line is dropped (every fighter is a Duelist for now). */
+#hud.many { gap: 6px; }
+#hud.many .card { min-width: 100px; padding: 5px 8px 6px; }
+#hud.many .nm { font-size: 15px; max-width: 92px; }
+#hud.many .ar, #hud.many .st { display: none; }
+/* no room for "(you)": your own card gets a white outline instead */
+#hud.many .card.me .nm::after { content: none; }
+#hud.many .card.me { outline: 1px solid rgba(255, 255, 255, .6); }
+#hud.many .dmg { font-size: 32px; }
+#hud.many .meta { gap: 5px; font-size: 13px; }
+#hud.many .pip { width: 9px; height: 9px; margin-right: 2px; }
+/* short windows (small laptops): the archetype line goes, so the cards cover less of the fight */
+@media (max-height: 640px) { .card .ar { display: none; } }
 .card.out { opacity: .35; }
 .card.leader { box-shadow: 0 0 0 1px var(--gold), 0 0 16px rgba(255, 211, 77, .4); }
 .card.me .nm::after { content: ' (you)'; color: var(--muted); font-weight: 400; }
-#help-hint { position: absolute; left: 12px; top: 12px; color: var(--muted); font-size: 12px; pointer-events: none; }
+#help-hint { position: absolute; left: 12px; top: 12px; color: var(--muted); font-size: 13px; pointer-events: none; zoom: var(--ui-scale, 1); }
 #results { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(3, 4, 8, .7); }
 #results .panel { max-height: 92vh; overflow-y: auto; }
 #match-stats { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13px; }
@@ -377,7 +390,7 @@ body.training #hud, body.training #hud-top, body.training #feed, body.training #
 @media (max-width: 700px) { .tr-panel { grid-template-columns: 1fr; } #tr-card { width: 46%; } }
 
 /* In-match menu. UI accent cyan on near-black; the match stays visible behind it. */
-.pause-btn { position: absolute; top: 40px; left: 12px; z-index: 5; padding: 4px 10px; font-size: 18px; line-height: 1; background: rgba(5, 6, 10, .7); border-color: var(--edge); color: #3cf0ff; }
+.pause-btn { position: absolute; top: 40px; left: 12px; z-index: 5; padding: 4px 10px; font-size: 18px; zoom: var(--ui-scale, 1); line-height: 1; background: rgba(5, 6, 10, .7); border-color: var(--edge); color: #3cf0ff; }
 .pause-btn:hover, .pause-btn:focus-visible { border-color: #3cf0ff; }
 #pause { background: rgba(3, 4, 8, 0.6); }
 .pause-panel { width: min(360px, 100%); display: flex; flex-direction: column; gap: 10px; border-top: 2px solid #3cf0ff; }

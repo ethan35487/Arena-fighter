@@ -8,7 +8,9 @@ import { moveByName } from '../shared/moves';
 import { FEINT_GLINT, FEINT_RECOVERY } from '../shared/feint';
 import { PLAYER_H, Stage, VIEW_H, VIEW_W } from '../shared/stage';
 import { stageOf } from '../shared/sim';
-import { cameraWant, CameraRig, CamKick } from './camera';
+import { cameraWant, CameraRig, CamKick, CROWD_PLAYERS } from './camera';
+import { OffscreenArrows } from './offscreenArrows';
+import { getUiScale } from './uiScale';
 import type { RenderSmoother } from './smooth';
 import type { RemoteInterp } from './interp';
 
@@ -30,7 +32,18 @@ const WHITE = 0xffffff;
 /** Stage edges: a dim steel line, so the stage never competes with a fighter's trim (cyan is a trim). */
 const STAGE_EDGE = 0x5d7396;
 /** Readability caps for crowded matches (8 players). Effects must never be bigger than a fighter. */
-const SPARK_MAX = 24; // hit spark radius cap (a fighter is ~77 px tall)
+const SPARK_MAX = 30; // hit spark radius cap (a fighter is ~77 px tall)
+/** Name tag and HUD sizes are in screen (css) px at 100% interface size; the arena works in canvas px, so these
+ *  convert. The canvas scale is clamped so a huge or tiny window doesn't blow the tags up or shrink them to dots. */
+const TAG_FONT_PX = 22;
+const TAG_ROW_PX = 28;
+const CANVAS_SCALE_MIN = 0.55;
+const CANVAS_SCALE_MAX = 1.5;
+/** Re-measure the HUD's height (css px) this often, in frames, to keep arrows clear of it. */
+const HUD_MEASURE_EVERY = 20;
+const HUD_GAP_PX = 8;
+/** The match timer strip on top that arrows keep clear of (css px at 100%). */
+const ARROW_TOP_PX = 52;
 /** Camera kick sizes (screen px at the peak). A hit kicks KICK_PER_KB per knockback unit, up to KICK_HIT_MAX. */
 const KICK_PER_KB = 0.35;
 const KICK_HIT_MAX = 12;
@@ -68,6 +81,9 @@ export class ArenaScene extends Phaser.Scene {
   private world!: Phaser.GameObjects.Graphics;
   private fxg!: Phaser.GameObjects.Graphics;
   private labels = new Map<number, Phaser.GameObjects.Text>();
+  private arrows!: OffscreenArrows;
+  private hudHeightPx = 0;
+  private hudMeasured = 0;
   private fx: Fx[] = [];
   private trails = new Map<number, { x: number; y: number }[]>();
   private seed = 1;
@@ -113,7 +129,7 @@ export class ArenaScene extends Phaser.Scene {
           this.fxLocal = mine(e.a, e.v);
           // Small white impact core, then shards in the attacker's trim: you can see who hit, and the spark never hides the fighters.
           this.addFx('spark', e.x, e.y, trimOf(e.a), Math.min(SPARK_MAX, 12 + e.kb * 0.5), 12);
-          this.addFx('core', e.x, e.y, WHITE, Math.min(14, 6 + e.kb * 0.2), 5);
+          this.addFx('core', e.x, e.y, WHITE, Math.min(18, 8 + e.kb * 0.2), 5);
           if (e.riposte) this.addFx('glitch', e.x, e.y, trimOf(e.a), 46, 12); // the riposte lands: hard-light glitch burst
           {
             // Any Duelist blade cut lands: a clean white slash line across them along the cut's real direction
@@ -294,8 +310,14 @@ export class ArenaScene extends Phaser.Scene {
     const cam = this.cameras.main;
     // this frame's view (cam.worldView only catches up at render time)
     const view = new Phaser.Geom.Rectangle(cam.midPoint.x - VIEW_W / 2 / cam.zoom, cam.midPoint.y - VIEW_H / 2 / cam.zoom, VIEW_W / cam.zoom, VIEW_H / cam.zoom);
-    const inv = 1 / cam.zoom; // name tags keep their on-screen size whatever the zoom
-    const tagH = TAG_H * inv;
+    const canvasScale = Math.min(CANVAS_SCALE_MAX, Math.max(CANVAS_SCALE_MIN, this.scale.displaySize.width / VIEW_W));
+    const cssK = 1 / (cam.zoom * canvasScale); // world px per css px: tags and arrows keep their on-screen size at any zoom
+    const inv = cssK * getUiScale(); // tag scale (the font is TAG_FONT_PX css px at 100% interface size)
+    const tagH = TAG_ROW_PX * inv;
+    this.arrows ??= new OffscreenArrows(this);
+    const arrowView = this.arrowView(view, 1 / (cam.zoom * (this.scale.displaySize.width / VIEW_W)), s.frame);
+    const arrowFrame = { view: arrowView, k: inv };
+    this.arrows.begin();
 
     drawBlastZones(g, s, view);
 
@@ -312,7 +334,7 @@ export class ArenaScene extends Phaser.Scene {
       const trim = TRIMS[p.trim % TRIMS.length];
       // culling: a fighter fully outside the view (with room for a long swing) only gets its edge arrow
       const onScreen = p.x > view.x - CULL_PAD && p.x < view.right + CULL_PAD && p.y > view.y - CULL_PAD && p.y - PLAYER_H < view.bottom + CULL_PAD;
-      drawOffscreenArrow(this.fxg, p, trim, view, inv);
+      const arrowed = this.arrows.draw(this.fxg, p, trim, view, arrowFrame);
       if (!onScreen) {
         if (p.arch === 'duelist' && this.duelists.draw(p, s, trim, deltaMs / 1000)) this.duelists.cull(p.id);
         else this.trail(p);
@@ -321,10 +343,11 @@ export class ArenaScene extends Phaser.Scene {
       }
       if (p.arch === 'duelist' && this.duelists.draw(p, s, trim, deltaMs / 1000)) drawOverlays(this.fxg, p, trim, false);
       else drawFighter(g, p, trim, s.frame, this.trail(p));
-      label.setDepth(20).setVisible(true).setScale(inv);
+      label.setDepth(20).setVisible(!arrowed).setScale(inv);
+      if (arrowed) continue; // the arrow already names them (colour and %), so no tag on top
       label.setText((s.leader === p.id ? '♛ ' : '') + p.name);
       if (s.leader === p.id) drawLeaderGround(g, p, trim, s.frame);
-      tags.push({ l: label, x: Math.max(view.x + 40 * inv, Math.min(view.right - 40 * inv, p.x)), y: Math.max(view.y + tagH + 2, p.y - PLAYER_H - 24), p });
+      tags.push({ l: label, x: Math.max(view.x + 40 * inv, Math.min(view.right - 40 * inv, p.x)), y: Math.max(arrowView.y + tagH + 2, p.y - PLAYER_H - 24), p });
     }
     // Parry tell (Ethan, 8 Dec): a brief white glint on a foe's blade 8 to 2 frames before its hitbox comes out,
     // the moment to tap L for a perfect parry. Not on your own swings. A feint throws the same glint (the bait).
@@ -358,13 +381,13 @@ export class ArenaScene extends Phaser.Scene {
     const placed: { x1: number; x2: number; y: number }[] = [];
     for (const t of tags) {
       const w = (t.l.width + 6) * inv;
-      let y = t.y;
+      const top = arrowView.y + tagH + 2; // below the timer strip
+      let y = Math.max(top, t.y);
       for (let tries = 0; tries < 8; tries++) {
         const hit = placed.find((q) => t.x - w / 2 < q.x2 && t.x + w / 2 > q.x1 && Math.abs(q.y - y) < tagH);
         if (!hit) break;
-        y = hit.y - tagH;
+        y = hit.y - tagH >= top ? hit.y - tagH : hit.y + tagH; // out of room above: stack downwards instead of piling on
       }
-      y = Math.max(view.y + tagH + 2, y);
       placed.push({ x1: t.x - w / 2, x2: t.x + w / 2, y });
       t.l.setPosition(t.x, y);
       const trim = TRIMS[t.p.trim % TRIMS.length];
@@ -375,6 +398,7 @@ export class ArenaScene extends Phaser.Scene {
       // guard meter pips / broken-guard shield sit just above this fighter's tag (and its leader chevrons)
       drawGuardMeter(this.fxg, t.p, trim, t.x, Math.max(view.y + 14, y - tagH - (s.leader === t.p.id ? 26 : 10)));
     }
+    this.arrows.end();
     for (const [id, l] of this.labels) if (!seen.has(id)) {
       l.destroy();
       this.labels.delete(id);
@@ -395,19 +419,33 @@ export class ArenaScene extends Phaser.Scene {
     const pts = live.map((p) => ({ x: p.x, y: p.y, me: p === me, focus: p === foe, grounded: p.grounded }));
     const screenScale = this.scale.displaySize.width / VIEW_W;
     const step = Math.min(0.1, dt);
-    const c = this.camRig.update(cameraWant(pts, st, screenScale), step, st, screenScale, pts.find((p) => p.me), me?.mode === 'hitstun');
+    const crowd = s.players.filter((p) => p.mode !== 'out').length >= CROWD_PLAYERS;
+    const c = this.camRig.update(cameraWant(pts, st, screenScale, crowd), step, st, screenScale, pts.find((p) => p.me), me?.mode === 'hitstun', crowd);
     this.camKick.update(step);
     const cam = this.cameras.main;
     cam.setZoom(c.zoom);
     cam.centerOn(c.x + this.camKick.x / c.zoom, c.y + this.camKick.y / c.zoom);
   }
 
+  /** The view the edge arrows may sit in: the real view minus the HUD card row at the bottom and the timer strip on top. */
+  private arrowView(view: Phaser.Geom.Rectangle, worldPerCss: number, frame: number) {
+    if (frame - this.hudMeasured >= HUD_MEASURE_EVERY || frame < this.hudMeasured) {
+      this.hudMeasured = frame;
+      const hud = document.getElementById('hud')?.getBoundingClientRect();
+      const cv = this.game.canvas.getBoundingClientRect();
+      this.hudHeightPx = hud && hud.height > 0 ? Math.max(0, cv.bottom - hud.top) : 0;
+    }
+    const top = ARROW_TOP_PX * getUiScale() * worldPerCss;
+    const bottom = (this.hudHeightPx + HUD_GAP_PX) * worldPerCss;
+    return new Phaser.Geom.Rectangle(view.x, view.y + top, view.width, Math.max(0, view.height - top - bottom));
+  }
+
   private label(p: Player) {
     let l = this.labels.get(p.id);
     if (!l) {
-      l = this.add.text(0, 0, p.name, { fontFamily: 'Rajdhani, system-ui, sans-serif', fontSize: '18px', color: TRIM_CSS[p.trim % 8], fontStyle: '600' });
+      l = this.add.text(0, 0, p.name, { fontFamily: 'Rajdhani, system-ui, sans-serif', fontSize: `${TAG_FONT_PX}px`, color: TRIM_CSS[p.trim % 8], fontStyle: '700' });
       l.setOrigin(0.5, 1);
-      l.setStroke('#05060a', 4);
+      l.setStroke('#05060a', 5);
       this.labels.set(p.id, l);
     }
     if (p.id === this.myId) l.setColor('#ffffff');
@@ -738,9 +776,6 @@ function drawGuardMeter(g: Phaser.GameObjects.Graphics, p: Player, trim: number,
   }
 }
 
-/** Height of one name tag row, for stacking. */
-const TAG_H = 20;
-
 /** Leader mark, part 1 (cosmetics rule 5): a flat ground ring in the leader's own trim, 1 Hz pulse.
  *  Replaces the old gold disc, which covered the fighter and looked like the yellow trim. */
 function drawLeaderGround(g: Phaser.GameObjects.Graphics, p: Player, trim: number, frame: number) {
@@ -770,8 +805,8 @@ function drawFocusRing(g: Phaser.GameObjects.Graphics, x: number, y: number, tri
 function drawStreakBars(g: Phaser.GameObjects.Graphics, p: Player, trim: number, x: number, y: number, inv: number) {
   const tier = streakTier(p);
   for (let i = 0; i < tier; i++) {
-    const bx = x - i * 6 * inv;
-    g.fillStyle(i === 1 ? WHITE : trim, 1).fillRect(bx - 1.5 * inv, y - 6 * inv, 3 * inv, 12 * inv);
+    const bx = x - i * 8 * inv;
+    g.fillStyle(i === 1 ? WHITE : trim, 1).fillRect(bx - 2 * inv, y - 8 * inv, 4 * inv, 16 * inv);
   }
 }
 
@@ -779,8 +814,8 @@ function drawStreakBars(g: Phaser.GameObjects.Graphics, p: Player, trim: number,
  *  little brighter than the last. Steady, never pulsing, so it can't be mistaken for the leader mark. */
 function drawParryChain(g: Phaser.GameObjects.Graphics, p: Player, trim: number, x: number, y: number, inv: number) {
   for (let i = 0; i < p.parryChain; i++) {
-    const bx = x + i * 6 * inv;
-    g.lineStyle(2.5 * inv, trim, 0.55 + 0.2 * i).lineBetween(bx - 2 * inv, y + 6 * inv, bx + 2 * inv, y - 6 * inv);
+    const bx = x + i * 8 * inv;
+    g.lineStyle(3.5 * inv, trim, 0.55 + 0.2 * i).lineBetween(bx - 2.5 * inv, y + 8 * inv, bx + 2.5 * inv, y - 8 * inv);
   }
 }
 
@@ -794,28 +829,6 @@ function drawLeaderChevrons(g: Phaser.GameObjects.Graphics, x: number, y: number
   }
 }
 
-/** Off-screen arrow: past this distance (world px) beyond the edge it is at its faintest and smallest. */
-const ARROW_FADE_PX = 900;
-const ARROW_FAR_ALPHA = 0.5;
-const ARROW_FAR_SCALE = 0.75;
-
-/** A fighter outside the camera's view gets an arrow in their trim on the screen edge, pointing at them. */
-function drawOffscreenArrow(g: Phaser.GameObjects.Graphics, p: Player, trim: number, v: Phaser.Geom.Rectangle, inv: number) {
-  const cy = p.y - PLAYER_H / 2;
-  const off = p.x < v.x || p.x > v.right || cy < v.y || cy > v.bottom;
-  if (!off) return;
-  const m = 18 * inv;
-  const ax = Math.max(v.x + m, Math.min(v.right - m, p.x));
-  const ay = Math.max(v.y + m, Math.min(v.bottom - m, cy));
-  const ang = Math.atan2(cy - ay, p.x - ax);
-  // just off-screen reads strongest (they're about to matter); far away fades and shrinks a little
-  const near = 1 - Math.min(1, Math.hypot(p.x - ax, cy - ay) / ARROW_FADE_PX);
-  const k = ARROW_FAR_SCALE + (1 - ARROW_FAR_SCALE) * near;
-  const c = Math.cos(ang) * inv * k;
-  const s = Math.sin(ang) * inv * k;
-  g.fillStyle(trim, ARROW_FAR_ALPHA + (0.95 - ARROW_FAR_ALPHA) * near).fillTriangle(ax + c * 16, ay + s * 16, ax - s * 10, ay + c * 10, ax + s * 10, ay - c * 10);
-}
-
 function drawFx(g: Phaser.GameObjects.Graphics, f: Fx) {
   const k = f.t / f.life;
   let r = f.seed;
@@ -826,7 +839,7 @@ function drawFx(g: Phaser.GameObjects.Graphics, f: Fx) {
         const a = rnd() * Math.PI * 2;
         const d0 = f.size * 0.3 + f.size * k;
         const d1 = d0 + f.size * 0.6 * (1 - k);
-        g.lineStyle(3 * (1 - k) + 1, f.color, 1 - k).lineBetween(f.x + Math.cos(a) * d0, f.y + Math.sin(a) * d0, f.x + Math.cos(a) * d1, f.y + Math.sin(a) * d1);
+        g.lineStyle(4 * (1 - k) + 1.5, f.color, 1 - k).lineBetween(f.x + Math.cos(a) * d0, f.y + Math.sin(a) * d0, f.x + Math.cos(a) * d1, f.y + Math.sin(a) * d1);
       }
       break;
     }
