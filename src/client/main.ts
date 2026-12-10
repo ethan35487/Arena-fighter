@@ -106,7 +106,12 @@ function show(id: 'menu' | 'lobby' | 'game-screen') {
   keys.enabled = id === 'game-screen';
   if (id === 'menu') showMenuPanel(menuPanel);
   menuHero.run(id === 'menu');
-  lobbyHero.run(id === 'lobby');
+  syncLobbyHero();
+}
+
+/** The lobby fighter only exists on the Customise tab, so it only animates there. */
+function syncLobbyHero() {
+  lobbyHero.run(!$('lobby').classList.contains('hidden') && !$('pane-customise').classList.contains('hidden'));
 }
 
 /** Character tab: one card per archetype. Unfinished fighters are shown, clearly locked. */
@@ -142,6 +147,7 @@ function showLobbyTab(tab: LobbyTab) {
     $(`tab-${t}`).classList.toggle('on', t === tab);
     $(`tab-${t}`).setAttribute('aria-selected', String(t === tab));
   }
+  syncLobbyHero();
 }
 $('tab-lobby').addEventListener('click', () => showLobbyTab('lobby'));
 $('tab-character').addEventListener('click', () => showLobbyTab('character'));
@@ -676,6 +682,28 @@ function leaveMatch() {
   show('menu');
 }
 $('open-pause').addEventListener('click', openPause);
+
+// Lobby and results: Back leaves the room. With other people in it, the first press asks for a second.
+const LEAVE_CONFIRM_MS = 3000;
+let leaveArmed = 0;
+function askLeaveRoom() {
+  const others = lobbyPlayers.some((p) => !p.bot && p.id !== myId);
+  if (others && Date.now() > leaveArmed) {
+    leaveArmed = Date.now() + LEAVE_CONFIRM_MS;
+    $('leave-lobby').innerHTML = '<kbd>Esc</kbd>LEAVE? PRESS AGAIN';
+    setTimeout(() => ($('leave-lobby').innerHTML = '<kbd>Esc</kbd>LEAVE ROOM'), LEAVE_CONFIRM_MS);
+    return;
+  }
+  leaveArmed = 0;
+  $('leave-lobby').innerHTML = '<kbd>Esc</kbd>LEAVE ROOM';
+  leaveMatch();
+}
+$('leave-lobby').addEventListener('click', askLeaveRoom);
+$('leave-results').addEventListener('click', leaveMatch);
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Escape' || e.repeat || keys.rebinding || e.target instanceof HTMLSelectElement || $('lobby').classList.contains('hidden') || anyOverlay()) return;
+  askLeaveRoom();
+});
 $('pause-resume').addEventListener('click', closePause);
 $('pause-controls').addEventListener('click', openControls);
 $('pause-leave').addEventListener('click', () => $('pause-confirm').classList.remove('hidden'));

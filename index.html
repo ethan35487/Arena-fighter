@@ -88,6 +88,7 @@
   <section id="lobby" class="screen hidden">
     <div class="lobby-shell">
       <header class="lobby-head">
+        <button id="leave-lobby" class="back"><kbd>Esc</kbd>LEAVE ROOM</button>
         <div class="lobby-code">
           <span class="lobby-kicker">ROOM CODE</span>
           <b id="room-code" class="room-code">----</b>
@@ -98,19 +99,6 @@
         </div>
       </header>
       <div class="lobby-main">
-        <aside class="lobby-you">
-          <div class="lobby-hero">
-            <div id="lobby-hero-frame" class="hero-frame">
-              <div class="hero-pool"></div><div class="hero-plat"></div>
-              <svg id="lobby-fighter" width="480" height="520" viewBox="0 0 480 520" role="img" aria-label="Your fighter"></svg>
-              <div class="hero-scan"></div>
-            </div>
-          </div>
-          <div class="lobby-plate">
-            <b id="lobby-hero-name">DUELIST</b>
-            <small id="lobby-hero-sub"></small>
-          </div>
-        </aside>
         <div class="lobby-content">
           <div class="tabs" role="tablist" aria-label="Lobby sections">
             <button id="tab-lobby" class="tab on" role="tab" aria-selected="true" aria-controls="pane-lobby">LOBBY<kbd>1</kbd></button>
@@ -148,9 +136,23 @@
             </section>
           </div>
           <div id="pane-customise" class="pane hidden" role="tabpanel" aria-labelledby="tab-customise">
-            <section>
+            <aside class="lobby-you">
+              <div class="lobby-hero">
+                <div id="lobby-hero-frame" class="hero-frame">
+                  <div class="hero-pool"></div><div class="hero-plat"></div>
+                  <svg id="lobby-fighter" width="480" height="520" viewBox="0 0 480 520" role="img" aria-label="Your fighter"></svg>
+                  <div class="hero-scan"></div>
+                </div>
+              </div>
+              <div class="lobby-plate">
+                <b id="lobby-hero-name">DUELIST</b>
+                <small id="lobby-hero-sub"></small>
+              </div>
+            </aside>
+            <section class="look-slots">
               <h3 class="lobby-h">LOOK <span class="muted">cosmetics only, never change hitboxes or tells</span></h3>
               <div id="cosmetic-slots-lobby" class="slots cosmetic-slots"></div>
+              <p class="slot-note">Sword smear and stock-take flare are attack effects, so they don't show on the idle fighter.</p>
             </section>
           </div>
         </div>
@@ -244,6 +246,7 @@
         <div id="xp-result"></div>
         <button id="back-lobby" class="primary">Back to lobby</button>
         <p id="results-wait" class="muted">Waiting for the host to go back to the lobby…</p>
+        <button id="leave-results" class="back">LEAVE TO MENU</button>
       </div>
     </div>
   </section>
