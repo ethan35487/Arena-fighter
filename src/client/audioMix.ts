@@ -2,7 +2,10 @@
 // Rule it keeps: in a crowd your own fights read loudest. Other players' hits are quiet and rate-limited.
 import type { GameEvent } from '../shared/sim';
 
-export type CueId = 'lightHit' | 'heavyHit' | 'block' | 'parry' | 'perfectParry' | 'guardBreak' | 'burst' | 'ko';
+export type CueId =
+  | 'lightHit' | 'heavyHit' | 'riposteHit' | 'block' | 'clash' | 'parry' | 'perfectParry' | 'guardBreak' | 'burst' | 'ko'
+  | 'swing' | 'heavySwing' | 'dash' | 'jump' | 'doubleJump' | 'land' | 'landSoft' | 'step' | 'stepSoft'
+  | 'bodyFloor' | 'bodyWall' | 'scrape' | 'feint';
 
 export interface Cue {
   id: CueId;
@@ -10,6 +13,8 @@ export interface Cue {
   gain: number;
   /** True when the local player is one of the fighters involved. */
   own: boolean;
+  /** Hits: the attacker, so a chain of hits can rise in pitch (see ComboPitch). */
+  by?: number;
 }
 
 /** A hit at or above this damage is a heavy (ground lights top out at 6, heavies start at 9). */
@@ -26,11 +31,29 @@ export const MAX_OTHER_VOICES = 3;
 /** Same quiet sound twice inside this many seconds is dropped (a 3-way scrum would otherwise machine-gun). */
 export const OTHER_REPEAT_GAP = 0.06;
 
+/** Loudness of footwork (jump, dash, land) and swings you are not part of: movement from other fighters is dropped, swings stay faint. */
+export const OTHERS_SWING_GAIN = 0.18;
+
 /** Seconds each cue's tail lasts, used to count how many are still sounding. */
 export const CUE_LIFE: Record<CueId, number> = {
   lightHit: 0.12,
   heavyHit: 0.28,
+  riposteHit: 0.35,
   block: 0.15,
+  clash: 0.5,
+  swing: 0.15,
+  heavySwing: 0.28,
+  dash: 0.18,
+  jump: 0.08,
+  doubleJump: 0.14,
+  land: 0.1,
+  landSoft: 0.1,
+  step: 0.06,
+  stepSoft: 0.06,
+  bodyFloor: 0.3,
+  bodyWall: 0.2,
+  scrape: 0.12,
+  feint: 0.18,
   parry: 0.3,
   perfectParry: 0.5,
   guardBreak: 0.6,
@@ -48,13 +71,21 @@ export function cueFor(e: GameEvent, myId: number): Cue | null {
   });
   switch (e.k) {
     case 'hit':
-      return make(e.dmg >= HEAVY_DMG || e.riposte ? 'heavyHit' : 'lightHit', involved(e.a, e.v), 1);
+      return { ...make(e.riposte ? 'riposteHit' : e.dmg >= HEAVY_DMG ? 'heavyHit' : 'lightHit', involved(e.a, e.v), 1), by: e.a };
     case 'block':
       return make('block', involved(e.a, e.v), 0.9);
     case 'parry':
       return make(e.perfect ? 'perfectParry' : 'parry', involved(e.a, e.v), 1);
     case 'clash':
-      return make('parry', involved(e.a, e.v), 0.7);
+      return make('clash', involved(e.a, e.v), 0.85);
+    case 'act': {
+      const own = involved(e.id);
+      if (e.act === 'swing' || e.act === 'heavySwing') return make(e.act, own, 0.8, OTHERS_SWING_GAIN);
+      if (!own && myId >= 0) return null; // footwork of others would drown the fight you are in
+      const quiet = e.act === 'step' ? 0.3 : e.act === 'land' ? 0.5 : 0.6;
+      const id: CueId = e.soft && (e.act === 'land' || e.act === 'step') ? (e.act === 'land' ? 'landSoft' : 'stepSoft') : e.act;
+      return make(id, own, e.act === 'bodyFloor' || e.act === 'bodyWall' ? 0.9 : quiet);
+    }
     case 'guardbreak':
       return make('guardBreak', involved(e.a, e.v), 1);
     case 'burst':
@@ -89,5 +120,30 @@ export class VoiceLimiter {
     this.voices.push({ end: now + CUE_LIFE[cue.id], own: cue.own });
     this.lastAt.set(cue.id, now);
     return true;
+  }
+}
+
+/** The blade dragging on the floor: only the fighter's own scrape (or a spectator's) is heard, never a crowd of them. */
+export function scrapeCue(owner: number, myId: number): Cue | null {
+  if (owner !== myId && myId >= 0) return null;
+  return { id: 'scrape', gain: owner === myId ? 0.7 : SPECTATOR_GAIN * 0.7, own: owner === myId };
+}
+
+/** Semitones a combo hit rises per hit already landed, and the cap (a chain can't climb out of the mix). */
+export const COMBO_SEMITONES = 0.8;
+export const COMBO_MAX_HITS = 6;
+/** Seconds without a hit by the same attacker before their chain resets. */
+export const COMBO_GAP = 0.9;
+
+/** Counts consecutive hits per attacker so a combo sounds like it is building. now is in seconds. */
+export class ComboPitch {
+  private last = new Map<number, { n: number; at: number }>();
+
+  /** Pitch multiplier for this hit (1 for the first hit of a chain). */
+  hit(by: number, now: number): number {
+    const prev = this.last.get(by);
+    const n = prev && now - prev.at <= COMBO_GAP ? Math.min(COMBO_MAX_HITS, prev.n + 1) : 0;
+    this.last.set(by, { n, at: now });
+    return 2 ** ((n * COMBO_SEMITONES) / 12);
   }
 }

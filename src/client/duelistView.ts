@@ -18,6 +18,8 @@ import { Locomotion, LocoTuning, StepGait, follow } from '../rig/locomotion';
 import { loadRigTextures, PhaserRig } from '../rig/phaserRig';
 import { DUELIST_CLIPS, DUELIST_RIG } from '../fighters/duelist';
 import { duelistNode } from '../shared/duelistTree';
+import { playCue } from './audio';
+import { scrapeCue } from './audioMix';
 
 /** Render scale: the rig's 196-unit body drawn a little taller than the 70 px hurtbox (helmet and stance). */
 export const RIG_SCALE = (PLAYER_H / DUELIST_RIG.hurtbox.h) * 1.1;
@@ -42,6 +44,8 @@ const STEP_GAIT = { maxStride: 30, minStance: 0.26, maxLift: 16, reach: 88, legs
 const SPARK_CLIPS = new Set(Object.keys(DUELIST_CLIPS).filter((k) => DUELIST_CLIPS[k].hitbox?.id === 'blade'));
 const LIGHT_SPARK = new Set(['l1', 'l2', 'l3', 'lhl', 'hll', 'hhl', 'dashLight', 'jumpLight']);
 const TURN_TIME = 3 / 60; // a turn eases through the flip over this long (looks only)
+/** Milliseconds between floor-scrape sounds from one blade, so a long drag reads as grinding, not a buzz. */
+const SCRAPE_GAP_MS = 110;
 const SPARK_CAP = 160; // streaks alive at once across every fighter (8-player readability)
 
 interface Streak { x: number; y: number; vx: number; vy: number; len: number; life: number; age: number; color: number; w: number }
@@ -345,6 +349,9 @@ class DuelistView {
   tipPrev: [number, number] | null = null;
   /** Blade tip over the last 4 frames: the cut's real direction, for the slash mark on hit. */
   tipHist: [number, number][] = [];
+  private scrapeAt = 0;
+  /** Local player id for audio ownership (-1 = spectator); set by DuelistViews each frame. */
+  myId = -1;
   /** Sparks: kicked off the floor wherever a fast blade drags along it, and flung off the tip of a spark move while it's live. */
   private bladeFx(fs: FrameState, p: Player, dt: number) {
     const tb = this.rig.rig.trail;
@@ -359,6 +366,12 @@ class DuelistView {
     const spark = SPARK_CLIPS.has(this.rig.player.clip);
     const S = this.sparks;
     if (p.grounded && (fs.floorContact || (spark && t[1] >= p.y - 7 * RIG_SCALE)) && sp > (spark ? 60 : 160)) {
+      const now = performance.now();
+      if (now - this.scrapeAt > SCRAPE_GAP_MS) {
+        this.scrapeAt = now;
+        const sc = scrapeCue(p.id, this.myId);
+        if (sc) playCue(sc);
+      }
       const back = -Math.sign(vx || p.facing);
       for (let i = 0; i < 2; i++)
         S.add({ x: t[0], y: p.y, vx: back * (50 + S.rnd() * 150) + vx * 0.15, vy: -(90 + S.rnd() * 170), len: 3 + S.rnd() * 4, life: 0.14 + S.rnd() * 0.12, color: i ? 0xffffff : this.trim, w: 1.5 });
@@ -415,6 +428,7 @@ export class DuelistViews {
       v = new DuelistView(this.scene, r.rig, trim, p);
       this.views.set(p.id, v);
     }
+    v.myId = this.myId;
     v.sparks = this.lowFx && p.id !== this.myId ? undefined : this.sparks;
     this.dt = Math.max(this.dt, Math.min(dtSec, 0.1));
     v.seenAt = this.tick;

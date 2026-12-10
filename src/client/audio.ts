@@ -1,7 +1,8 @@
 // Combat sound engine: every sound is synthesised live with WebAudio (no files, no downloads).
-// Each cue layers a low body, a noise transient and a tonal "hard-light" ring so hits read as
-// energy blades, not beeps. Owns volume/mute (saved in localStorage); what plays is decided in audioMix.ts.
-import { Cue, CueId, VoiceLimiter } from './audioMix';
+// Steel first: blade contact is inharmonic bar partials (a real metal ring) over a hard click and scrape,
+// hits are a cut plus a thud, swings are noise whooshes. Hard-light flavour is a faint top layer at most.
+// Owns volume/mute (saved in localStorage); what plays is decided in audioMix.ts.
+import { ComboPitch, Cue, CueId, VoiceLimiter } from './audioMix';
 
 const VOLUME_KEY = 'af.volume';
 const MUTE_KEY = 'af.muted';
@@ -9,7 +10,9 @@ const DEFAULT_VOLUME = 0.6;
 /** Master level at slider 1.0; the compressor catches pile-ups. */
 const MASTER_PEAK = 0.8;
 /** Random pitch spread per play (± fraction) so repeated hits don't sound identical. */
-const PITCH_SPREAD = 0.04;
+const PITCH_SPREAD = 0.06;
+/** Random loudness spread per play (fraction below full) so repeats don't sound robotic. */
+const GAIN_SPREAD = 0.15;
 const NOISE_SECONDS = 1;
 
 type Osc = OscillatorType;
@@ -18,6 +21,7 @@ let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
 const limiter = new VoiceLimiter();
+const combos = new ComboPitch();
 let volume = readVolume();
 let muted = readMuted();
 
@@ -115,8 +119,8 @@ function noise(v: Voice, type: BiquadFilterType, f0: number, f1: number, dur: nu
   const f = ctx.createBiquadFilter();
   f.type = type;
   f.Q.value = q;
-  f.frequency.setValueAtTime(f0, t);
-  f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  f.frequency.setValueAtTime(f0 * v.pitch, t);
+  f.frequency.exponentialRampToValueAtTime(f1 * v.pitch, t + dur);
   const g = ctx.createGain();
   g.gain.setValueAtTime(gain, t);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
@@ -125,63 +129,171 @@ function noise(v: Voice, type: BiquadFilterType, f0: number, f1: number, dur: nu
   s.stop(t + dur + 0.02);
 }
 
+/** Free-free steel bar partials: inharmonic ratios are what make a struck blade ring instead of beep. */
+const BAR_RATIOS = [1, 2.756, 5.404, 8.933];
+const BAR_GAINS = [1, 0.55, 0.3, 0.16];
+/** Each higher partial dies faster, like real steel (the top fizzes out first). */
+const BAR_DECAY_FALL = 0.55;
+/** Slight detune of the twin fundamental, which makes the ring shimmer. */
+const BAR_BEAT = 1.0035;
+
+/** A struck steel blade: inharmonic partials with a long decay (seconds, of the fundamental). */
+function ring(v: Voice, f: number, decay: number, gain: number, delay = 0) {
+  BAR_RATIOS.forEach((r, i) => {
+    const dur = decay / (1 + i * BAR_DECAY_FALL * 2);
+    tone(v, 'sine', f * r, f * r, dur, gain * BAR_GAINS[i], delay);
+    if (i === 0) tone(v, 'sine', f * r * BAR_BEAT, f * r * BAR_BEAT, dur * 0.8, gain * 0.5, delay);
+  });
+}
+
+/** Air whoosh: band-passed noise that swells to a peak (seconds) and falls away, sweeping f0 -> f1. */
+function whoosh(v: Voice, f0: number, f1: number, dur: number, gain: number, peak: number, q = 1.2, delay = 0) {
+  if (!ctx || !noiseBuf) return;
+  const t = ctx.currentTime + delay;
+  const s = ctx.createBufferSource();
+  s.buffer = noiseBuf;
+  const f = ctx.createBiquadFilter();
+  f.type = 'bandpass';
+  f.Q.value = q;
+  f.frequency.setValueAtTime(f0, t);
+  f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(gain, t + peak);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f).connect(g).connect(v.out);
+  s.start(t, Math.random() * (NOISE_SECONDS - dur - 0.05));
+  s.stop(t + dur + 0.02);
+}
+
+/** Steel-on-steel contact: a hard click plus a short rising scrape. */
+function steelStrike(v: Voice, gain: number) {
+  noise(v, 'highpass', 5000, 4000, 0.012, 0.8 * gain);
+  noise(v, 'bandpass', 2500, 7500, 0.07, 0.55 * gain, 0, 3);
+  noise(v, 'bandpass', 4800, 3000, 0.05, 0.3 * gain, 0.01, 5);
+  // Deflections are raw and gritty, not clean: a gated grind rides under the ring.
+  for (let i = 0; i < 4; i++) noise(v, 'bandpass', 3200 + i * 500, 2400, 0.025, 0.22 * gain, 0.015 + i * 0.03, 2);
+}
+
+/** Blade through a body: a wet-sounding slice over a low thud. */
+function cut(v: Voice, gain: number, thudHz: number, thudDur: number) {
+  noise(v, 'highpass', 4500, 3500, 0.015, 0.4 * gain);
+  noise(v, 'bandpass', 2200, 600, 0.08, 0.75 * gain, 0, 1);
+  tone(v, 'sine', thudHz, thudHz * 0.4, thudDur, 0.8 * gain);
+}
+
+// Steel and flesh first; the hard-light flavour is only ever a faint, short sine on top.
 const RECIPES: Record<CueId, (v: Voice) => void> = {
-  // Light hit: bright snap over a short thump.
   lightHit: (v) => {
-    noise(v, 'highpass', 4000, 2500, 0.05, 0.5);
-    tone(v, 'sine', 220, 70, 0.09, 0.7);
-    tone(v, 'sawtooth', 1400, 600, 0.04, 0.18);
+    cut(v, 1, 150, 0.09);
+    tone(v, 'sine', 3300, 3300, 0.05, 0.03);
   },
-  // Heavy hit: deep body, crack and a falling blade tone.
   heavyHit: (v) => {
-    tone(v, 'sine', 130, 38, 0.25, 0.95);
-    noise(v, 'lowpass', 2200, 300, 0.16, 0.7);
-    noise(v, 'highpass', 3000, 1800, 0.05, 0.4);
-    tone(v, 'sawtooth', 520, 90, 0.12, 0.3);
+    cut(v, 1.2, 100, 0.24);
+    noise(v, 'lowpass', 1800, 250, 0.2, 0.6);
+    tone(v, 'sine', 2400, 2400, 0.08, 0.04);
   },
-  // Block: dull metallic clank, short so it reads as "absorbed".
+  // Riposte: a heavy cut with a steel ring on the end, the payoff of a perfect parry.
+  riposteHit: (v) => {
+    cut(v, 1.2, 100, 0.26);
+    noise(v, 'lowpass', 1800, 250, 0.2, 0.6);
+    ring(v, 1500, 0.3, 0.2);
+  },
+  // Block: blade on a guard, damped, short so it reads as "absorbed".
   block: (v) => {
-    tone(v, 'square', 740, 700, 0.07, 0.16);
-    tone(v, 'square', 1110, 1050, 0.06, 0.1);
-    noise(v, 'bandpass', 1800, 900, 0.08, 0.35, 0, 2);
-    tone(v, 'sine', 150, 80, 0.08, 0.5);
+    steelStrike(v, 0.6);
+    ring(v, 640, 0.14, 0.3);
+    tone(v, 'sine', 140, 70, 0.09, 0.6);
   },
-  // Parry: clean ring of two inharmonic partials, the "ting" of blades meeting.
+  // Clash: two blades meeting mid-swing, brighter and longer than a block.
+  clash: (v) => {
+    steelStrike(v, 1);
+    ring(v, 1250, 0.5, 0.4);
+    ring(v, 1810, 0.35, 0.18, 0.004);
+    tone(v, 'sine', 160, 80, 0.07, 0.4);
+  },
+  // Parry: bright ring with a long decay, the "shing" of a deflection.
   parry: (v) => {
-    tone(v, 'sine', 1760, 1740, 0.28, 0.4);
-    tone(v, 'sine', 2637, 2600, 0.2, 0.25);
-    noise(v, 'highpass', 5000, 4000, 0.04, 0.4);
-    tone(v, 'sine', 200, 90, 0.07, 0.4);
+    steelStrike(v, 1);
+    ring(v, 1720, 0.75, 0.42);
+    tone(v, 'sine', 180, 80, 0.06, 0.4);
   },
-  // Perfect parry: the ring plus a rising hard-light sweep, shimmer tail and a sub hit.
+  // Perfect parry: the same steel, bigger and longer, with a faint hard-light shimmer above.
   perfectParry: (v) => {
-    tone(v, 'sine', 1760, 1740, 0.45, 0.45);
-    tone(v, 'sine', 2637, 2600, 0.4, 0.3);
-    tone(v, 'sine', 3520, 3500, 0.5, 0.2, 0.02);
-    tone(v, 'triangle', 700, 3600, 0.12, 0.3);
-    noise(v, 'highpass', 6000, 5000, 0.06, 0.45);
-    tone(v, 'sine', 110, 45, 0.2, 0.8);
+    steelStrike(v, 1.2);
+    ring(v, 1720, 1.2, 0.5);
+    ring(v, 2290, 0.9, 0.25, 0.006);
+    tone(v, 'sine', 100, 45, 0.2, 0.8);
+    tone(v, 'sine', 5200, 5200, 0.4, 0.04, 0.02);
   },
-  // Guard break: glass-like shards over a falling saw, the shield failing.
+  // Guard break: a big clang, then the shield shattering.
   guardBreak: (v) => {
-    noise(v, 'highpass', 7000, 3000, 0.08, 0.5);
-    noise(v, 'highpass', 6000, 2500, 0.08, 0.4, 0.07);
-    noise(v, 'highpass', 5000, 2000, 0.1, 0.35, 0.15);
-    tone(v, 'sawtooth', 900, 70, 0.4, 0.4);
-    tone(v, 'sine', 120, 35, 0.45, 0.85);
+    steelStrike(v, 1.2);
+    ring(v, 880, 0.9, 0.5);
+    ring(v, 1470, 0.6, 0.25, 0.01);
+    for (let i = 0; i < 3; i++) noise(v, 'bandpass', 6500 - i * 800, 3500, 0.06, 0.3, 0.06 + i * 0.07, 4);
+    tone(v, 'sine', 100, 35, 0.4, 0.85);
   },
   // Burst-out: sub boom with a noise shockwave sweeping outward.
   burst: (v) => {
     tone(v, 'sine', 95, 28, 0.5, 1);
     noise(v, 'bandpass', 250, 3200, 0.4, 0.6, 0, 1.2);
-    tone(v, 'triangle', 300, 1200, 0.25, 0.2);
   },
-  // KO: heavy boom, falling saw and a gated glitch stutter.
+  // KO: heavy cut, a deep boom and a low steel toll.
   ko: (v) => {
-    tone(v, 'sine', 140, 30, 0.6, 1);
-    tone(v, 'sawtooth', 600, 60, 0.5, 0.35);
-    noise(v, 'lowpass', 3000, 200, 0.5, 0.6);
-    for (let i = 0; i < 3; i++) tone(v, 'square', 1600 - i * 250, 1500 - i * 250, 0.05, 0.14, 0.1 + i * 0.09);
+    cut(v, 1.3, 90, 0.4);
+    tone(v, 'sine', 130, 30, 0.6, 1);
+    noise(v, 'lowpass', 2600, 200, 0.5, 0.55);
+    ring(v, 480, 0.8, 0.28, 0.02);
+  },
+  // Swings: a whoosh that peaks as the hitbox opens. Heavier swings are lower, longer and slower to build.
+  swing: (v) => whoosh(v, 900, 3400, 0.13, 0.5, 0.05),
+  heavySwing: (v) => {
+    whoosh(v, 350, 1900, 0.28, 0.75, 0.12);
+    whoosh(v, 120, 500, 0.28, 0.35, 0.12, 0.8);
+  },
+  dash: (v) => {
+    whoosh(v, 3200, 800, 0.17, 0.4, 0.03, 0.9);
+    tone(v, 'sine', 120, 70, 0.06, 0.3);
+  },
+  jump: (v) => {
+    tone(v, 'sine', 170, 250, 0.05, 0.3);
+    whoosh(v, 500, 1200, 0.07, 0.25, 0.02);
+  },
+  landSoft: (v) => {
+    tone(v, 'sine', 200, 110, 0.06, 0.4);
+    noise(v, 'bandpass', 2400, 1200, 0.05, 0.3, 0, 2);
+  },
+  step: (v) => {
+    tone(v, 'sine', 95, 60, 0.05, 0.35);
+    noise(v, 'lowpass', 800, 250, 0.04, 0.25);
+  },
+  stepSoft: (v) => {
+    tone(v, 'sine', 180, 120, 0.04, 0.2);
+    noise(v, 'bandpass', 2600, 1500, 0.035, 0.22, 0, 2);
+  },
+  bodyFloor: (v) => {
+    tone(v, 'sine', 80, 30, 0.3, 1);
+    noise(v, 'lowpass', 1400, 200, 0.18, 0.7);
+  },
+  bodyWall: (v) => {
+    tone(v, 'sine', 120, 50, 0.16, 0.8);
+    noise(v, 'lowpass', 1800, 300, 0.1, 0.5);
+  },
+  // Blade dragging on the stage: a short rough scrape with a spark tick.
+  scrape: (v) => {
+    noise(v, 'bandpass', 3000, 6500, 0.1, 0.35, 0, 3);
+    noise(v, 'highpass', 6500, 5000, 0.015, 0.3, 0.02);
+  },
+  doubleJump: (v) => whoosh(v, 1400, 3800, 0.11, 0.35, 0.03, 1.6),
+  land: (v) => {
+    tone(v, 'sine', 120, 60, 0.09, 0.55);
+    noise(v, 'lowpass', 1000, 300, 0.07, 0.4);
+  },
+  // Feint: a short bright glint that is snatched away, the fake-out.
+  feint: (v) => {
+    ring(v, 2900, 0.22, 0.2);
+    whoosh(v, 3600, 900, 0.1, 0.3, 0.02);
   },
 };
 
@@ -190,9 +302,10 @@ export function playCue(cue: Cue) {
   if (!ctx || !master || muted || volume <= 0 || ctx.state !== 'running') return;
   if (!limiter.admit(cue, ctx.currentTime)) return;
   const out = ctx.createGain();
-  out.gain.value = cue.gain;
+  out.gain.value = cue.gain * (1 - Math.random() * GAIN_SPREAD);
   out.connect(master);
-  const pitch = 1 + (Math.random() * 2 - 1) * PITCH_SPREAD;
+  const chain = cue.by !== undefined ? combos.hit(cue.by, ctx.currentTime) : 1;
+  const pitch = chain * (1 + (Math.random() * 2 - 1) * PITCH_SPREAD);
   RECIPES[cue.id]({ out, pitch });
   setTimeout(() => out.disconnect(), 1500);
 }
