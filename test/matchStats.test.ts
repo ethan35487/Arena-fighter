@@ -7,7 +7,7 @@ import { B } from '../src/shared/input';
 const P = (s: GameState, id: number) => s.players.find((p) => p.id === id)!;
 
 const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }, { id: 2, name: 'B', arch: 'duelist' }]);
-assert.deepEqual(P(s, 1).stats, { parries: 0, perfectParries: 0, blocks: 0, guardBreaks: 0, bursts: 0, overheads: 0, bestChain: 0, ripostes: 0 });
+assert.deepEqual(P(s, 1).stats, { parries: 0, perfectParries: 0, blocks: 0, guardBreaks: 0, bursts: 0, overheads: 0, bestCombo: 0, ripostes: 0 });
 
 // A is placed next to B (who faces A) and swings every few frames while B holds guard: blocks and parries count for B only.
 for (let i = 0; i < 5; i++) step(s, {});
@@ -24,5 +24,14 @@ const b = P(s, 2).stats;
 assert.equal(a.blocks + a.parries, 0, 'the attacker defended nothing');
 assert.ok(b.blocks + b.parries > 0, 'the defender blocked or parried at least once');
 assert.ok(b.perfectParries <= b.parries);
-assert.equal(b.bestChain > 0, b.parries > 0);
+// Two hits with B back on its feet in between are two combos of 1, not a combo of 2.
+const t = createMatch([{ id: 1, name: 'A', arch: 'duelist' }, { id: 2, name: 'B', arch: 'duelist' }]);
+for (let i = 0; i < 5; i++) step(t, {});
+P(t, 2).x = P(t, 1).x + 45;
+P(t, 1).facing = 1;
+P(t, 2).facing = -1;
+for (let i = 0; i < 400 && P(t, 2).comboHits === 0; i++) step(t, { 1: i === 0 ? B.LIGHT : 0 });
+assert.equal(P(t, 1).stats.bestCombo, 1, 'one hit = combo of 1');
+for (let i = 0; i < 120; i++) step(t, {});
+assert.equal(P(t, 2).comboHits, 0, 'count clears once the target can act');
 console.log(`matchStats: ok (B blocks ${b.blocks}, parries ${b.parries})`);

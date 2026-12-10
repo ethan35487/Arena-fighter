@@ -66,8 +66,9 @@ const ALL = ['LLL', 'LLH', 'LHL', 'LHH', 'HLL', 'HLH', 'HHL', 'HHH'];
 
 for (const keys of ALL) {
   test(`${keys.split('').join(',')} lands all three hits as one combo`, () => {
-    const { hits, gaps } = playString(keys, 45);
+    const { hits, gaps, a } = playString(keys, 45);
     assert.equal(hits, 3, 'hits');
+    assert.equal(a.stats.bestCombo, 3, 'results-screen combo stat');
     assert.equal(gaps, 0, 'follow-ups that landed after hit-stun ended');
   });
 }
