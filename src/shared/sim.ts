@@ -212,7 +212,8 @@ const STREAK_DASH_CD_MUL = 0.85;
 export const streakTier = (p: Player) => (p.streak >= STREAK_T2 ? 2 : p.streak >= STREAK_T1 ? 1 : 0);
 const dashCdOf = (p: Player) => Math.round((DASH_COOLDOWN + modsOf(p).dashCdAdd) * (streakTier(p) >= 1 ? STREAK_DASH_CD_MUL : 1));
 const RUN_SPEED = 6; // 360 px/s (Ethan, 2026-12-08: was 420, 15% slower)
-const DASH_HEAVY_RUNUP = 0.5; // Run-up Uppercut windup speed, share of run speed (matches the Duelist preview)
+const DASH_HEAVY_RUNUP = 0.5; // dash attack windup speed floor (Run-up Uppercut, Ghost Step), share of run speed (matches the Duelist preview)
+const DASH_ATTACK_MIN = 3; // frames into a dash before J/K can turn it into a dash attack (ground) or an air attack (air)
 const RUN_ACCEL = 0.25; // fraction of the gap to top speed closed per frame (~0.13 s to full run)
 // Duelist attacking on the move (Ethan, 2026-12-07): lights move with you, heavies commit.
 const LIGHT_MOVE = 0.7; // grounded lights keep up to 70% of run speed, either way, and A/D steers them
@@ -478,12 +479,19 @@ function updatePlayer(s: GameState, p: Player) {
     case 'dash':
       p.timer++;
       // Duelist dash attack: heavy during a ground dash (Run-up Uppercut, or Ghost Step if equipped).
-      if (p.arch === 'duelist' && p.grounded && p.dashY === 0 && p.timer >= 3 && p.buffer & B.HEAVY) {
+      if (p.arch === 'duelist' && p.grounded && p.dashY === 0 && p.timer >= DASH_ATTACK_MIN && p.buffer & B.HEAVY) {
         consume(p, B.HEAVY);
         p.facing = (p.dashX >= 0 ? 1 : -1);
         p.dashCd = dashCdOf(p);
         p.chain = 0;
         startMove(s, p, slotMove(p, p.variants.dashAttack === 'ghostStep' ? 'ghostStep' : 'dashThrust'));
+        break;
+      }
+      // Duelist air dash: J/K cuts it short into the air attack (Air slash, Leaping slash) with the dash's exit speed,
+      // instead of the press waiting out the whole dash. A buffered special keeps the dash (it isn't held, see inputHold).
+      if (p.arch === 'duelist' && !p.grounded && p.timer >= DASH_ATTACK_MIN && p.buffer & (B.LIGHT | B.HEAVY) && !(p.buffer & B.SPECIAL)) {
+        endDash(p);
+        tryAttack(s, p, true);
         break;
       }
       if (p.timer >= DODGE_IFRAMES[0] && p.timer <= DODGE_IFRAMES[1] + modsOf(p).dodgeIframeAdd && !p.respawnInvuln) p.invuln = Math.max(p.invuln, 1);
@@ -494,13 +502,7 @@ function updatePlayer(s: GameState, p: Player) {
         p.vy = p.dashY * DASH_SPEED_AIR * modsOf(p).dashSpeedMul;
       }
       integrate(s, p, false);
-      if (p.timer >= DASH_FRAMES) {
-        p.vx *= 0.5;
-        p.vy *= 0.4;
-        p.mode = p.grounded ? 'idle' : 'air';
-        p.timer = 0;
-        p.dashCd = dashCdOf(p);
-      }
+      if (p.timer >= DASH_FRAMES) endDash(p);
       break;
     case 'attack':
       updateAttack(s, p);
@@ -690,6 +692,15 @@ function doubleJump(s: GameState, p: Player) {
     p.vx = d * AIR_SPEED * modsOf(p).airSpeedMul;
     p.facing = d as 1 | -1;
   }
+}
+
+/** A dash ends (run out, or cut short by an air attack): most of its speed bleeds off and the cooldown starts. */
+function endDash(p: Player) {
+  p.vx *= 0.5;
+  p.vy *= 0.4;
+  p.mode = p.grounded ? 'idle' : 'air';
+  p.timer = 0;
+  p.dashCd = dashCdOf(p);
 }
 
 function startDash(s: GameState, p: Player) {
@@ -934,7 +945,8 @@ function updateAttack(s: GameState, p: Player) {
   if ((base === 'finisher' || base === 'dashThrust') && f === p.mvStartup) p.vx = p.facing * (base === 'finisher' ? 7 : 12);
   if (base === 'finisherRecoil' && f === 1) p.vx = -p.facing * 8;
   if (base === 'riposte' && f === 5) p.vx = p.facing * 8; // the lunge in (rig root motion f5-f11)
-  if (base === 'ghostStep' && f > p.mvStartup && f <= p.mvStartup + p.mvActive) p.vx = p.facing * 13; // passes through them
+  const ghostLive = base === 'ghostStep' && f > p.mvStartup && f <= p.mvStartup + p.mvActive;
+  if (ghostLive) p.vx = p.facing * 13; // passes through them
   // Duelist string moves that travel: Passing moon-cut slides through, Sky-piercer and Rending leap hop.
   if (p.arch === 'duelist' && p.grounded) {
     if (base === 'hlh' && f === p.mvStartup) p.vx = p.facing * 11;
@@ -953,7 +965,7 @@ function updateAttack(s: GameState, p: Player) {
     const d = dirX(p);
     const air = AIR_SPEED * modsOf(p).airSpeedMul;
     if (d) p.vx = Math.max(-air, Math.min(air, p.vx + d * AIR_ACCEL * 0.6));
-  } else if (p.grounded && base !== 'sideSpecial' && !(base === 'ghostStep' && f <= p.mvStartup + p.mvActive)) {
+  } else if (p.grounded && base !== 'sideSpecial' && !ghostLive) {
     const d = dirX(p);
     if (p.arch === 'duelist' && isDuelistLight(mv.name) && !mv.aerial) {
       // light on the move: A/D drives the body up to 70% of run speed, no plant
@@ -963,9 +975,11 @@ function updateAttack(s: GameState, p: Player) {
       if (Math.abs(room) < Math.abs(p.vx)) p.vx = room; // a swing never carries you off a ledge
     } else if (p.lunge > 0 && f < p.mvStartup) {
       p.vx *= HEAVY_GLIDE; // carried heavy: glide through the windup instead of a dead stop
-    } else if (base === 'dashThrust' && f < p.mvStartup) {
-      // Run-up Uppercut: the dash bleeds off as usual, but the two strides of the windup never drop below
-      // half-run (no dead stop), then the cut surges at the strike. Never off a ledge.
+    } else if ((base === 'dashThrust' && f < p.mvStartup) || (base === 'ghostStep' && f <= p.mvStartup)) {
+      // Dash attack windup (Run-up Uppercut strides, Ghost Step glide): the dash bleeds off as usual but never
+      // drops below half-run (no dead stop), then the cut surges at the strike. Never off a ledge. At full dash
+      // speed through the windup, Ghost Step slid past anyone in close range before the cut came out.
+      // Ghost Step's surge starts the frame after its strike frame, so that frame stays in the windup (no dip).
       p.vx = p.facing * Math.max(p.vx * p.facing * 0.8, RUN_SPEED * DASH_HEAVY_RUNUP);
       const room = ledgeRoom(s, p, p.vx);
       if (Math.abs(room) < Math.abs(p.vx)) p.vx = room;
