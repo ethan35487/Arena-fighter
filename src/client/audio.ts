@@ -1,6 +1,7 @@
-// Combat sound engine: every sound is synthesised live with WebAudio (no files, no downloads).
-// Steel first: blade contact is inharmonic bar partials (a real metal ring) over a hard click and scrape,
-// hits are a cut plus a thud, swings are noise whooshes. Hard-light flavour is a faint top layer at most.
+// Combat sound engine. Blade clashes and swings are real CC0 recordings (public/sfx, credits in CREDITS.md),
+// pitched per cue and layered with synthesised weight: a low thump and an inharmonic metal ring tail.
+// Hits, footwork and the rest stay synthesised, and every sampled cue falls back to synthesis until its files load.
+// Hard-light flavour is a faint top layer at most.
 // Owns volume/mute (saved in localStorage); what plays is decided in audioMix.ts.
 import { ComboPitch, Cue, CueId, VoiceLimiter } from './audioMix';
 
@@ -14,12 +15,16 @@ const PITCH_SPREAD = 0.06;
 /** Random loudness spread per play (fraction below full) so repeats don't sound robotic. */
 const GAIN_SPREAD = 0.15;
 const NOISE_SECONDS = 1;
+/** Recorded clips live in public/sfx as <name>1.ogg .. <name><count>.ogg. */
+const SAMPLE_SETS: Record<string, number> = { clash: 10, swing: 10 };
+const SAMPLE_BASE = '/sfx/';
 
 type Osc = OscillatorType;
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
+const samples = new Map<string, AudioBuffer[]>();
 const limiter = new VoiceLimiter();
 const combos = new ComboPitch();
 let volume = readVolume();
@@ -87,6 +92,23 @@ export function unlockAudio() {
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * NOISE_SECONDS, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  void loadSamples(ctx);
+}
+
+/** Fetches and decodes every clip; a clip that fails just leaves that cue on its synthesised version. */
+async function loadSamples(c: AudioContext) {
+  for (const [name, count] of Object.entries(SAMPLE_SETS)) {
+    const bufs: AudioBuffer[] = [];
+    for (let i = 1; i <= count; i++) {
+      try {
+        const res = await fetch(`${SAMPLE_BASE}${name}${i}.ogg`);
+        bufs.push(await c.decodeAudioData(await res.arrayBuffer()));
+      } catch {
+        /* missing or undecodable clip: skipped */
+      }
+    }
+    if (bufs.length) samples.set(name, bufs);
+  }
 }
 
 interface Voice {
@@ -166,8 +188,27 @@ function whoosh(v: Voice, f0: number, f1: number, dur: number, gain: number, pea
   s.stop(t + dur + 0.02);
 }
 
-/** Steel-on-steel contact: a hard click plus a short rising scrape. */
-function steelStrike(v: Voice, gain: number) {
+/** Plays a random recorded clip of a set at a pitch ratio, low-passed so lower rates lose their hiss. Returns false when none loaded. */
+function sample(v: Voice, name: string, rate: number, gain: number, lowpass = 9000, delay = 0): boolean {
+  const set = samples.get(name);
+  if (!ctx || !set) return false;
+  const t = ctx.currentTime + delay;
+  const s = ctx.createBufferSource();
+  s.buffer = set[Math.floor(Math.random() * set.length)];
+  s.playbackRate.value = rate * v.pitch;
+  const f = ctx.createBiquadFilter();
+  f.type = 'lowpass';
+  f.frequency.value = lowpass;
+  const g = ctx.createGain();
+  g.gain.value = gain;
+  s.connect(f).connect(g).connect(v.out);
+  s.start(t);
+  return true;
+}
+
+/** Steel-on-steel contact: a recorded clash (rate < 1 = bigger blades), or the synthesised click and scrape. */
+function steelStrike(v: Voice, gain: number, rate = 1, delay = 0) {
+  if (sample(v, 'clash', rate, 0.9 * gain, 9000, delay)) return;
   noise(v, 'highpass', 5000, 4000, 0.012, 0.8 * gain);
   noise(v, 'bandpass', 2500, 7500, 0.07, 0.55 * gain, 0, 3);
   noise(v, 'bandpass', 4800, 3000, 0.05, 0.3 * gain, 0.01, 5);
@@ -197,30 +238,32 @@ const RECIPES: Record<CueId, (v: Voice) => void> = {
   riposteHit: (v) => {
     cut(v, 1.2, 100, 0.26);
     noise(v, 'lowpass', 1800, 250, 0.2, 0.6);
+    steelStrike(v, 0.8, 0.9);
     ring(v, 1500, 0.3, 0.2);
   },
   // Block: blade on a guard, damped, short so it reads as "absorbed".
   block: (v) => {
-    steelStrike(v, 0.6);
+    steelStrike(v, 0.7, 0.62);
     ring(v, 640, 0.14, 0.3);
     tone(v, 'sine', 140, 70, 0.09, 0.6);
   },
   // Clash: two blades meeting mid-swing, brighter and longer than a block.
   clash: (v) => {
-    steelStrike(v, 1);
+    steelStrike(v, 1, 0.8);
     ring(v, 1250, 0.5, 0.4);
     ring(v, 1810, 0.35, 0.18, 0.004);
     tone(v, 'sine', 160, 80, 0.07, 0.4);
   },
   // Parry: bright ring with a long decay, the "shing" of a deflection.
   parry: (v) => {
-    steelStrike(v, 1);
+    steelStrike(v, 1, 1);
     ring(v, 1720, 0.75, 0.42);
     tone(v, 'sine', 180, 80, 0.06, 0.4);
   },
   // Perfect parry: the same steel, bigger and longer, with a faint hard-light shimmer above.
   perfectParry: (v) => {
-    steelStrike(v, 1.2);
+    steelStrike(v, 1.1, 1.05);
+    steelStrike(v, 0.8, 0.72, 0.012);
     ring(v, 1720, 1.2, 0.5);
     ring(v, 2290, 0.9, 0.25, 0.006);
     tone(v, 'sine', 100, 45, 0.2, 0.8);
@@ -228,7 +271,8 @@ const RECIPES: Record<CueId, (v: Voice) => void> = {
   },
   // Guard break: a big clang, then the shield shattering.
   guardBreak: (v) => {
-    steelStrike(v, 1.2);
+    steelStrike(v, 1.2, 0.6);
+    steelStrike(v, 0.8, 0.8, 0.015);
     ring(v, 880, 0.9, 0.5);
     ring(v, 1470, 0.6, 0.25, 0.01);
     for (let i = 0; i < 3; i++) noise(v, 'bandpass', 6500 - i * 800, 3500, 0.06, 0.3, 0.06 + i * 0.07, 4);
@@ -242,14 +286,17 @@ const RECIPES: Record<CueId, (v: Voice) => void> = {
   // KO: heavy cut, a deep boom and a low steel toll.
   ko: (v) => {
     cut(v, 1.3, 90, 0.4);
+    steelStrike(v, 0.7, 0.55);
     tone(v, 'sine', 130, 30, 0.6, 1);
     noise(v, 'lowpass', 2600, 200, 0.5, 0.55);
     ring(v, 480, 0.8, 0.28, 0.02);
   },
   // Swings: a whoosh that peaks as the hitbox opens. Heavier swings are lower, longer and slower to build.
-  swing: (v) => whoosh(v, 900, 3400, 0.13, 0.5, 0.05),
+  swing: (v) => {
+    if (!sample(v, 'swing', 1.15, 0.8, 7000)) whoosh(v, 900, 3400, 0.13, 0.5, 0.05);
+  },
   heavySwing: (v) => {
-    whoosh(v, 350, 1900, 0.28, 0.75, 0.12);
+    if (!sample(v, 'swing', 0.8, 1, 5000)) whoosh(v, 350, 1900, 0.28, 0.75, 0.12);
     whoosh(v, 120, 500, 0.28, 0.35, 0.12, 0.8);
   },
   dash: (v) => {
