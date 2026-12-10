@@ -42,7 +42,11 @@ export interface GoalDef { id: string; text: string; need?: number; after?: stri
  * leap: jumps at you and throws the Leaping slash (air heavy). spar: the online bot brain.
  * baitParry: taps L the moment your heavy starts winding up, then lets go (so a feint leaves it whiffing).
  */
-export interface BotSpec { id: number; x: number; mode: 'stand' | 'attack' | 'guard' | 'leap' | 'spar' | 'baitParry'; btn?: 'light' | 'heavy'; every?: number; gap?: number }
+export interface BotSpec {
+  id: number; x: number; mode: 'stand' | 'attack' | 'guard' | 'leap' | 'spar' | 'baitParry'; btn?: 'light' | 'heavy'; every?: number; gap?: number;
+  /** Frames an attacking bot waits after you get hit or parry before it may swing again (default BOT_REST). */
+  rest?: number;
+}
 /** A demo step: wait (frames, or until your current move's combo window opens), then hold buttons. */
 export interface DemoStep { wait: number | 'chain'; btn: number; hold?: number }
 
@@ -101,6 +105,13 @@ const FEINT_PUNISH_FRAMES = 90;
 export const ADVANCED = 'Advanced';
 /** The chain drill's bot swings every this many frames, so parries land well inside the 1 s chain window. */
 const CHAIN_EVERY = 30;
+/** Breathing room (frames) an attacking bot gives you after you get hit or parry. */
+const BOT_REST = 40;
+/**
+ * The chain drill's shorter breathing room. With BOT_REST the next swing after a perfect parry landed exactly 60
+ * frames later, right on the edge of the 1 s chain window, so a chain could drop with no mistake from you.
+ */
+const CHAIN_REST = 16;
 const isAirMove = (move: string) => move.startsWith('air') || move.includes('Air');
 
 export const DRILLS: DrillDef[] = [
@@ -422,14 +433,14 @@ export const DRILLS: DrillDef[] = [
   },
   {
     id: 'chain', chapter: ADVANCED, title: 'Parry chain', keys: ['L', 'J'],
-    why: 'Parries within 1 s of each other stack: each stack widens your window and speeds up your riposte. A whiff or a hit taken clears the chain. Three stacks need four parries in a row.',
-    hint: 'Keep parrying: don’t let a full second pass between two parries',
+    why: 'Parries within 1 s of each other stack: each stack widens your window and speeds up your riposte. A whiff or a hit taken clears the chain. Three stacks need four parries in a row. Any parry keeps the chain, but only a perfect one (tapped as the ring turns white) opens the riposte.',
+    hint: 'Parry each blade, both sides. At 3 stacks wait for white, tap L, then J straight away',
     ring: true,
-    me: 700, bots: [{ id: CYAN, x: 770, mode: 'attack', btn: 'light', every: CHAIN_EVERY, gap: 62 }, { id: AMBER, x: 630, mode: 'attack', btn: 'light', every: CHAIN_EVERY, gap: 62 }],
+    me: 700, bots: [{ id: CYAN, x: 770, mode: 'attack', btn: 'light', every: CHAIN_EVERY, gap: 62, rest: CHAIN_REST }, { id: AMBER, x: 630, mode: 'attack', btn: 'light', every: CHAIN_EVERY, gap: 62, rest: CHAIN_REST }],
     goals: [
       { id: 'two', text: 'Chain 2 parries inside 1 s (1 stack)' },
       { id: 'three', text: 'Build the chain to 3 stacks (4 parries in a row)', after: 'two' },
-      { id: 'riposte', text: 'Cash it in: perfect parry, then riposte (J) with 3 stacks', after: 'three' },
+      { id: 'riposte', text: 'Cash it in at 3 stacks: perfect parry (tap on white), then J at once', after: 'three' },
     ],
     on(run, s) {
       if (s.k === 'parry') {
@@ -596,7 +607,7 @@ export class TrainingRun {
     const dx = me.x - p.x;
     const meBusy = me.mode === 'hitstun' || me.mode === 'dead' || me.invuln > 0;
     if (b.spec.mode === 'stand' || meBusy || Math.abs(me.y - p.y) > 40) {
-      if (meBusy) b.cool = Math.max(b.cool, 40); // breathing room after you get hit or parry
+      if (meBusy) b.cool = Math.max(b.cool, b.spec.rest ?? BOT_REST); // breathing room after you get hit or parry
       // a dummy walks back to its spot once things calm down, so drills never end up pinned to an edge
       if (b.idle > 50 && Math.abs(p.x - b.home) > 14) m |= b.home > p.x ? B.RIGHT : B.LEFT;
     } else if (Math.abs(dx) > (b.spec.gap ?? 62) + 18) m |= toward;

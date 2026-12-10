@@ -257,7 +257,9 @@ const PARRY_GRACE = 4; // the window runs this much longer: a tap pressed a touc
 const PARRY_STUN = 36;
 // Parry depth (Ethan, 2026-12-07), mirrored from the Duelist preview. Starting numbers, tune by feel.
 export const PERFECT_PARRY = 5; // frames after the press (0-5, so 6 frames; was 4) that count as a perfect parry
-const LATE_PARRY_STUN = 16; // a late parry only deflects: short stagger, the parrier keeps guarding
+const LATE_PARRY_STUN = 16;
+const PARRY_IFRAMES = 4; // a parry's i-frames (they hold through its hit-stop freeze)
+const PARRY_STOP = 8; // hit-stop on both sides of a perfect parry (a late parry holds half) // a late parry only deflects: short stagger, the parrier keeps guarding
 const LATE_PARRY_PUSH = 4;
 const RIPOSTE_WINDOW = 20; // after a perfect parry, a light press within this many frames is the riposte
 const MASH_WINDOW = 60; // a parry that whiffs within 1 s of the previous parry press...
@@ -602,6 +604,18 @@ function fromBehind(vic: Player, fromX: number) {
 function parryWindow(p: Player) {
   const base = p.arch === 'warden' ? WARDEN_PARRY_WINDOW : p.arch === 'duelist' ? DUELIST_PARRY_WINDOW : PARRY_WINDOW;
   return Math.max(2, base + modsOf(p).parryWindowAdd) + p.parryChain * PARRY_CHAIN_WINDOW + PARRY_GRACE;
+}
+
+/**
+ * A fresh L press made after your last parry, while that parry's brief invulnerability (and its hit-stop freeze)
+ * still runs. A second attacker's blade landing then is parried instead of passing through you, so chaining
+ * parries in a crowd works and the press isn't left to whiff. Not for respawn, burst or dash invulnerability.
+ */
+function queuedParry(s: GameState, p: Player) {
+  if (p.respawnInvuln || p.mode === 'dash' || p.guardBroken > 0) return false;
+  if (s.frame - p.parryChainAt > PARRY_IFRAMES + PARRY_STOP) return false; // these i-frames aren't a parry's (burst, respawn)
+  if (p.shieldPressFrame <= p.parryChainAt || s.frame - p.shieldPressFrame > parryWindow(p)) return false;
+  return p.mode === 'shield' || p.mode === 'parry' || (p.buffer & B.SHIELD) !== 0;
 }
 
 /** Guard or tapped parry ends. A tap that met nothing, within a second of the previous parry press, is mashing: long recovery. */
@@ -1227,14 +1241,14 @@ function resolveHits(s: GameState) {
     const touching = s.players
       .filter((vic) => vic !== att && vic.mode !== 'dead' && vic.mode !== 'out' && !att.hitIds.includes(vic.id) && overlap(box, hurtbox(vic)))
       .sort((a, b) => focusDist(att, a) - focusDist(att, b));
-    // Lights hit one fighter, the closest in the arc (a fighter with i-frames doesn't stop the swing).
+    // Lights hit one fighter, the closest in the arc (a fighter with i-frames doesn't stop the swing, unless they parry it).
     // Heavies, specials and the riposte (it cleaves, so a parry can answer a crowd) hit everyone they touch.
     const single = mv.tier === 1 && mv.name !== 'riposte';
     for (const vic of touching) {
       if (single && att.struck) break;
       const dir = mv.centred ? (vic.x >= att.x ? 1 : -1) : att.facing;
       pending.push({ att, vic, mv, dir });
-      if (single && vic.invuln <= 0) att.struck = true;
+      if (single && (vic.invuln <= 0 || queuedParry(s, vic))) att.struck = true; // a queued parry stops it too
     }
   }
   for (const h of pending) {
@@ -1283,11 +1297,13 @@ function aimAtFocus(s: GameState, p: Player, d: number) {
 
 /** Returns what happened (hit, block, parry or miss). */
 function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: number, creditId: number, fromX = att ? att.x : vic.x): 'miss' | 'block' | 'parry' | 'armor' | 'hit' {
-  if (vic.invuln > 0) return 'miss';
+  const queued = vic.invuln > 0 && queuedParry(s, vic);
+  if (vic.invuln > 0 && !queued) return 'miss';
+  if (queued) consume(vic, B.SHIELD); // this press is spent on the parry; no guard pops up after the freeze
   const cx = (vic.x + (att ? att.x : vic.x)) / 2;
   const cy = vic.y - PLAYER_H / 2;
 
-  const inParry = (vic.mode === 'shield' || vic.mode === 'parry') && s.frame - vic.shieldPressFrame <= parryWindow(vic);
+  const inParry = queued || ((vic.mode === 'shield' || vic.mode === 'parry') && s.frame - vic.shieldPressFrame <= parryWindow(vic));
   // overhead air slash: comes down over a held guard as a normal hit (a parry still catches it)
   const overGuard = !!att && isOverhead(att, mv) && !isLeap(att, mv) && !inParry;
   const heldGuard = vic.mode === 'shield' || vic.mode === 'shieldstun';
@@ -1528,10 +1544,10 @@ function parry(s: GameState, vic: Player, att: Player | null, x: number, y: numb
   if (att) addGuardPip(s, att, vic);
   if (att) setFocus(vic, att); // you're in a duel with whoever you parried
   vic.flash = perfect ? 10 : 6;
-  vic.invuln = Math.max(vic.invuln, 4);
+  vic.invuln = Math.max(vic.invuln, PARRY_IFRAMES);
   vic.shieldContact = true;
   if (att) {
-    const stop = perfect ? 8 : 4; // the clash holds a beat; equal on both sides so frame advantage is unchanged
+    const stop = perfect ? PARRY_STOP : PARRY_STOP / 2; // the clash holds a beat; equal on both sides so frame advantage is unchanged
     att.hitstop = Math.max(att.hitstop, stop);
     vic.hitstop = Math.max(vic.hitstop, stop);
   }

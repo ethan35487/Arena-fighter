@@ -381,4 +381,31 @@ test('chain drill: parry two swings in a row for stacks, then riposte at 3 stack
   assert.ok(run.done('two') && run.done('three') && run.done('riposte'));
 });
 
+test('chain drill: a human-paced player (one tap per blade, held 6 frames) clears it, with parries well inside 1 s', () => {
+  // Before: the second bot's blade slipped through the parry freeze, so the next tap whiffed and broke the chain,
+  // and after a perfect parry the next swing came exactly 60 frames later, right on the chain window's edge.
+  const run = new TrainingRun(idx('chain'));
+  let pressedFor = '';
+  let hold = 0;
+  let lastParry = -1;
+  const gaps: number[] = [];
+  for (let f = 0; f < 60 * 20 && !run.cleared; f++) {
+    const me = run.me;
+    let m = 0;
+    if (me.riposte > 0 && run.done('three')) m = B.LIGHT;
+    else {
+      const inc = run.incoming().find((i) => i.left <= 3);
+      const tag = inc ? `${inc.p.id}@${f - inc.p.moveFrame}` : '';
+      if (inc && tag !== pressedFor) { pressedFor = tag; hold = 6; m = inc.p.x > me.x ? B.RIGHT : B.LEFT; }
+    }
+    if (hold > 0) { hold--; m |= B.SHIELD; }
+    for (const e of run.tick(m)) {
+      if (e.k === 'parry' && e.v === ME) { if (lastParry >= 0) gaps.push(f - lastParry); lastParry = f; }
+      assert.ok(!(e.k === 'hit' && e.v === ME), `got hit at f${f}`);
+    }
+  }
+  assert.ok(run.cleared, JSON.stringify(run.prog));
+  assert.ok(Math.max(...gaps) <= 50, `parry gaps ${gaps}`);
+});
+
 console.log(`\ntraining tests passed (${passed})`);

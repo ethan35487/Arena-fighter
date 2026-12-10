@@ -70,6 +70,41 @@ test('back-to-back parries within 1 s build stacks, capped at 3', () => {
   assert.deepEqual(seen, [0, 1, 2, 3, PARRY_CHAIN_MAX]);
 });
 
+/**
+ * Attacker 1 jabs at frame 0, attacker 3 jabs `offset` frames later. The solo fighter holds L for 3 frames starting
+ * 2 frames before each hitbox (a perfect tap), unless `second` is false. Returns the frame's events and the cast.
+ */
+function doubleJab(offset: number, second = true) {
+  const { s, a, b, c } = crowd();
+  const ev: GameEvent[] = [];
+  for (let f = 0; f < offset + 60; f++) {
+    const press = (f >= 12 && f < 15) || (second && f >= offset + 12 && f < offset + 15);
+    tick(s, { 1: f === 0 ? B.LIGHT : 0, 3: f === offset ? B.LIGHT : 0, [SOLO]: press ? B.SHIELD : 0 });
+    ev.push(...s.events);
+  }
+  return { ev, a, b, c };
+}
+
+test('a second swing landing in the parry freeze is parried by a fresh L, and the chain grows', () => {
+  // Before: the parry's 4 i-frames (held through its 8f hit-stop) let the second blade pass through, the second
+  // press then met nothing, whiffed and broke the chain. Offsets 4-10 land inside that freeze.
+  for (const offset of [4, 7, 10]) {
+    const { ev, a, b } = doubleJab(offset);
+    const parries = ev.filter((e) => e.k === 'parry' && e.v === SOLO);
+    assert.equal(parries.length, 2, `offset ${offset}: both blades parried`);
+    assert.equal(b.parryChain, 1, `offset ${offset}: the chain kept its stack (no whiff)`);
+    assert.equal(b.damage, 0);
+    assert.equal(a.damage, 0, `offset ${offset}: the parried light stops at the parrier, it doesn't carry on`);
+    assert.ok(!ev.some((e) => e.k === 'mash'));
+  }
+});
+
+test('without a fresh press the post-parry i-frames still just let a swing pass (no free parry)', () => {
+  const { ev, b } = doubleJab(7, false);
+  assert.equal(ev.filter((e) => e.k === 'parry' && e.v === SOLO).length, 1);
+  assert.equal(b.damage, 0, 'the i-frames still protect');
+});
+
 test('the chain clears after 1 s with no parry', () => {
   const { s, b } = crowd();
   b.parryChain = 2;
