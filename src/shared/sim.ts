@@ -15,6 +15,8 @@ import { burstOuts, trackStun } from './burst';
 import { emptyStats } from './matchStats';
 import type { MatchStats } from './matchStats';
 import { canFeint, FEINT_RECOVERY, FEINTS_PER_LIFE } from './feint';
+import { LEAP_AIM_RANGE, LEAP_LAND_EARLY, LEAP_LAND_MIN, LEAP_MAX_FALL, leapArc, leapCarry } from './leapArc';
+import { BLOCK_RECOIL_FRAMES, BLOCK_RECOIL_PX, BLOCK_REVERSAL, blockLagFor } from './blockEdge';
 import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_GAP, PARRY_CHAIN_WINDOW } from './parryChain';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
@@ -126,8 +128,12 @@ export interface Player {
   guardPipTimer: number;
   /** Frames left with a broken guard: L does nothing (no guard, no parry). */
   guardBroken: number;
-  /** Frames this swing already paid for being blocked (BLOCK_LAG, once per swing). */
+  /** Frames this swing was stretched for being blocked (blockEdge.ts; grows only, so every blocker gets the edge). */
   blockLag: number;
+  /** Frames left to swing straight out of a held guard after block-stun (blockEdge.ts BLOCK_REVERSAL). */
+  blockRev: number;
+  /** Gravity of the current Leaping slash arc, px/frame^2 (leapArc.ts; 0 = not leaping). */
+  leapG: number;
   /** Combo assist: the player you last hit, were blocked by or parried (-1 = none), and frames since that contact. */
   focus: number;
   focusAge: number;
@@ -265,23 +271,20 @@ const SHIELDBREAK_STUN = 150;
 export const GUARD_PIPS = 3;
 export const GUARD_BROKEN_FRAMES = 90; // 1.5 s with no guard and no parry
 const GUARD_PIP_DECAY = 180; // a pip drains 3 s after your last one, then one every 3 s (Ethan)
-// Block cost (Ethan approved 8 Dec, from the Duelist preview): blocking keeps you alive, parrying wins. A blocked hit
-// fills the BLOCKER's own meter (turtle too long and it breaks into a stagger), pushes them back a bit further, and
-// the attacker's swing runs a few frames longer, so the blocker moves first. No stagger or knockback on the attacker.
-export const BLOCK_PIP_LIGHT = 0.25;
-export const BLOCK_PIP_HEAVY = 0.5;
+// Block cost (Ethan approved 8 Dec, halved 10 Dec): blocking keeps you alive, parrying wins. A blocked hit fills the
+// BLOCKER's own meter (turtle too long and it breaks into a stagger) and pushes them back a bit. The block edge
+// (blockEdge.ts) stretches the attacker's swing so the blocker moves first. No stagger or knockback on the attacker.
+export const BLOCK_PIP_LIGHT = 0.125;
+export const BLOCK_PIP_HEAVY = 0.25;
 // All-round guard (Ethan, 8 Dec; replaced directional guard): block and parry work from every side. A block from
 // behind costs this much more meter, so turtling in the middle of a crowd still breaks fast. 1.0 turns it off.
 export const REAR_BLOCK_PIP_MULT = 1.5;
-export const BLOCK_LAG = 5; // frames added to the attacker's recovery and link point, once per swing
-const BLOCK_PUSH = 4; // blocker slide (was 3)
+const BLOCK_PUSH = 2; // blocker slide, px/frame (was 4): the block edge recoils the attacker instead, so the punish reaches
 // Combo assist (Ethan approved 2026-12-07/08, from the Duelist preview): stick to whoever you're comboing in a crowd.
 const COMBO_KB = 0.5; // combo links push half as far and keep a grounded target on the ground (hit-stun still from full kb)
 // Overheads (Ethan, 8 Dec): Duelist air attacks hit over a held guard (a parry still beats them). The air heavy
-// (Leaping slash) hops up and over, BREAKS a guard it meets, and links into a ground combo when it connects;
-// a whiff lands into a long, punishable recovery.
-export const LEAP_HOP_V = -9.33; // 560 px/s hop on the press
-const LEAP_FWD = 5; // at least 300 px/s forward carry
+// (Leaping slash) arcs up and over from wherever it's pressed and drops onto the target (leapArc.ts), BREAKS a
+// guard it meets, and links into a ground combo when it connects; a whiff lands into a long, punishable recovery.
 export const LEAP_HIT_LAND = 4; // landing after a leap that connected (hit or guard break): act from f4
 export const LEAP_WHIFF_LAND = 34; // landing after a whiffed leap
 export const OVERHEAD_BREAK_STUN = 42; // guard-break stagger from a leap (the meter break's StaggerEnd)
@@ -330,7 +333,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0,
       feints: FEINTS_PER_LIFE, feintTimer: 0,
-      guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0,
+      guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0, blockRev: 0, leapG: 0,
       focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, stats: emptyStats(),
     };
   });
@@ -414,6 +417,7 @@ function tickTimers(s: GameState, p: Player) {
   if (p.flash > 0) p.flash--;
   if (p.riposte > 0) p.riposte--;
   if (p.feintTimer > 0) p.feintTimer--;
+  if (p.blockRev > 0) p.blockRev--;
   decayChain(s, p);
   if (p.comboTimer > 0 && --p.comboTimer === 0) p.combo = 0;
   if (p.guardBroken > 0) p.guardBroken--;
@@ -522,6 +526,8 @@ function updatePlayer(s: GameState, p: Player) {
         endGuard(s, p);
         break;
       }
+      // Block reversal: just out of block-stun, an attack comes straight out of the held guard (no guard drop).
+      if (p.blockRev > 0 && tryAttack(s, p, false)) break;
       p.timer++; // frames held: the client shows the guard bubble once it's clearly a hold
       turnGuard(p);
       p.shieldHp -= SHIELD_DRAIN;
@@ -556,6 +562,7 @@ function updatePlayer(s: GameState, p: Player) {
         // Still holding L after a blocked hit: stay in guard (a hold means a hold). The parry window
         // doesn't reopen: that needs a fresh press, and shieldContact stops a release from becoming a tap.
         const keepGuard = p.mode === 'shieldstun' && p.grounded && held(p, B.SHIELD) && p.guardBroken === 0 && p.shieldHp > 0;
+        if (p.mode === 'shieldstun') p.blockRev = BLOCK_REVERSAL;
         p.mode = keepGuard ? 'shield' : p.grounded ? 'idle' : 'air';
         if (keepGuard) p.timer = 30; // already a clear hold: the client shows the guard bubble straight away
         p.move = null;
@@ -614,6 +621,7 @@ function actionable(s: GameState, p: Player) {
   if (p.grounded && p.buffer & B.SHIELD && held(p, B.SHIELD)) {
     consume(p, B.SHIELD);
     setMode(p, 'shield', 0);
+    p.blockRev = 0; // a fresh guard: the reversal is only for the guard that just blocked
     p.vx *= 0.5;
     integrate(s, p);
     return;
@@ -818,11 +826,46 @@ function startMove(s: GameState, p: Player, mv: Move) {
   }
   if (mv.name === 'upSpecial') p.usedUpSpecial = true;
   if (mv.name === 'sideSpecial' && !p.grounded) p.usedSideSpecial = true;
-  if (isLeap(p, mv)) { // Leaping slash: a fresh hop up and over, carried forward (the leap is the tell)
-    p.vy = Math.min(p.vy, LEAP_HOP_V);
-    p.vx = p.facing * Math.max(p.vx * p.facing, LEAP_FWD);
-    p.grounded = false;
+  p.leapG = 0;
+  if (isLeap(p, mv)) startLeap(s, p);
+}
+
+/**
+ * Leaping slash: carried forward onto the fighter in front (your focus first), the current motion bends into one
+ * arc that lands as the cut finishes (leapArc.ts). No floor under the arc (over a pit): plain gravity.
+ */
+function startLeap(s: GameState, p: Player) {
+  const frames = p.mvStartup + p.mvActive - LEAP_LAND_EARLY;
+  const foe = leapTarget(s, p);
+  const air = AIR_SPEED * modsOf(p).airSpeedMul;
+  p.vx = p.facing * leapCarry(foe ? (foe.x - p.x) * p.facing : undefined, frames, p.vx * p.facing, Math.max(air, p.vx * p.facing));
+  const floor = floorBelow(s, p.x + p.vx * frames, p.y) ?? floorBelow(s, p.x, p.y);
+  const arc = floor === undefined ? { vy: p.vy, g: GRAVITY } : leapArc(floor - p.y, p.vy, frames, p.mvStartup + LEAP_LAND_MIN);
+  p.vy = arc.vy;
+  p.leapG = arc.g;
+  p.fastFall = false;
+  p.grounded = false;
+}
+
+/** Who a Leaping slash lands on: your focus if they're in front and in range, else the closest fighter in front. */
+function leapTarget(s: GameState, p: Player): Player | null {
+  const ahead = (q: Player) => (q.x - p.x) * p.facing;
+  const ok = (q: Player | null) => !!q && q !== p && q.mode !== 'dead' && q.mode !== 'out' && ahead(q) > 0 && ahead(q) <= LEAP_AIM_RANGE;
+  const f = liveFocus(s, p);
+  if (ok(f)) return f;
+  let best: Player | null = null;
+  for (const q of s.players) if (ok(q) && (!best || ahead(q) < ahead(best))) best = q;
+  return best;
+}
+
+/** y of the highest platform top at or below feet height y that spans x (undefined: nothing to land on). */
+function floorBelow(s: GameState, x: number, y: number): number | undefined {
+  let best: number | undefined;
+  for (const pl of stageOf(s).platforms) {
+    if (x < pl.x1 || x > pl.x2 || pl.y < y - 0.01) continue;
+    if (best === undefined || pl.y < best) best = pl.y;
   }
+  return best;
 }
 
 /** How far (px, signed) a grounded player can move by dx without their feet leaving the platform they stand on. */
@@ -986,7 +1029,8 @@ function updateAttack(s: GameState, p: Player) {
   }
 
   const wasGrounded = p.grounded;
-  integrate(s, p, true, MAX_FALL, base === 'upSpecial' && f < mv.startup + mv.active ? 0.5 : 1);
+  if (p.leapG > 0) integrate(s, p, true, LEAP_MAX_FALL, p.leapG / GRAVITY);
+  else integrate(s, p, true, MAX_FALL, base === 'upSpecial' && f < mv.startup + mv.active ? 0.5 : 1);
   const duelAir = p.arch === 'duelist' && mv.aerial;
   if (!wasGrounded && p.grounded && mv.aerial && f > 1 && !(duelAir && f < p.mvStartup + p.mvActive)) {
     setMode(p, 'landing', isLeap(p, mv) ? (p.moveHit ? LEAP_HIT_LAND : LEAP_WHIFF_LAND) : mv.landLag ?? 4);
@@ -1247,11 +1291,9 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
       if (att.arch === 'duelist') att.moveHit = true; // Duelist can cancel on block
     }
     vic.hitstop = 3;
-    if (att) setFocus(att, vic);
-    if (att && att.mode === 'attack' && !att.blockLag) {
-      // blocked: the rest of this swing (recovery and its link point) runs BLOCK_LAG frames longer
-      att.blockLag = BLOCK_LAG;
-      att.mvTotal += BLOCK_LAG;
+    if (att) {
+      setFocus(att, vic);
+      setFocus(vic, att); // the blocker's punish turns to whoever they blocked
     }
     if (vic.shieldHp <= 0) shieldBreak(s, vic);
     else {
@@ -1265,6 +1307,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     if (vic.mode !== 'shieldbreak' && by && addGuardPip(s, vic, by, blockPips(vic, att, mv, fromX))) {
       setMode(vic, 'shieldbreak', OVERHEAD_BREAK_STUN);
     }
+    if (att && att.mode === 'attack' && vic.mode === 'shieldstun') blockEdge(att, vic, dir);
     return 'block';
   }
 
@@ -1393,7 +1436,18 @@ function addGuardPip(s: GameState, p: Player, by: Player, n = 1) {
   return true;
 }
 
-/** Meter a block costs: half a pip for a heavy, a quarter for a light (or a projectile), more from behind. */
+/** A held block hands the blocker the next move: the attacker's swing is stretched and they recoil a little. */
+function blockEdge(att: Player, vic: Player, dir: number) {
+  const lag = blockLagFor(att, vic.timer);
+  if (lag > att.blockLag) { // a second blocker in the same swing gets the edge too
+    att.mvTotal += lag - att.blockLag;
+    att.blockLag = lag;
+  }
+  att.stickPx = -dir * BLOCK_RECOIL_PX;
+  att.stickStep = BLOCK_RECOIL_PX / BLOCK_RECOIL_FRAMES;
+}
+
+/** Meter a block costs: BLOCK_PIP_HEAVY for a heavy, BLOCK_PIP_LIGHT for a light (or a projectile), more from behind. */
 function blockPips(vic: Player, att: Player | null, mv: Move, fromX: number) {
   const base = blockedHeavy(att, mv) ? BLOCK_PIP_HEAVY : BLOCK_PIP_LIGHT;
   return fromBehind(vic, fromX) ? base * REAR_BLOCK_PIP_MULT : base;

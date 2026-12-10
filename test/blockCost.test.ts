@@ -1,8 +1,9 @@
-// Block cost (Ethan approved 8 Dec): blocks fill the blocker's own guard meter (light 1/4, heavy 1/2),
-// a meter broken by blocking staggers them, and a blocked swing recovers BLOCK_LAG frames later.
+// Block cost (Ethan approved 8 Dec, halved 10 Dec): blocks fill the blocker's own guard meter (light 1/8, heavy 1/4),
+// a meter broken by blocking staggers them, and a blocked swing recovers at least BLOCK_LAG frames later.
 // Run: npx tsx test/blockCost.test.ts
 import assert from 'node:assert/strict';
-import { createMatch, step, GameEvent, GameState, BLOCK_LAG, BLOCK_PIP_LIGHT, BLOCK_PIP_HEAVY } from '../src/shared/sim';
+import { createMatch, step, GameEvent, GameState, BLOCK_PIP_LIGHT, BLOCK_PIP_HEAVY } from '../src/shared/sim';
+import { BLOCK_LAG } from '../src/shared/blockEdge';
 import { B } from '../src/shared/input';
 
 let passed = 0;
@@ -47,7 +48,9 @@ function swingIntoGuard(btn: number, pips = 0) {
   return { s, a, b, ev, total };
 }
 
-test('a blocked light fills a quarter pip of the blocker, a heavy half', () => {
+test('a blocked light fills an eighth of a pip of the blocker, a heavy a quarter', () => {
+  assert.equal(BLOCK_PIP_LIGHT, 0.125);
+  assert.equal(BLOCK_PIP_HEAVY, 0.25);
   const l = swingIntoGuard(B.LIGHT);
   assert.ok(l.ev.some((e) => e.k === 'block'), 'light was blocked');
   assert.equal(l.b.guardPips, BLOCK_PIP_LIGHT);
@@ -56,18 +59,18 @@ test('a blocked light fills a quarter pip of the blocker, a heavy half', () => {
   assert.equal(h.b.guardPips, BLOCK_PIP_HEAVY);
 });
 
-test('a blocked swing runs BLOCK_LAG frames longer, once', () => {
+test('a blocked swing runs at least BLOCK_LAG frames longer', () => {
   const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }, { id: 2, name: 'B', arch: 'duelist' }]);
   run(s, 5);
   const a = P(s, 1);
   step(s, { 1: B.LIGHT });
   const whiff = a.mvTotal;
   const blocked = swingIntoGuard(B.LIGHT);
-  assert.equal(blocked.total, whiff + BLOCK_LAG);
+  assert.ok(blocked.total >= whiff + BLOCK_LAG, `${blocked.total} vs whiff ${whiff}`);
 });
 
 test('blocking into a full meter breaks guard into a stagger', () => {
-  const { b, ev } = swingIntoGuard(B.HEAVY, 2.5);
+  const { b, ev } = swingIntoGuard(B.HEAVY, 3 - BLOCK_PIP_HEAVY);
   assert.ok(ev.some((e) => e.k === 'guardbreak'), 'guard broke');
   assert.ok(b.guardBroken > 0);
   assert.equal(b.guardPips, 0);
