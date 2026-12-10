@@ -56,6 +56,13 @@ export const NEUTRAL_MODS: PerkMods = {
 
 export const MAX_PERKS = 3;
 
+/** Ready-made builds for players who don't want to tinker. Each is a legal loadout (3 tags, all different). */
+export const PERK_PRESETS: { name: string; blurb: string; perks: PerkDef['id'][] }[] = [
+  { name: 'Starter', blurb: 'Fast dash, sturdy guard, longer chains', perks: ['perk:snap-dash', 'perk:bulwark', 'perk:chain-link'] },
+  { name: 'Hunter', blurb: 'Chase the leader through the air', perks: ['perk:bounty-hunter', 'perk:featherframe', 'perk:snap-dash'] },
+  { name: 'Wall', blurb: 'Hard to launch, sharp parries', perks: ['perk:anchor-core', 'perk:hair-trigger', 'perk:chain-link'] },
+];
+
 const ALL_PERKS: PerkDef[] = [
   // Starters: everyone has these from match one, so a new player's loadout is never empty.
   {
