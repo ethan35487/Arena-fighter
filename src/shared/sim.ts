@@ -121,6 +121,8 @@ export interface Player {
   parryChainAt: number;
   /** Duelist heavy out of a run: px of carried momentum still to spend as a lunge over the strike. */
   lunge: number;
+  /** The current move came out of another attack (a combo-tree route or a cancel), not from neutral. */
+  linked: boolean;
   /** Feint sidegrade (feint.ts): feints left this life, and frames left of the current feint's recovery (0 = none). */
   feints: number;
   feintTimer: number;
@@ -304,12 +306,22 @@ export const isLeap = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial
 const isAirSlash = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && mv.tier === 1;
 const STICKY_MOVES = new Set(['jab', 'sideLight', 'hl', 'ghostStep']); // the light links (Duelist L1, L2, Pommel, dash light)
 // The Duelist's heavy links (Overhead chop H, Rising crescent H,H) hold the target too, so the H branch can carry on:
-// they used to knock a grounded foe ~150 px away, out of reach of every follow-up. Only below this much damage (%),
-// so a lone heavy at kill percent still launches; enders always launch.
+// they used to knock a grounded foe ~150 px away, out of reach of every follow-up. The opener (H) holds only below
+// this much damage (%), so a lone heavy at kill percent still launches (and the H strings end there). H,H always holds
+// a target still on the floor: it used to launch once the opener pushed the foe past 80%, dropping H,H,x from ~67%.
 const DUELIST_STICKY_HEAVIES = new Set(['sideHeavy', 'hh']);
 export const HEAVY_LINK_MAX_DAMAGE = 80;
+const HELD_AT_ANY_DAMAGE = new Set(['hh']);
+// The Rising launcher (L,H) pops a foe to the height it does at 0% whatever their damage, when it comes out of a
+// string: its knockback grew with damage, so from ~30% it threw them over L,H,L and L,H,H and the L,H branch dropped.
+// Up + K on its own still scales (a kill move).
+const FIXED_LAUNCH_LINKS = new Set(['upHeavy']);
 const STICK_GAP = 46; // after a link the attacker slides toward this distance (feet to feet)...
 const STICK_MAX = 16; // ...by at most this many px...
+// ...or steps BACK by up to this many px when the hit landed with the bodies overlapping or the target behind you
+// (no body collision: holding forward through a light string, or a foe running in, put you past them and the next
+// link swung at air). A light on the move can't walk you closer than STICK_GAP to a target you hold in hit-stun.
+const STICK_BACK_MAX = 60;
 const STICK_FRAMES = 6; // ...over this many frames once the hit-stop ends
 const GROUND_HITSTUN_SLIDE = 1 / (1 - 0.82); // how far a grounded flinch slides, per px/frame of knockback
 export const FOCUS_RANGE = 200; // (was 160) feet-to-feet distance within which your next swing turns to your focus
@@ -347,7 +359,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       combo: 0, comboTimer: 0,
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, holdLight: [0, 0], holdHeavy: [0, 0], respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
-      riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0,
+      riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0, linked: false,
       feints: FEINTS_PER_LIFE, feintTimer: 0,
       guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0, blockRev: 0, leapG: 0,
       focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, stats: emptyStats(),
@@ -423,7 +435,7 @@ export function step(s: GameState, inputs: Record<number, number>): void {
 function tickTimers(s: GameState, p: Player) {
   p.focusAge++;
   if (p.stickPx !== 0) {
-    const step = Math.sign(p.stickPx) * Math.min(Math.abs(p.stickPx), p.stickStep);
+    const step = Math.sign(p.stickPx) * Math.min(Math.abs(p.stickPx), Math.abs(p.stickStep));
     p.stickPx -= step;
     if (p.grounded) p.x += ledgeRoom(s, p, step);
   }
@@ -808,6 +820,7 @@ function startMove(s: GameState, p: Player, mv: Move) {
     if (p.mode === 'attack') startup = Math.max(1, startup - node.link);
   }
   if (mv.name === 'riposte') startup = chainedRiposteStartup(p, startup);
+  p.linked = p.mode === 'attack';
   p.route = '';
   p.riposte = 0; // any attack spends the riposte window
   // Duelist grounded swings (not dash attacks). Facing was set from the held direction on the press
@@ -1018,6 +1031,7 @@ function updateAttack(s: GameState, p: Player) {
       // light on the move: A/D drives the body up to 70% of run speed, no plant
       if (d) p.vx += (d * LIGHT_MOVE * RUN_SPEED - p.vx) * RUN_ACCEL;
       else p.vx *= RUN_STOP;
+      p.vx = stringSpacing(s, p, p.vx);
       const room = ledgeRoom(s, p, p.vx);
       if (Math.abs(room) < Math.abs(p.vx)) p.vx = room; // a swing never carries you off a ledge
     } else if (p.lunge > 0 && f < p.mvStartup) {
@@ -1253,6 +1267,14 @@ export function liveFocus(s: GameState, p: Player): Player | null {
   return f;
 }
 
+/** Caps a light-on-the-move's speed so it stops STICK_GAP short of a grounded foe you hold in hit-stun in front of you. */
+function stringSpacing(s: GameState, p: Player, vx: number): number {
+  const t = liveFocus(s, p);
+  if (!t || t.mode !== 'hitstun' || !t.grounded || t.lastHitBy !== p.id || vx * p.facing <= 0) return vx;
+  const room = (t.x - p.x) * p.facing - STICK_GAP;
+  return p.facing * Math.max(0, Math.min(vx * p.facing, room));
+}
+
 function setFocus(p: Player, target: Player) {
   p.focus = target.id;
   p.focusAge = 0;
@@ -1374,7 +1396,8 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     }
   }
 
-  const kb = (mv.base + vic.damage * mv.growth) * modsOf(vic).kbTakenMul * (src ? (vic.id === s.leader ? modsOf(src).leaderKbMul : modsOf(src).otherKbMul) : 1);
+  const fixedLaunch = att?.arch === 'duelist' && att.linked && FIXED_LAUNCH_LINKS.has(mv.name);
+  const kb = (mv.base + (fixedLaunch ? 0 : vic.damage * mv.growth)) * modsOf(vic).kbTakenMul * (src ? (vic.id === s.leader ? modsOf(src).leaderKbMul : modsOf(src).otherKbMul) : 1);
   const rad = (mv.angle * Math.PI) / 180;
   let lx = Math.cos(rad) * dir;
   let ly = Math.sin(rad); // y-up
@@ -1391,7 +1414,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     ly = ny;
   }
   // Combo links push only a little and keep a grounded target on the ground; the attacker slides after them.
-  const heavyLink = att?.arch === 'duelist' && DUELIST_STICKY_HEAVIES.has(mv.name) && prevDamage < HEAVY_LINK_MAX_DAMAGE;
+  const heavyLink = att?.arch === 'duelist' && DUELIST_STICKY_HEAVIES.has(mv.name) && (prevDamage < HEAVY_LINK_MAX_DAMAGE || HELD_AT_ANY_DAMAGE.has(mv.name));
   const link = STICKY_MOVES.has(mv.name) || heavyLink;
   const sticky = !!att && att.grounded && vic.grounded && link;
   if (sticky) {
@@ -1400,7 +1423,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     vic.vx = lx * push * COMBO_KB;
     vic.vy = 0;
     const drift = Math.abs(vic.vx) * GROUND_HITSTUN_SLIDE;
-    const px = Math.max(0, Math.min(STICK_MAX, Math.abs(vic.x - att!.x) + drift - STICK_GAP));
+    const px = Math.max(-STICK_BACK_MAX, Math.min(STICK_MAX, (vic.x - att!.x) * dir + drift - STICK_GAP));
     att!.stickPx = dir * px;
     att!.stickStep = px / STICK_FRAMES;
   } else if (att && isLeap(att, mv)) {
