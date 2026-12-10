@@ -1157,6 +1157,7 @@ function resolveClashes(s: GameState) {
       if (!overlap(ra, rb) && !trade) continue;
       for (const [P, Q] of [[A, B], [B, A]]) {
         P.hitIds.push(Q.id);
+        P.airWhiff = false; // a clash is contact, not a whiff
         P.facing = Q.x >= P.x ? 1 : -1;
         setMode(P, 'clash', CLASH_STUN);
         P.route = '';
@@ -1349,7 +1350,9 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   const link = STICKY_MOVES.has(mv.name) || heavyLink;
   const sticky = !!att && att.grounded && vic.grounded && link;
   if (sticky) {
-    vic.vx = lx * kb * COMBO_KB;
+    // a heavy link pushes as if at 0% (perks still scale it), so the string still reaches at any damage
+    const push = heavyLink ? (kb * mv.base) / (mv.base + vic.damage * mv.growth) : kb;
+    vic.vx = lx * push * COMBO_KB;
     vic.vy = 0;
     const drift = Math.abs(vic.vx) * GROUND_HITSTUN_SLIDE;
     const px = Math.max(0, Math.min(STICK_MAX, Math.abs(vic.x - att!.x) + drift - STICK_GAP));
@@ -1366,7 +1369,9 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   if (vic.grounded && vic.vy < 0) vic.grounded = false;
   // Duelist string moves hold the target for at least the rig's stun, so strings combo at low damage.
   const minStun = att && att.arch === 'duelist' ? duelistNode(mv.name)?.stun ?? 0 : 0;
-  setMode(vic, 'hitstun', Math.min(HITSTUN_MAX, Math.max(minStun, Math.floor(kb * 1.6) + 4)));
+  // A held heavy link stuns for exactly its string stun: enough for the follow-up, no free combo near the 80% cutoff.
+  const stun = sticky && heavyLink ? minStun : Math.max(minStun, Math.floor(kb * 1.6) + 4);
+  setMode(vic, 'hitstun', Math.min(HITSTUN_MAX, stun));
   vic.fastFall = false;
   vic.pendingAirJump = 0;
   vic.usedUpSpecial = false; // getting hit gives your recovery back

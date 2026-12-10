@@ -59,6 +59,15 @@ for (const keys of ['LLL', 'LLH', 'LHL', 'LHH', 'HLL', 'HLH', 'HHL', 'HHH']) {
   });
 }
 
+// Mid damage: the launcher (L,H) throws them higher as damage grows, so only the grounded strings are held to this.
+for (const keys of ['LLL', 'LLH', 'HLL', 'HLH', 'HHL', 'HHH']) {
+  test(`${keys.split('').join(',')} still combos at 60%`, () => {
+    const { hits, gaps } = playString(keys, 45, 60);
+    assert.equal(hits, 3, 'hits');
+    assert.equal(gaps, 0, 'follow-ups that landed after hit-stun ended');
+  });
+}
+
 test(`a lone heavy still launches at ${HEAVY_LINK_MAX_DAMAGE}%+ (the link hold is for low damage only)`, () => {
   const low = playString('H', 45, 0);
   const high = playString('H', 45, HEAVY_LINK_MAX_DAMAGE);
