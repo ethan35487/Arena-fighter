@@ -3,7 +3,8 @@
 // Run: npx tsx test/training.test.ts
 import assert from 'node:assert/strict';
 import { B } from '../src/shared/input';
-import { DRILLS, TrainingRun, CYAN, AMBER, ME, enderOf } from '../src/shared/training';
+import { ADVANCED, DRILLS, TrainingRun, CYAN, AMBER, ME, enderOf } from '../src/shared/training';
+import { TRAINING_IDS } from '../src/shared/trainingReward';
 import { duelistNode } from '../src/shared/duelistTree';
 import type { Player } from '../src/shared/sim';
 
@@ -63,7 +64,7 @@ const parryBrain = (p: Pilot) => {
 };
 
 test('fourteen drills, every goal has text, ids are unique', () => {
-  assert.equal(DRILLS.length, 14);
+  assert.equal(DRILLS.length, 15);
   assert.equal(new Set(DRILLS.map((d) => d.id)).size, DRILLS.length);
   for (const d of DRILLS) {
     assert.equal(new Set(d.goals.map((g) => g.id)).size, d.goals.length, d.id);
@@ -360,6 +361,24 @@ test('feint drill: feint a heavy to bait the parry, then punish the whiff', () =
     return 0;
   });
   assert.ok(run.done('feint') && run.done('punish'));
+});
+
+test('Advanced drills are optional: they sit after the core drills and do not count toward the reward', () => {
+  const adv = DRILLS.filter((d) => d.chapter === ADVANCED).map((d) => d.id);
+  assert.deepEqual(adv, ['feint', 'chain']);
+  assert.deepEqual(DRILLS.slice(-2).map((d) => d.id), adv);
+  assert.equal(TRAINING_IDS.length, DRILLS.length - adv.length);
+  assert.ok(adv.every((id) => !TRAINING_IDS.includes(id)));
+});
+
+test('chain drill: parry two swings in a row for stacks, then riposte at 3 stacks', () => {
+  const run = new TrainingRun(idx('chain'));
+  play(run, (p) => {
+    if (p.me.riposte > 0 && run.done('three')) return p.tap(B.LIGHT);
+    const inc = run.incoming().find((i) => i.left <= 2);
+    return inc ? p.tap(B.SHIELD) | p.toward(inc.p) : 0;
+  });
+  assert.ok(run.done('two') && run.done('three') && run.done('riposte'));
 });
 
 console.log(`\ntraining tests passed (${passed})`);

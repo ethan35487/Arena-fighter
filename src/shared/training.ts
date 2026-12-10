@@ -11,6 +11,7 @@ import { DEFAULT_CONFIG, GameConfig } from './config';
 import { STAGE } from './stage';
 import { duelistNode } from './duelistTree';
 import { emptyLoadout } from './progression';
+import { PARRY_CHAIN_MAX } from './parryChain';
 import { FEINT_VARIANT, FEINTS_PER_LIFE } from './feint';
 import { botInput, BotBrain } from '../../server/bot';
 
@@ -96,6 +97,10 @@ const GUARD_RANGE = 240;
 const BAIT_HOLD = 14;
 /** A hit counts as a feint punish if it lands within this many frames (1.5 s) of the feint. */
 const FEINT_PUNISH_FRAMES = 90;
+/** Training chapter for optional drills: they don't count toward the completion reward. */
+export const ADVANCED = 'Advanced';
+/** The chain drill's bot swings every this many frames, so parries land well inside the 1 s chain window. */
+const CHAIN_EVERY = 30;
 const isAirMove = (move: string) => move.startsWith('air') || move.includes('Air');
 
 export const DRILLS: DrillDef[] = [
@@ -266,25 +271,6 @@ export const DRILLS: DrillDef[] = [
     },
   },
   {
-    id: 'feint', chapter: 'Defend', title: 'Feint', keys: ['K', 'I', 'J'], feint: true,
-    why: 'Tap I while a heavy winds up and it cancels into a fake. A bot that parries on the windup swings its parry at nothing, and you get 8 frames with no guard of your own to cash in before it recovers. You have 3 per life in a match.',
-    hint: 'Start a heavy (K), tap I mid-windup, then hit {Cyan} once their parry whiffs',
-    me: 700, bots: [{ id: CYAN, x: 790, mode: 'baitParry', gap: 62 }],
-    goals: [
-      { id: 'feint', text: 'Start a heavy (K) and cancel it with I' },
-      { id: 'punish', text: 'Punish: hit {Cyan} right after their parry whiffs', need: 2, after: 'feint' },
-    ],
-    on(run, s) {
-      if (s.k === 'feint') { run.bump('feint'); run.flags.feintAt = run.frames; }
-      if (s.k === 'hit' && s.v === CYAN && run.frames - Number(run.flags.feintAt ?? -999) <= FEINT_PUNISH_FRAMES) {
-        run.flags.feintAt = -999;
-        run.bump('punish');
-      }
-      if (s.k === 'gotHit') run.toast('Tap I during the windup, before the blade comes out');
-    },
-    update(run) { run.me.feints = FEINTS_PER_LIFE; },
-  },
-  {
     id: 'break', chapter: 'Defend', title: 'Guard break', keys: ['L', 'J', 'K'],
     why: 'Every parry you suffer fills a pip. The third shatters your guard for 1.5 s. It works on you too.',
     me: 700, bots: [{ id: CYAN, x: 800, mode: 'attack', btn: 'heavy', every: 96, gap: 62 }],
@@ -413,6 +399,49 @@ export const DRILLS: DrillDef[] = [
     on(run, s) {
       if (s.k === 'hit') { run.bump('hits'); if (s.stringLen >= 3) run.bump('string'); }
       if (s.k === 'parry') run.bump('parry');
+    },
+  },
+  {
+    id: 'feint', chapter: ADVANCED, title: 'Feint', keys: ['K', 'I', 'J'], feint: true,
+    why: 'Tap I while a heavy winds up and it cancels into a fake. A bot that parries on the windup swings its parry at nothing, and you get 8 frames with no guard of your own to cash in before it recovers. You have 3 per life in a match.',
+    hint: 'Start a heavy (K), tap I mid-windup, then hit {Cyan} once their parry whiffs',
+    me: 700, bots: [{ id: CYAN, x: 790, mode: 'baitParry', gap: 62 }],
+    goals: [
+      { id: 'feint', text: 'Start a heavy (K) and cancel it with I' },
+      { id: 'punish', text: 'Punish: hit {Cyan} right after their parry whiffs', need: 2, after: 'feint' },
+    ],
+    on(run, s) {
+      if (s.k === 'feint') { run.bump('feint'); run.flags.feintAt = run.frames; }
+      if (s.k === 'hit' && s.v === CYAN && run.frames - Number(run.flags.feintAt ?? -999) <= FEINT_PUNISH_FRAMES) {
+        run.flags.feintAt = -999;
+        run.bump('punish');
+      }
+      if (s.k === 'gotHit') run.toast('Tap I during the windup, before the blade comes out');
+    },
+    update(run) { run.me.feints = FEINTS_PER_LIFE; },
+  },
+  {
+    id: 'chain', chapter: ADVANCED, title: 'Parry chain', keys: ['L', 'J'],
+    why: 'Parries within 1 s of each other stack: each stack widens your window and speeds up your riposte. A whiff or a hit taken clears the chain. Three stacks need four parries in a row.',
+    hint: 'Keep parrying: don’t let a full second pass between two parries',
+    ring: true,
+    me: 700, bots: [{ id: CYAN, x: 770, mode: 'attack', btn: 'light', every: CHAIN_EVERY, gap: 62 }, { id: AMBER, x: 630, mode: 'attack', btn: 'light', every: CHAIN_EVERY, gap: 62 }],
+    goals: [
+      { id: 'two', text: 'Chain 2 parries inside 1 s (1 stack)' },
+      { id: 'three', text: 'Build the chain to 3 stacks (4 parries in a row)', after: 'two' },
+      { id: 'riposte', text: 'Cash it in: perfect parry, then riposte (J) with 3 stacks', after: 'three' },
+    ],
+    on(run, s) {
+      if (s.k === 'parry') {
+        const stacks = run.me.parryChain;
+        if (stacks >= 1) run.bump('two');
+        if (stacks >= PARRY_CHAIN_MAX) run.bump('three');
+        if (stacks >= 1) run.toast(`Chain x${stacks}`);
+        run.flags.ripArmed = s.perfect && stacks >= PARRY_CHAIN_MAX;
+      }
+      if (s.k === 'hit' && s.riposte && run.flags.ripArmed) { run.flags.ripArmed = false; run.bump('riposte'); }
+      if (s.k === 'gotHit') run.toast('Chain broken: tap L as the ring turns white');
+      if (s.k === 'mash') run.toast('Mashed: one clean tap per swing');
     },
   },
 ];
@@ -684,3 +713,6 @@ export class TrainingRun {
     return out;
   }
 }
+
+/** The core drills, which earn the completion reward. */
+export const CORE_DRILLS = DRILLS.filter((d) => d.chapter !== ADVANCED);

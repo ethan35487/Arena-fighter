@@ -7,9 +7,9 @@ import type { Arch } from './sim';
 import { isUnlocked, moveUnlocksFor, MAX_LEVEL, Profile, TrainingProgress, Unlock, UnlockId } from './progression';
 import { COSMETICS, Cosmetic, cosmeticsFor, SLOTS } from './cosmetics';
 import { PERK_UNLOCKS } from './perks';
-import { DRILLS } from './training';
+import { CORE_DRILLS } from './training';
 
-export const TRAINING_IDS: string[] = DRILLS.map((d) => d.id);
+export const TRAINING_IDS: string[] = CORE_DRILLS.map((d) => d.id);
 
 const progress = (p: Profile): TrainingProgress => p.training ?? { cleared: [], picks: [] };
 

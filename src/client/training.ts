@@ -8,7 +8,7 @@ import type { Profile } from '../shared/progression';
 import { claimReward, clearedCount, markCleared, rewardClaimed, rewardNames, rewardOptions, trainingComplete, TRAINING_IDS } from '../shared/trainingReward';
 import { PLAYER_H } from '../shared/stage';
 import { PERFECT_PARRY } from '../shared/sim';
-import { DRILLS, TrainingRun, GATES, LOW_PLATFORMS, ME } from '../shared/training';
+import { ADVANCED, CORE_DRILLS, DRILLS, TrainingRun, GATES, LOW_PLATFORMS, ME } from '../shared/training';
 import { TRIMS, TRIM_CSS } from './render';
 import type { Keyboard } from './keys';
 
@@ -104,7 +104,7 @@ export class Training {
     $('tr-reward').classList.add('hidden');
     $('tr-menu').classList.remove('hidden');
     const cleared = this.deps.profile().training?.cleared ?? [];
-    $('tr-list').innerHTML = DRILLS.map((d, i) => `<li><button data-drill="${i}"><span class="num">${pad(i + 1)}</span><span>${d.title}<small>${d.chapter}${cleared.includes(d.id) ? ' · cleared' : ''}</small></span></button></li>`).join('');
+    $('tr-list').innerHTML = DRILLS.map((d, i) => `${i === CORE_DRILLS.length ? `<li class="tr-sec"><b>${ADVANCED}</b> Optional. These don’t count toward the reward.</li>` : ''}<li><button data-drill="${i}"><span class="num">${pad(i + 1)}</span><span>${d.title}<small>${d.chapter}${cleared.includes(d.id) ? ' · cleared' : ''}</small></span></button></li>`).join('');
     this.renderRewardBoxes();
     $('tr-list').querySelectorAll<HTMLButtonElement>('[data-drill]').forEach((b) => b.addEventListener('click', () => this.start(+b.dataset.drill!)));
     $('tr-start').focus();
@@ -125,7 +125,8 @@ export class Training {
   private restart() { if (this.run) this.start(this.run.index); }
   private next() {
     if (!this.run) return;
-    if (this.run.index >= DRILLS.length - 1) this.finish();
+    const lastCore = this.run.index === CORE_DRILLS.length - 1;
+    if (lastCore || this.run.index >= DRILLS.length - 1) this.finish();
     else this.start(this.run.index + 1);
   }
   private demo() {
@@ -139,7 +140,7 @@ export class Training {
     $('tr-hud').classList.add('hidden');
     const total = this.times.reduce<number>((a, b) => a + (b ?? 0), 0);
     $('tr-total').textContent = `${Math.floor(total / 60)}:${pad(Math.round(total % 60))}`;
-    $('tr-times').innerHTML = DRILLS.map((d, i) => `<li><span>${pad(i + 1)} ${d.title}</span><b>${this.times[i] !== undefined ? this.times[i]!.toFixed(1) + ' s' : 'skipped'}</b></li>`).join('');
+    $('tr-times').innerHTML = DRILLS.map((d, i) => d.chapter === ADVANCED && this.times[i] === undefined ? '' : `<li><span>${pad(i + 1)} ${d.title}</span><b>${this.times[i] !== undefined ? this.times[i]!.toFixed(1) + ' s' : 'skipped'}</b></li>`).join('');
     $('tr-done').classList.remove('hidden');
     this.renderRewardBoxes();
     $('tr-again').focus();
@@ -249,7 +250,7 @@ export class Training {
     const unlocked = !trainingComplete(before) && trainingComplete(after);
     this.clearing = 1.5;
     this.sfx('clear');
-    const last = run.index === DRILLS.length - 1;
+    const last = run.index === CORE_DRILLS.length - 1;
     this.flash('tr-banner', `<span class="big">${last ? 'TRAINING CLEAR' : 'CLEAR'}</span><span class="sub">${run.drill.title} · ${secs.toFixed(1)} s${unlocked ? ' · REWARD UNLOCKED' : ''}</span>`);
     this.renderProgress();
   }
