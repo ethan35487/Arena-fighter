@@ -148,6 +148,7 @@
     <div id="banner"></div>
     <div id="hud"></div>
     <div id="help-hint">H: controls</div>
+    <button id="open-pause" class="pause-btn" aria-label="Open match menu" title="Menu (Esc)">&#9776;</button>
     <!-- Training (local drills, see src/client/training.ts) -->
     <div id="tr-hud" class="hidden">
       <div id="tr-prog"></div>
@@ -261,6 +262,19 @@
         <div><h3>Stuck in a combo?</h3><p>Nobody stays in hit-stun for more than 1.5 s. Then you burst out with a shockwave that pushes everyone nearby away.</p></div>
         <div><h3>Recover</h3><p><kbd>W</kbd>+<kbd>I</kbd> carries you back when you're knocked off. Hold a direction while launched to bend your angle.</p></div>
       </div>
+    </div>
+  </section>
+
+  <!-- In-match menu: the match keeps running behind it (online, no pausing) -->
+  <section id="pause" class="overlay hidden" role="dialog" aria-label="Match menu">
+    <div class="panel pause-panel">
+      <h2>Match menu</h2>
+      <p class="muted">The match keeps running. Your fighter is standing still while this is open.</p>
+      <button id="pause-resume" class="primary">Resume <kbd>Esc</kbd></button>
+      <button id="pause-controls">Controls</button>
+      <div class="check"><label for="pause-volume">Volume</label> <input type="range" id="pause-volume" min="0" max="100" step="5" /> <label><input type="checkbox" id="pause-mute" /> Mute</label></div>
+      <button id="pause-leave" class="danger">Leave match</button>
+      <p id="pause-confirm" class="muted hidden">Leave and give up your spot? <button id="pause-leave-yes" class="danger">Yes, leave</button> <button id="pause-leave-no">Stay</button></p>
     </div>
   </section>
 

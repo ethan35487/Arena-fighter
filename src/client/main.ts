@@ -399,6 +399,7 @@ function loop(now: number) {
       if (c) netStats.correction(Math.hypot(c.dx, c.dy));
     }
   }
+  $('open-pause').classList.toggle('hidden', !inOnlineMatch());
   if (predictor?.state && !training.active) updateHud(predictor.state);
   updateStats(now);
   requestAnimationFrame(loop);
@@ -571,7 +572,7 @@ function openControls() {
 }
 function closeControls() {
   $('controls').classList.add('hidden');
-  keys.enabled = !$('game-screen').classList.contains('hidden');
+  keys.enabled = !$('game-screen').classList.contains('hidden') && !overlayOpen('pause');
 }
 $('open-controls').addEventListener('click', openControls);
 $('open-controls-2').addEventListener('click', openControls);
@@ -606,8 +607,57 @@ keys.onKey = (code) => {
     else closeControls();
   }
 };
+// Registered before the Controls Esc handler so Esc inside Controls only closes Controls.
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Escape' || e.repeat || keys.rebinding || overlayOpen('controls')) return;
+  if (overlayOpen('pause')) closePause();
+  else openPause();
+});
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && !$('controls').classList.contains('hidden') && !keys.rebinding) closeControls();
+});
+
+// ---------------------------------------------------------------- in-match menu
+// Online matches cannot pause, so this is an overlay: inputs are blocked, the fighter stands still.
+const inOnlineMatch = () => !!predictor && !training.active && !overlayOpen('results') && !$('game-screen').classList.contains('hidden');
+function openPause() {
+  if (!inOnlineMatch() || overlayOpen('pause')) return;
+  $<HTMLInputElement>('pause-volume').value = String(Math.round(getVolume() * 100));
+  $<HTMLInputElement>('pause-mute').checked = isMuted();
+  $('pause-confirm').classList.add('hidden');
+  $('pause').classList.remove('hidden');
+  keys.enabled = false;
+  $('pause-resume').focus();
+}
+function closePause() {
+  $('pause').classList.add('hidden');
+  keys.enabled = !overlayOpen('controls');
+}
+function leaveMatch() {
+  closePause();
+  net.leave();
+  if (game) {
+    game.destroy(true);
+    game = null;
+    scene = null;
+  }
+  predictor = null;
+  roomCode = '';
+  show('menu');
+}
+$('open-pause').addEventListener('click', openPause);
+$('pause-resume').addEventListener('click', closePause);
+$('pause-controls').addEventListener('click', openControls);
+$('pause-leave').addEventListener('click', () => $('pause-confirm').classList.remove('hidden'));
+$('pause-leave-no').addEventListener('click', () => $('pause-confirm').classList.add('hidden'));
+$('pause-leave-yes').addEventListener('click', leaveMatch);
+$<HTMLInputElement>('pause-volume').addEventListener('input', (e) => {
+  setVolume(Number((e.target as HTMLInputElement).value) / 100);
+  $<HTMLInputElement>('volume').value = (e.target as HTMLInputElement).value;
+});
+$<HTMLInputElement>('pause-mute').addEventListener('change', (e) => {
+  setMuted((e.target as HTMLInputElement).checked);
+  $<HTMLInputElement>('mute').checked = (e.target as HTMLInputElement).checked;
 });
 
 void lobbyPlayers;
