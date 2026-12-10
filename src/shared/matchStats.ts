@@ -13,12 +13,12 @@ export interface MatchStats {
   bursts: number;
   /** Overhead attacks that landed over a held guard. */
   overheads: number;
-  /** Most parries in one chain (1 = a lone parry, up to PARRY_CHAIN_MAX + 1). */
-  bestChain: number;
+  /** Longest combo: most hits on one target before it was actionable again (burst.ts trackStun resets the count). */
+  bestCombo: number;
   /** Ripostes that connected. */
   ripostes: number;
 }
 
 export function emptyStats(): MatchStats {
-  return { parries: 0, perfectParries: 0, blocks: 0, guardBreaks: 0, bursts: 0, overheads: 0, bestChain: 0, ripostes: 0 };
+  return { parries: 0, perfectParries: 0, blocks: 0, guardBreaks: 0, bursts: 0, overheads: 0, bestCombo: 0, ripostes: 0 };
 }
