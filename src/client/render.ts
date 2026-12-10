@@ -81,6 +81,8 @@ export class ArenaScene extends Phaser.Scene {
   /** Visual smoothing of fighter positions (interpolation + snapshot-correction easing). Set by main. */
   smoother: RenderSmoother | null = null;
   getAlpha: () => number = () => 1;
+  /** Called each render frame with your own fighter (F3 press-to-motion meter). */
+  onFrame: ((me: Player | undefined) => void) | null = null;
   /** Snapshot interpolation for other fighters (online only; Training has none). Set by main. */
   getInterp: () => RemoteInterp | null = () => null;
   /** Low FX setting: no shake/flash, no effects between other fighters. */
@@ -262,6 +264,7 @@ export class ArenaScene extends Phaser.Scene {
   private ring = { id: -1, x: 0, y: 0, fx: 0, fy: 0, t: 0 }; // focus ring slide
   update(_time: number, deltaMs: number) {
     const raw = this.getState();
+    this.onFrame?.(raw?.players.find((p) => p.id === this.myId));
     this.smoother?.decay(Math.min(0.1, deltaMs / 1000));
     // draw (and frame the camera on) smoothed positions; the sim state itself is untouched
     const smoothed = raw && this.smoother ? this.smoother.view(raw, this.getAlpha()) : raw;

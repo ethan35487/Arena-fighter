@@ -7,6 +7,7 @@ import { DEFAULT_CONFIG, GameConfig } from './config';
 import { STAGES, StageId, stageFor, PLAYER_H, PLAYER_HW, Platform, Stage } from './stage';
 import { Dir, Move, Tier, moveByName, pickMove } from './moves';
 import { duelistNode } from './duelistTree';
+import { HOLD_BITS, notePress, tickHold } from './inputHold';
 import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
 import { emptyLoadout, Loadout, moveVariants } from './progression';
 import { trimSlots } from './cosmetics';
@@ -86,7 +87,11 @@ export interface Player {
   btn: number;
   prev: number;
   buffer: number;
+  /** Frames left on the buffer for every button except J and K, which count down on their own (inputHold.ts). */
   bufferTimer: number;
+  /** J and K: [frames left, frames since the press] (inputHold.ts). */
+  holdLight: [number, number];
+  holdHeavy: [number, number];
   respawnTimer: number;
   eliminated: boolean;
   placement: number;
@@ -321,7 +326,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       damage: 0, lives: config.startingLives, kills: 0, streak: 0, shell: false, lastHitBy: -1, lastHitFrame: -9999,
       invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: shield, shieldPressFrame: -9999,
       combo: 0, comboTimer: 0,
-      btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
+      btn: 0, prev: 0, buffer: 0, bufferTimer: 0, holdLight: [0, 0], holdHeavy: [0, 0], respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0,
       feints: FEINTS_PER_LIFE, feintTimer: 0,
@@ -362,6 +367,7 @@ export function step(s: GameState, inputs: Record<number, number>): void {
     if (pressed & bufferable) {
       p.buffer |= pressed & bufferable;
       p.bufferTimer = s.config.inputBufferFrames;
+      notePress(p, pressed, s.config);
     }
     // A fresh tap of A/D pointing away from your focus moves the focus to the nearest fighter that way.
     const tap = pressed & (B.LEFT | B.RIGHT);
@@ -415,7 +421,8 @@ function tickTimers(s: GameState, p: Player) {
     p.guardPips = Math.max(0, p.guardPips - 1);
     p.guardPipTimer = 0;
   }
-  if (p.bufferTimer > 0 && --p.bufferTimer === 0) p.buffer = 0;
+  if (p.bufferTimer > 0 && --p.bufferTimer === 0) p.buffer &= HOLD_BITS;
+  tickHold(p, s.config);
   if (p.mode !== 'shield' && p.mode !== 'shieldbreak') p.shieldHp = Math.min(shieldMax(p), p.shieldHp + SHIELD_REGEN);
 }
 
