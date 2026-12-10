@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { PLAYABLE_ARCHETYPES, playableArch } from '../shared/roster';
 import { ARCHETYPES, Arch, GameEvent, GameState, Player } from '../shared/sim';
 import type { LobbyPlayer, ServerMsg } from '../shared/protocol';
 import type { GameConfig } from '../shared/config';
@@ -32,8 +33,6 @@ const ARCH_INFO: Record<Arch, { name: string; style: string; trait: string }> = 
   warden: { name: 'Warden', style: 'Defence and punishes', trait: 'A larger parry window.' },
 };
 
-/** Fighters with a finished rig, moves and mastery. The rest show as "coming soon" cards and can't be picked. */
-const PLAYABLE: Arch[] = ['duelist'];
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const menuHero = new HeroView($('menu-fighter') as unknown as SVGSVGElement, $('hero-frame'));
@@ -60,7 +59,7 @@ let myId = -1;
 let roomCode = '';
 let hostId = -1;
 let lobbyPlayers: LobbyPlayer[] = [];
-let myArch: Arch = PLAYABLE.includes(store('arena-fighter.arch') as Arch) ? (store('arena-fighter.arch') as Arch) : 'duelist';
+let myArch: Arch = playableArch(store('arena-fighter.arch'));
 let predictor: Predictor | null = null;
 let scene: ArenaScene | null = null;
 const smoother = new RenderSmoother();
@@ -112,7 +111,7 @@ function renderArchs() {
   const el = $('lobby-archs');
   el.innerHTML = ARCHETYPES.map((a) => {
     const i = ARCH_INFO[a];
-    const open = PLAYABLE.includes(a);
+    const open = PLAYABLE_ARCHETYPES.includes(a);
     const badge = open ? `<span class="lv">LV ${fighterLevel(profile, a)}</span>` : '<span class="soon">COMING SOON</span>';
     return `<button class="arch-card ${a === myArch ? 'on' : ''}" data-arch="${a}" ${open ? '' : 'disabled'} aria-pressed="${a === myArch}"><b>${i.name.toUpperCase()}</b>${badge}<em>${i.style}</em><small>${i.trait}</small></button>`;
   }).join('');
