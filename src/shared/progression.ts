@@ -6,6 +6,7 @@
 
 import type { Arch, GameEvent } from './sim';
 import { cleanCosmetics } from './cosmetics';
+import { FEINT_VARIANT } from './feint';
 
 export type UnlockId = `move:${string}` | `perk:${string}` | `cosmetic:${string}`;
 
@@ -169,12 +170,14 @@ export const MOVE_SLOTS: Partial<Record<Arch, MoveSlot[]>> = {
     { slot: 'finisher', name: 'Finisher (L3)', input: 'Third light in a chain', defaultName: 'Stepping Thrust', defaultDesc: 'Long straight thrust that sends sideways. Your best KO light.' },
     { slot: 'dashAttack', name: 'Dash attack', input: 'Heavy during a ground dash', defaultName: 'Run-up Uppercut', defaultDesc: 'Two quick strides, then a cut from the floor that pops them up. Slow, punishable if blocked.' },
     { slot: 'riposte', name: 'Parry follow-up', input: 'Successful parry', defaultName: 'Deflect', defaultDesc: 'A perfect parry knocks their blade away and stuns them long enough for the riposte (a light).' },
+    { slot: 'feint', name: 'Heavy windup', input: 'Tap I while a heavy winds up', defaultName: 'Commit', defaultDesc: 'Nothing extra: a heavy swings once it starts. L can still cancel it into a parry.' },
   ],
 };
 
 export const MOVE_UNLOCKS: MoveUnlock[] = [
   { id: 'move:duelist.finisher.rise', fighter: 'duelist', level: 3, slot: 'finisher', variant: 'finisherRise', name: 'Crescent Rise', desc: 'Rising cut that launches upward for air juggles. Less reach and no sideways KO power.' },
   { id: 'move:duelist.dashAttack.ghost', fighter: 'duelist', level: 6, slot: 'dashAttack', variant: 'ghostStep', name: 'Ghost Step', desc: 'Fast passing cut that carries you through and behind them. Less damage and knockback.' },
+  { id: 'move:duelist.feint', fighter: 'duelist', level: 10, slot: 'feint', variant: FEINT_VARIANT, name: 'Feint', desc: 'Cancel a heavy into a fake glint to bait a parry. 3 per life, no guard for a moment after, and your trim flickers.' },
   { id: 'move:duelist.finisher.recoil', fighter: 'duelist', level: 14, slot: 'finisher', variant: 'finisherRecoil', name: 'Recoil Cut', desc: 'Cut while hopping back out of range. Safe even if blocked, but low damage and knockback.' },
 ];
 

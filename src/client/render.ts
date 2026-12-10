@@ -5,6 +5,7 @@
 import Phaser from 'phaser';
 import { activeHit, hitboxRect, liveFocus, GameEvent, GameState, Player, GUARD_PIPS, FOCUS_RANGE, FOCUS_FRAMES, streakTier } from '../shared/sim';
 import { moveByName } from '../shared/moves';
+import { FEINT_GLINT, FEINT_RECOVERY } from '../shared/feint';
 import { PLAYER_H, Stage, VIEW_H, VIEW_W } from '../shared/stage';
 import { stageOf } from '../shared/sim';
 import { cameraWant, CameraRig, CamKick } from './camera';
@@ -39,6 +40,9 @@ const KICK_KO = 14;
 /** Parry glint: shown from this many frames before a foe's hitbox comes out, down to this many. */
 const GLINT_LEAD = [8, 2];
 const SLASH_ANGLE = (40 * Math.PI) / 180; // Run-up Uppercut slash mark, above forward (other cuts follow the blade tip)
+/** Feint tell: trim seams either side of the fighter, px out from the centre, and the on/off stutter step in frames. */
+const FEINT_SEAM_X = 22;
+const FEINT_STUTTER = 2;
 const OTHERS_FX = 0.7; // effects between two other players are drawn smaller and fainter than your own
 
 interface Fx {
@@ -320,16 +324,16 @@ export class ArenaScene extends Phaser.Scene {
       tags.push({ l: label, x: Math.max(view.x + 40 * inv, Math.min(view.right - 40 * inv, p.x)), y: Math.max(view.y + tagH + 2, p.y - PLAYER_H - 24), p });
     }
     // Parry tell (Ethan, 8 Dec): a brief white glint on a foe's blade 8 to 2 frames before its hitbox comes out,
-    // the moment to tap L for a perfect parry. Not on your own swings.
+    // the moment to tap L for a perfect parry. Not on your own swings. A feint throws the same glint (the bait).
     // Timing comes from the predicted state, not the interpolated one: others are drawn a few frames in the past,
     // and the glint must still mark the moment to press. It is drawn on the blade where it is on screen.
     for (const p of (raw ?? s).players) {
-      if (p.id === this.myId || p.mode !== 'attack') continue;
-      const left = p.mvStartup - p.moveFrame;
-      if (left > GLINT_LEAD[0] || left < GLINT_LEAD[1]) continue;
+      if (p.id === this.myId) continue;
+      const u = glintPhase(p);
+      if (u === null) continue;
       const d = s.players.find((q) => q.id === p.id) ?? p;
       const tip = (p.arch === 'duelist' && this.duelists.tip(p.id)) || [d.x + d.facing * 30, d.y - PLAYER_H * 0.6];
-      drawGlint(this.fxg, tip[0], tip[1], TRIMS[p.trim % TRIMS.length], (GLINT_LEAD[0] - left) / (GLINT_LEAD[0] - GLINT_LEAD[1]));
+      drawGlint(this.fxg, tip[0], tip[1], TRIMS[p.trim % TRIMS.length], u);
     }
     // Your focus (combo assist): a thin ring in your trim under whoever you last hit. Only you see yours.
     const me = s.players.find((p) => p.id === this.myId);
@@ -647,6 +651,14 @@ function drawOverlays(g: Phaser.GameObjects.Graphics, p: Player, trim: number, s
     g.lineStyle(2, WHITE, 0.75).strokePoints(pts, true);
   }
 
+  // Feint tell (everyone sees it, the feinter too): the trim seams either side stutter hard on and off through the
+  // recovery. A stutter, never a pulse (pulse is the leader's), so a sharp player can tell a feint from a real glint.
+  if (p.feintTimer > 0 && Math.floor(p.feintTimer / FEINT_STUTTER) % 2 === 0) {
+    const top = p.y - PLAYER_H;
+    g.lineStyle(3, trim, 0.95);
+    for (const sx of [-1, 1]) g.lineBetween(p.x + sx * FEINT_SEAM_X, top, p.x + sx * FEINT_SEAM_X, p.y - 4);
+  }
+
   if (p.flash > 0) g.lineStyle(3, WHITE, p.flash / 10).strokeCircle(p.x, p.y - PLAYER_H / 2, 44);
 
   // Tapped parry: a white ring all round (parry works from every side), while the window is live.
@@ -867,6 +879,16 @@ function drawFx(g: Phaser.GameObjects.Graphics, f: Fx) {
       break;
     }
   }
+}
+
+/** Where a fighter's parry glint is (0..1), or null for none: a real one before the hitbox, or a feint's fake. */
+function glintPhase(p: Player): number | null {
+  if (p.mode === 'attack') {
+    const left = p.mvStartup - p.moveFrame;
+    return left > GLINT_LEAD[0] || left < GLINT_LEAD[1] ? null : (GLINT_LEAD[0] - left) / (GLINT_LEAD[0] - GLINT_LEAD[1]);
+  }
+  const since = FEINT_RECOVERY - p.feintTimer;
+  return p.feintTimer > 0 && since < FEINT_GLINT ? since / FEINT_GLINT : null;
 }
 
 /** Parry glint: a white 4-point star with a faint trim halo that swells and fades (u 0..1). */

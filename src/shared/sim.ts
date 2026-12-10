@@ -13,6 +13,7 @@ import { trimSlots } from './cosmetics';
 import { burstOuts, trackStun } from './burst';
 import { emptyStats } from './matchStats';
 import type { MatchStats } from './matchStats';
+import { canFeint, FEINT_RECOVERY, FEINTS_PER_LIFE } from './feint';
 import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_GAP, PARRY_CHAIN_WINDOW } from './parryChain';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
@@ -108,6 +109,9 @@ export interface Player {
   parryChainAt: number;
   /** Duelist heavy out of a run: px of carried momentum still to spend as a lunge over the strike. */
   lunge: number;
+  /** Feint sidegrade (feint.ts): feints left this life, and frames left of the current feint's recovery (0 = none). */
+  feints: number;
+  feintTimer: number;
   /** Guard meter (Ethan, 2026-12-07, Dueling Grounds style): pips filled by getting parried. Full = guard broken. */
   guardPips: number;
   /** Frames since the last pip was added; a pip drains every GUARD_PIP_DECAY frames after that. */
@@ -311,6 +315,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0,
+      feints: FEINTS_PER_LIFE, feintTimer: 0,
       guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0,
       focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, stats: emptyStats(),
     };
@@ -393,6 +398,7 @@ function tickTimers(s: GameState, p: Player) {
   if (p.dropTimer > 0) p.dropTimer--;
   if (p.flash > 0) p.flash--;
   if (p.riposte > 0) p.riposte--;
+  if (p.feintTimer > 0) p.feintTimer--;
   decayChain(s, p);
   if (p.comboTimer > 0 && --p.comboTimer === 0) p.combo = 0;
   if (p.guardBroken > 0) p.guardBroken--;
@@ -842,6 +848,19 @@ function updateAttack(s: GameState, p: Player) {
       p.vx *= 0.5;
       return;
     }
+  }
+  // Feint (mastery sidegrade, feint.ts): a fresh I press in a heavy's windup cancels it into a fake glint and a short
+  // recovery. A fresh press only, so an I buffered before the swing never feints it. The parry-cancel above wins.
+  const heavyInput = mv.tier === 2 && !mv.aerial && !isDuelistLight(mv.name);
+  if ((p.btn & ~p.prev & B.SPECIAL) !== 0 && canFeint(p, f, heavyInput, mv.name === 'dashThrust' || mv.name === 'ghostStep')) {
+    consume(p, B.SPECIAL);
+    p.feints--;
+    p.feintTimer = FEINT_RECOVERY;
+    p.route = '';
+    p.lunge = p.nudge = 0;
+    p.vx *= 0.5;
+    setMode(p, 'landing', FEINT_RECOVERY);
+    return;
   }
   if (node?.win && node.routes) {
     const shift = p.mvStartup - node.f[0]; // the window moves with the hitbox (route links, Blade Dance, perks)
@@ -1452,6 +1471,8 @@ function respawn(s: GameState, p: Player) {
   p.shieldHp = shieldMax(p);
   p.guardPips = p.guardPipTimer = p.guardBroken = 0;
   p.stunRun = p.stunFree = 0;
+  p.feints = FEINTS_PER_LIFE;
+  p.feintTimer = 0;
   p.invuln = s.config.respawnInvulnFrames;
   p.respawnInvuln = true;
   p.hitstop = 0;
