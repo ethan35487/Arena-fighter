@@ -18,8 +18,7 @@ const SCALE = 2.4;
 /** The rig for this arch and loadout. */
 function heroRig(arch: Arch, cosmetics: Partial<Record<CosmeticSlot, string>>, allowed: (c: Cosmetic) => boolean): RigDef {
   if (arch === 'duelist') {
-    // Palette slots (trim, chassis) and seam width apply. Visor and seam art are drawn side-on, so they wait for front versions.
-    return applyCosmetics(DUELIST_FRONT_RIG as unknown as RigLike, cosmetics, allowed).rig as unknown as RigDef;
+    return applyCosmetics(DUELIST_FRONT_RIG as unknown as RigLike, cosmetics, allowed, 'front').rig as unknown as RigDef;
   }
   const trim = (TRIMS.find((t) => t.id === cosmetics.trim) ?? TRIMS[0]).trim;
   return { ...DUELIST_FRONT_RIG, palette: { chassis: '#0b0f17', chassisHi: '#111723', chassisLo: trim, trim, trimLo: trimLo(trim), core: '#ffffff' } };

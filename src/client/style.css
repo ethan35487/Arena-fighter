@@ -66,7 +66,7 @@ button.link { background: none; border: none; color: var(--neon); padding: 4px 0
 #lobby button.primary:hover { background: #7af5ff; }
 #lobby button.link { background: none; border: none; color: var(--ui); }
 
-.lobby-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 250px) minmax(0, 1fr); gap: 28px; padding-top: 14px; }
+.lobby-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); padding-top: 14px; }
 .lobby-you { display: flex; flex-direction: column; min-height: 0; }
 /* flex-basis = the fighter's preferred height (px); container units size the frame to fit. */
 .lobby-hero { flex: 1 1 260px; min-height: 0; container-type: size; display: flex; justify-content: center; align-items: flex-end; }
@@ -150,7 +150,8 @@ button.link { background: none; border: none; color: var(--neon); padding: 4px 0
 /* Narrow windows stack everything and the whole screen scrolls instead. */
 @media (max-width: 860px) {
   .lobby-shell { height: auto; }
-  .lobby-main { grid-template-columns: 1fr; }
+  #pane-customise { grid-template-columns: 1fr; grid-template-rows: none; overflow: visible; }
+  #pane-customise .look-slots { overflow: visible; }
   .lobby-you { flex-direction: row; align-items: center; gap: 12px; }
   .lobby-hero { display: none; }
   .lobby-plate { flex: 1; }
@@ -411,5 +412,9 @@ button.danger { border-color: #7a2a3a; color: #ff6b81; }
 button.danger:hover, button.danger:focus-visible { border-color: #ff6b81; }
 
 /* Customise tab and the Fighter overlay's tab strip */
+/* The live fighter lives here only: it sits beside the slots and scrolls them, not itself. */
+#pane-customise { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 28px; overflow: hidden; padding-bottom: 0; }
+#pane-customise .look-slots { overflow-y: auto; min-height: 0; padding-right: 6px; }
+.slot-note { margin: 10px 0 0; font-size: 12px; color: #8a96ad; }
 #pane-customise .cosmetic-slots { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 0; align-items: start; }
 .overlay-head .tabs { border-bottom: 0; margin-right: auto; margin-left: 16px; }

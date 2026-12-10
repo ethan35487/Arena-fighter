@@ -79,6 +79,18 @@ test('applyCosmetics swaps palette and seams, falls back on locked items, and ne
   assert.equal(rig.palette.trim, '#FF2E63', 'base rig is not mutated');
 });
 
+test('front view uses its own visor and seam art, side view is unchanged', () => {
+  const rig = { palette: { chassis: '#2F3B4D', chassisHi: '#4A5970', chassisLo: '#19202B', trim: '#FF2E63', trimLo: '#6E1530', core: '#FFFFFF' }, parts: { helmet: { seam: 'side' }, torso: { seam: '' }, thigh: { seam: '' }, upperArm: { seam: '' }, helmetF: { seam: 'front' }, torsoF: { seam: '' }, thighF: { seam: '' }, upperArmF: { seam: '' } } };
+  const loadout = { visor: 'cosmetic:duelist.visor.chevron', seams: 'cosmetic:duelist.seams.circuit' };
+  const front = applyCosmetics(rig, loadout, () => true, 'front').rig;
+  assert.ok(front.parts.helmetF.seam!.includes('M -11 -27'));
+  assert.equal(front.parts.helmet.seam, 'side', 'side helmet untouched in the front view');
+  assert.ok(front.parts.torsoF.seam!.includes('circle'));
+  assert.equal(applyCosmetics(rig, loadout).rig.parts.helmetF.seam, 'front', 'side view leaves the front helmet alone');
+  const slit = applyCosmetics(rig, { visor: 'cosmetic:duelist.visor.slit' }, () => true, 'front').rig;
+  assert.equal(slit.parts.helmetF.seam, 'front', 'slit keeps the rig default front visor');
+});
+
 test('lobby trim swatches match the colours used in the match', () => {
   const prefs = ['cyan', 'cyan', 'yellow'];
   const lobby = trimSlots(prefs);
