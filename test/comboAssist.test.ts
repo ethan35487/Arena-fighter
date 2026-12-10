@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { createMatch, step, liveFocus, GameEvent, GameState, Player, FOCUS_FRAMES } from '../src/shared/sim';
 import { moveByName } from '../src/shared/moves';
+import { duelistNode } from '../src/shared/duelistTree';
 import { B } from '../src/shared/input';
 
 let passed = 0;
@@ -121,8 +122,8 @@ test('whoever you hit becomes your focus; a neutral swing turns to them even whe
 });
 
 test('a swing at your focus from just out of reach closes the gap and lands; without focus it whiffs', () => {
-  const jab = moveByName('jab');
-  const reach = jab.hb.x + jab.hb.w / 2 + 20; // feet-to-feet distance where the jab just touches
+  const jab = duelistNode('jab')!.hb!; // the Duelist's own box, not the shared unarmed one
+  const reach = jab.x + jab.w / 2 + 20; // feet-to-feet distance where the jab just touches
   for (const focused of [true, false]) {
     const { s, a, b } = crowd(0, 1200);
     b.x = a.x + reach + 14;

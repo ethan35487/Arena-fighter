@@ -49,6 +49,8 @@ export interface Player {
   jumps: number;
   airDashes: number;
   usedUpSpecial: boolean;
+  /** A Duelist air slash whiffed since the last touchdown: the next landing is heavy (AIR_WHIFF_LAND). */
+  airWhiff: boolean;
   usedSideSpecial: boolean;
   fastFall: boolean;
   mode: Mode;
@@ -290,9 +292,22 @@ export const LEAP_HIT_LAND = 4; // landing after a leap that connected (hit or g
 export const LEAP_WHIFF_LAND = 34; // landing after a whiffed leap
 export const OVERHEAD_BREAK_STUN = 42; // guard-break stagger from a leap (the meter break's StaggerEnd)
 const LEAP_KB = 0.45; // small push, no pop-up: the target stays in reach of the follow-up
+// Ground vs air (10 Dec): miss with a Duelist air slash and your next touchdown is heavy (Rivals-style hit/whiff
+// landing lag), whether the swing was still out or had finished on the way down, unless something connects before
+// you land (a hit, block, parry, shell or armour; a dodge doesn't count). Hopping in and missing costs a beat; a hit
+// keeps its short landing (landLag). An air dash into the floor skips it, at the price of the dash and its cooldown.
+export const AIR_WHIFF_LAND = 12;
+const AIR_LAND_LAG = 4; // landing mid air move, for moves with no landLag of their own
 export const isOverhead = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && (mv.tier === 1 || mv.tier === 2);
 export const isLeap = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && mv.tier === 2;
+/** Duelist air light (Air slash / Aerial crescent, every direction). */
+const isAirSlash = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && mv.tier === 1;
 const STICKY_MOVES = new Set(['jab', 'sideLight', 'hl', 'ghostStep']); // the light links (Duelist L1, L2, Pommel, dash light)
+// The Duelist's heavy links (Overhead chop H, Rising crescent H,H) hold the target too, so the H branch can carry on:
+// they used to knock a grounded foe ~150 px away, out of reach of every follow-up. Only below this much damage (%),
+// so a lone heavy at kill percent still launches; enders always launch.
+const DUELIST_STICKY_HEAVIES = new Set(['sideHeavy', 'hh']);
+export const HEAVY_LINK_MAX_DAMAGE = 80;
 const STICK_GAP = 46; // after a link the attacker slides toward this distance (feet to feet)...
 const STICK_MAX = 16; // ...by at most this many px...
 const STICK_FRAMES = 6; // ...over this many frames once the hit-stop ends
@@ -323,7 +338,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       id: s.id, slot: i, trim: trims[i], name: s.name, arch: s.arch, bot: !!s.bot, tapJump: s.tapJump !== false,
       x, y: main.y, vx: 0, vy: 0, facing: x < stage.centerX ? 1 : -1,
       grounded: true, dropTimer: 0, downHeld: 0, jumps: 1, airDashes: airDashesFor(s.arch),
-      usedUpSpecial: false, usedSideSpecial: false, fastFall: false,
+      usedUpSpecial: false, usedSideSpecial: false, airWhiff: false, fastFall: false,
       mode: 'idle', timer: 0, jumpFromUp: false, pendingAirJump: 0,
       move: null, moveFrame: 0, mvStartup: 0, mvActive: 0, mvTotal: 0, hitIds: [], moveHit: false,
       dashCd: 0, dashX: 0, dashY: 0,
@@ -837,6 +852,7 @@ function startMove(s: GameState, p: Player, mv: Move) {
   }
   if (mv.name === 'upSpecial') p.usedUpSpecial = true;
   if (mv.name === 'sideSpecial' && !p.grounded) p.usedSideSpecial = true;
+  if (isAirSlash(p, mv)) p.airWhiff = true; // until it connects (resolveHits)
   p.leapG = 0;
   p.blockRev = 0; // the reversal is spent once you swing
   if (isLeap(p, mv)) startLeap(s, p);
@@ -1027,22 +1043,34 @@ function updateAttack(s: GameState, p: Player) {
     if (step > 0) p.x += ledgeRoom(s, p, p.facing * step);
   }
 
+  const duelAir = p.arch === 'duelist' && mv.aerial;
   const wasGrounded = p.grounded;
   if (p.leapG > 0) integrate(s, p, true, LEAP_MAX_FALL, p.leapG / GRAVITY);
   else integrate(s, p, true, MAX_FALL, base === 'upSpecial' && f < mv.startup + mv.active ? 0.5 : 1);
-  const duelAir = p.arch === 'duelist' && mv.aerial;
   if (!wasGrounded && p.grounded && mv.aerial && f > 1 && !(duelAir && f < p.mvStartup + p.mvActive)) {
-    setMode(p, 'landing', isLeap(p, mv) ? (p.moveHit ? LEAP_HIT_LAND : LEAP_WHIFF_LAND) : mv.landLag ?? 4);
+    landFromAttack(p, mv);
     return;
   }
   // Duelist air swing that touched down early: it finishes its live frames on the floor, then lands
   if (duelAir && p.grounded && f >= p.mvStartup + p.mvActive) {
-    setMode(p, 'landing', isLeap(p, mv) ? (p.moveHit ? LEAP_HIT_LAND : LEAP_WHIFF_LAND) : mv.landLag ?? 4);
+    landFromAttack(p, mv);
     return;
   }
   if (f >= p.mvTotal) {
     setMode(p, p.grounded ? 'idle' : 'air', 0);
   }
+}
+
+function landFromAttack(p: Player, mv: Move) {
+  setMode(p, 'landing', airLandLag(p, mv));
+  p.airWhiff = false;
+}
+
+/** Landing lag (frames) for an air attack that touches down mid-move: the Duelist's air swings land heavier on a whiff. */
+function airLandLag(p: Player, mv: Move): number {
+  if (isLeap(p, mv)) return p.moveHit ? LEAP_HIT_LAND : LEAP_WHIFF_LAND;
+  if (isAirSlash(p, mv) && p.airWhiff) return AIR_WHIFF_LAND;
+  return mv.landLag ?? AIR_LAND_LAG;
 }
 
 function shieldBreak(s: GameState, p: Player) {
@@ -1114,7 +1142,11 @@ function land(s: GameState, p: Player, pl: Platform, wasGrounded: boolean) {
   p.usedUpSpecial = false;
   p.usedSideSpecial = false;
   p.pendingAirJump = 0;
-  if (!wasGrounded && p.mode === 'air') p.mode = 'idle';
+  // A touchdown spends a whiffed air slash; mid-attack, updateAttack's landing does it (airLandLag reads it first).
+  const heavy = p.airWhiff && !wasGrounded && p.mode === 'air';
+  if (p.mode !== 'attack') p.airWhiff = false;
+  if (heavy) setMode(p, 'landing', AIR_WHIFF_LAND);
+  else if (!wasGrounded && p.mode === 'air') p.mode = 'idle';
 }
 
 // ---------------------------------------------------------------- hits
@@ -1168,6 +1200,7 @@ function resolveClashes(s: GameState) {
       if (!overlap(ra, rb) && !trade) continue;
       for (const [P, Q] of [[A, B], [B, A]]) {
         P.hitIds.push(Q.id);
+        P.airWhiff = false; // a clash is contact, not a whiff
         P.facing = Q.x >= P.x ? 1 : -1;
         setMode(P, 'clash', CLASH_STUN);
         P.route = '';
@@ -1203,7 +1236,7 @@ function resolveHits(s: GameState) {
   }
   for (const h of pending) {
     h.att.hitIds.push(h.vic.id);
-    applyHit(s, h.att, h.vic, h.mv, h.dir, h.att.id);
+    if (applyHit(s, h.att, h.vic, h.mv, h.dir, h.att.id) !== 'miss') h.att.airWhiff = false; // any contact clears a whiffed air slash
   }
 }
 
@@ -1322,6 +1355,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
 
   const src = att ?? s.players.find((q) => q.id === creditId) ?? null;
   const dmg = perkDamage(src, vic, mv);
+  const prevDamage = vic.damage;
   vic.damage = Math.min(999, vic.damage + dmg);
   vic.lastHitBy = creditId;
   vic.lastHitFrame = s.frame;
@@ -1354,9 +1388,13 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     ly = ny;
   }
   // Combo links push only a little and keep a grounded target on the ground; the attacker slides after them.
-  const sticky = !!att && att.grounded && vic.grounded && STICKY_MOVES.has(mv.name);
+  const heavyLink = att?.arch === 'duelist' && DUELIST_STICKY_HEAVIES.has(mv.name) && prevDamage < HEAVY_LINK_MAX_DAMAGE;
+  const link = STICKY_MOVES.has(mv.name) || heavyLink;
+  const sticky = !!att && att.grounded && vic.grounded && link;
   if (sticky) {
-    vic.vx = lx * kb * COMBO_KB;
+    // a heavy link pushes as if at 0% (perks still scale it), so the string still reaches at any damage
+    const push = heavyLink ? (kb * mv.base) / (mv.base + vic.damage * mv.growth) : kb;
+    vic.vx = lx * push * COMBO_KB;
     vic.vy = 0;
     const drift = Math.abs(vic.vx) * GROUND_HITSTUN_SLIDE;
     const px = Math.max(0, Math.min(STICK_MAX, Math.abs(vic.x - att!.x) + drift - STICK_GAP));
@@ -1373,10 +1411,13 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   if (vic.grounded && vic.vy < 0) vic.grounded = false;
   // Duelist string moves hold the target for at least the rig's stun, so strings combo at low damage.
   const minStun = att && att.arch === 'duelist' ? duelistNode(mv.name)?.stun ?? 0 : 0;
-  setMode(vic, 'hitstun', Math.min(HITSTUN_MAX, Math.max(minStun, Math.floor(kb * 1.6) + 4)));
+  // A held heavy link stuns for exactly its string stun: enough for the follow-up, no free combo near the 80% cutoff.
+  const stun = sticky && heavyLink ? minStun : Math.max(minStun, Math.floor(kb * 1.6) + 4);
+  setMode(vic, 'hitstun', Math.min(HITSTUN_MAX, stun));
   vic.fastFall = false;
   vic.pendingAirJump = 0;
   vic.usedUpSpecial = false; // getting hit gives your recovery back
+  vic.airWhiff = false; // ...and wipes a whiffed air slash: no heavy landing after a knock
   vic.usedSideSpecial = false;
   vic.jumps = 1;
   vic.combo = 0;
@@ -1563,7 +1604,7 @@ function respawn(s: GameState, p: Player) {
   p.grounded = true;
   p.jumps = 1;
   p.airDashes = airDashesFor(p.arch);
-  p.usedUpSpecial = p.usedSideSpecial = false;
+  p.usedUpSpecial = p.usedSideSpecial = p.airWhiff = false;
   p.shieldHp = shieldMax(p);
   p.guardPips = p.guardPipTimer = p.guardBroken = 0;
   p.stunRun = p.stunFree = 0;

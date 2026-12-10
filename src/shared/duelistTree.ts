@@ -29,21 +29,31 @@ export interface TreeNode {
   hb?: { x: number; y: number; w: number; h: number; centred?: boolean };
 }
 
+/**
+ * Air slash (jumpLight) box, px from the feet: the blade's sweep over its live frames (x 22..75, y -122..-18) plus a
+ * few px of grace. It used to be 92 x 92 reaching behind and below the feet, so a hop straight into J hit anyone on
+ * the floor faster than a grounded swing could. Now the blade has to come down to them: on a short hop that means
+ * the descent, so the swing is usually still out when you land (and a whiff lands into AIR_WHIFF_LAND in sim.ts).
+ */
+const AIR_SLASH_HB = { x: 49, y: -68, w: 62, h: 104 };
+
 /** Keyed by sim move name. */
 export const DUELIST_TREE: Record<string, TreeNode> = {
   // L branch
-  jab: { clip: 'l1', f: [14, 4, 13], link: 2, win: [15, 18, 27], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 18 },
-  sideLight: { clip: 'l2', f: [11, 4, 14], link: 2, win: [12, 16, 25], routes: { light: 'finisher', heavy: 'downHeavy' }, stun: 18 },
+  // Ground vs air (10 Dec): the L1/L2 boxes now reach as far as the blade does (they stopped ~20 px short of it,
+  // while the air slash reached past its blade), so grounded lights win honest spacing instead of losing to hops.
+  jab: { clip: 'l1', f: [14, 4, 13], link: 2, win: [15, 18, 27], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 21, hb: { x: 43, y: -26, w: 66, h: 48 } }, // Draw cut: rises from the hip, stops level at the waist
+  sideLight: { clip: 'l2', f: [11, 4, 14], link: 2, win: [12, 16, 25], routes: { light: 'finisher', heavy: 'downHeavy' }, stun: 24, hb: { x: 51, y: -40, w: 54, h: 78 } }, // Kesa: shoulder-high down to the floor, catches a low hop
   finisher: { ends: true, clip: 'l3', f: [12, 5, 18], link: 1, stun: 25 },
   finisherRise: { ends: true, clip: 'l3', f: [12, 5, 18], link: 1, stun: 25 },
   finisherRecoil: { ends: true, clip: 'l3', f: [12, 5, 18], link: 1, stun: 25 },
   downHeavy: { ends: true, clip: 'l2h', f: [19, 6, 19], link: 0, stun: 33, hb: { x: 54, y: -62, w: 104, h: 88 } }, // Wheel cleave: over the top, stops level at the shoulder (front only)
-  upHeavy: { clip: 'l1h', f: [16, 5, 19], link: 0, win: [17, 21, 32], routes: { light: 'lhl', heavy: 'lhh' }, stun: 36 },
+  upHeavy: { clip: 'l1h', f: [16, 5, 19], link: 0, win: [17, 21, 32], routes: { light: 'lhl', heavy: 'lhh' }, stun: 36, hb: { x: 40, y: -64, w: 60, h: 124 } }, // Rising launcher: from the floor in front up past the head (the shared box sat above a standing foe's head, so L,H never connected)
   lhl: { ends: true, clip: 'lhl', f: [11, 5, 20], link: 0, stun: 30 },
   lhh: { ends: true, clip: 'lhh', f: [19, 6, 21], link: 0, stun: 33 },
   // H branch
   sideHeavy: { clip: 'heavy', f: [20, 5, 18], link: 0, win: [21, 25, 36], routes: { light: 'hl', heavy: 'hh' }, stun: 30 },
-  hl: { clip: 'hl', f: [11, 3, 16], link: 0, win: [11, 14, 24], routes: { light: 'hll', heavy: 'hlh' }, stun: 19 },
+  hl: { clip: 'hl', f: [11, 3, 16], link: 0, win: [11, 14, 24], routes: { light: 'hll', heavy: 'hlh' }, stun: 24 },
   hll: { ends: true, clip: 'hll', f: [11, 4, 15], link: 0, stun: 24 },
   hlh: { ends: true, clip: 'hlh', f: [18, 5, 21], link: 0, stun: 30 },
   hh: { clip: 'hh', f: [20, 6, 20], link: 0, win: [21, 26, 38], routes: { light: 'hhl', heavy: 'hhh' }, stun: 30 },
@@ -54,16 +64,16 @@ export const DUELIST_TREE: Record<string, TreeNode> = {
   ghostStep: { clip: 'dashLight', f: [11, 4, 15], link: 0, win: [12, 15, 26], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 18, hb: { x: 20, y: -40, w: 130, h: 60 } },
   dashThrust: { clip: 'dashHeavy', f: [14, 6, 20], link: 0, win: [15, 19, 32], routes: { light: 'hl', heavy: 'hh' }, stun: 27 },
   // Moves outside the strings, slowed to the rig's parryable timings.
-  downLight: { clip: 'l2', f: [11, 4, 14], link: 0, stun: 18 },
-  upLight: { clip: 'l1', f: [14, 4, 13], link: 0, stun: 18 },
-  airLight: { clip: 'jumpLight', f: [8, 5, 8], link: 0, stun: 18, hb: { x: 38, y: -40, w: 92, h: 92 } }, // Aerial crescent: over the top, down the front diagonal
-  upAirLight: { clip: 'jumpLight', f: [8, 5, 8], link: 0, stun: 18 },
+  downLight: { clip: 'l2', f: [11, 4, 14], link: 0, stun: 24 },
+  upLight: { clip: 'l1', f: [14, 4, 13], link: 0, stun: 21 },
+  airLight: { clip: 'jumpLight', f: [8, 5, 8], link: 0, stun: 18, hb: AIR_SLASH_HB }, // Aerial crescent: over the top, down the front diagonal
+  upAirLight: { clip: 'jumpLight', f: [8, 5, 8], link: 0, stun: 18, hb: AIR_SLASH_HB },
   // Overheads (Ethan, 8 Dec): every Duelist air attack comes down over a held guard; the air heavies are the
   // Leaping slash, which also BREAKS a guard on contact. Long recovery = the low finish held until landing.
   airHeavy: { clip: 'jumpHeavy', f: [16, 10, 34], link: 0, stun: 33, hb: { x: 40, y: -52, w: 100, h: 116 } }, // Leaping slash: hop, wheel over the top and down the front
   upAirHeavy: { clip: 'jumpHeavy', f: [16, 10, 34], link: 0, stun: 33, hb: { x: 40, y: -52, w: 100, h: 116 } },
   downAirHeavy: { clip: 'jumpHeavy', f: [16, 10, 34], link: 0, stun: 33, hb: { x: 40, y: -52, w: 100, h: 116 } },
-  downAirLight: { clip: 'jumpLight', f: [8, 5, 8], link: 0, stun: 18 },
+  downAirLight: { clip: 'jumpLight', f: [8, 5, 8], link: 0, stun: 18, hb: AIR_SLASH_HB },
 };
 
 export const duelistNode = (moveName: string): TreeNode | undefined => DUELIST_TREE[moveName];
