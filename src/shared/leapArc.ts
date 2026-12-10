@@ -4,6 +4,10 @@
 // cut finishes, so the blade comes down onto a standing target instead of swinging over their head.
 // Shared sim code: deterministic, plain data only.
 
+import type { Player } from './sim';
+import { PLAYER_H } from './stage';
+import type { Platform } from './stage';
+
 /** Gravity bounds for the arc, px/frame^2 (normal gravity is 0.75). Below the floor: a small lift instead. */
 export const LEAP_G_MIN = 0.45;
 export const LEAP_G_MAX = 1.1;
@@ -17,20 +21,43 @@ export const LEAP_LAND_EARLY = 4;
 /** Earliest touchdown, in frames after the hitbox comes out: falling in close, the cut starts in the air. */
 export const LEAP_LAND_MIN = 2;
 
-/** Forward carry, px/frame: at least LEAP_FWD_MIN toward a target in front (aimed to land LEAP_AIM_GAP px short of
- *  them, where the blade comes down), LEAP_FWD with nobody in front. Never more than the air speed the player has. */
+/** Forward carry, px/frame: toward a target in front, aimed to land LEAP_AIM_GAP px short of them (where the blade
+ *  comes down), but never below LEAP_FWD_MIN or LEAP_CARRY_KEEP of the speed already carried; LEAP_FWD with nobody
+ *  in front. Never more than the air speed the player has. */
 export const LEAP_FWD = 5;
 export const LEAP_FWD_MIN = 1.5;
+export const LEAP_CARRY_KEEP = 0.6;
 export const LEAP_AIM_GAP = 60;
 /** px in front within which the leap aims at a fighter. */
 export const LEAP_AIM_RANGE = 280;
 
-/** Forward speed (px/frame, >= 0) that lands `frames` from now LEAP_AIM_GAP px short of a target `ahead` px in front
- *  (no target: undefined), keeping at least `carried` forward speed up to `maxSpeed`. */
+/** Forward speed (px/frame) that lands `frames` from now LEAP_AIM_GAP px short of a target `ahead` px in front
+ *  (no target: undefined). `carried` is the forward speed now; `maxSpeed` caps an aim that would speed up. */
 export function leapCarry(ahead: number | undefined, frames: number, carried: number, maxSpeed: number): number {
   if (ahead === undefined) return Math.max(carried, LEAP_FWD);
-  const aim = (ahead - LEAP_AIM_GAP) / Math.max(1, frames);
-  return Math.max(LEAP_FWD_MIN, Math.min(maxSpeed, aim));
+  const aim = Math.min(maxSpeed, (ahead - LEAP_AIM_GAP) / Math.max(1, frames));
+  return Math.max(LEAP_FWD_MIN, carried * LEAP_CARRY_KEEP, aim);
+}
+
+/** y of the highest platform top at or below feet height y that spans x (undefined: nothing to land on). */
+export function floorBelow(platforms: readonly Platform[], x: number, y: number): number | undefined {
+  let best: number | undefined;
+  for (const pl of platforms) {
+    if (x < pl.x1 || x > pl.x2 || pl.y < y - 0.01) continue;
+    if (best === undefined || pl.y < best) best = pl.y;
+  }
+  return best;
+}
+
+/** Who a leap from p lands on: `focus` if in front, in range and standing near `floorY`, else the closest such fighter. */
+export function leapTarget(p: Player, focus: Player | null, players: readonly Player[], floorY: number): Player | null {
+  const ahead = (q: Player) => (q.x - p.x) * p.facing;
+  const ok = (q: Player | null): q is Player => !!q && q !== p && q.mode !== 'dead' && q.mode !== 'out'
+    && ahead(q) > 0 && ahead(q) <= LEAP_AIM_RANGE && Math.abs(q.y - floorY) < PLAYER_H;
+  if (ok(focus)) return focus;
+  let best: Player | null = null;
+  for (const q of players) if (ok(q) && (!best || ahead(q) < ahead(best))) best = q;
+  return best;
 }
 
 export interface LeapArc {

@@ -28,6 +28,11 @@ function nextActionFrame(att: Player): number {
   return att.mvTotal - att.blockLag;
 }
 
+/** Move frame of a blocked swing's next action, block lag included (also where on-block special cancels open). */
+export function blockedActionFrame(att: Player): number {
+  return nextActionFrame(att) + att.blockLag;
+}
+
 /**
  * Frames to stretch the rest of a blocked swing (its recovery, link point and parry-cancel point) so the attacker
  * acts no sooner than BLOCK_EDGE frames after the blocker leaves `blockerStun` frames of block-stun.

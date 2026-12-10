@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createMatch, step, GameEvent, GameState } from '../src/shared/sim';
 import { B } from '../src/shared/input';
 import { duelistNode } from '../src/shared/duelistTree';
+import { BLOCK_EDGE } from '../src/shared/blockEdge';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -99,6 +100,31 @@ test('a fresh guard has no reversal: J while holding L does nothing until a bloc
   step(s, { 2: B.SHIELD | B.LIGHT });
   for (let i = 0; i < 6; i++) step(s, { 2: B.SHIELD });
   assert.equal(b.mode, 'shield');
+});
+
+test('a special cancelled out of a blocked swing waits for the blocker\'s edge too', () => {
+  const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }, { id: 2, name: 'B', arch: 'duelist' }]);
+  for (let i = 0; i < 5; i++) step(s, {});
+  const a = P(s, 1), b = P(s, 2);
+  b.x = a.x + 45;
+  a.facing = 1;
+  b.facing = -1;
+  for (let i = 0; i < 25; i++) step(s, { 2: B.SHIELD });
+  let blockedAt = -1, freeAt = -1, specialAt = -1;
+  for (let f = 0; f < 80; f++) {
+    step(s, { 1: f === 0 ? B.LIGHT : B.SPECIAL * (f % 2), 2: B.SHIELD });
+    if (blockedAt < 0 && s.events.some((e) => e.k === 'block')) blockedAt = f;
+    if (blockedAt >= 0 && freeAt < 0 && b.mode !== 'shieldstun') freeAt = f;
+    if (specialAt < 0 && a.move && a.move.endsWith('Special')) specialAt = f;
+  }
+  assert.ok(freeAt > 0, 'blocker left block-stun');
+  assert.ok(specialAt < 0 || specialAt - freeAt >= BLOCK_EDGE, `special at ${specialAt}, blocker free at ${freeAt}`);
+});
+
+test('the reversal is spent once used: a parry-cancel back to guard does not refund it', () => {
+  const { s, b } = exchange({ 0: B.LIGHT }, B.LIGHT);
+  assert.equal(b.blockRev, 0);
+  assert.ok(s.frame > 0);
 });
 
 console.log(`blockEdge: ${passed} passed`);

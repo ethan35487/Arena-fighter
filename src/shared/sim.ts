@@ -15,8 +15,8 @@ import { burstOuts, trackStun } from './burst';
 import { emptyStats } from './matchStats';
 import type { MatchStats } from './matchStats';
 import { canFeint, FEINT_RECOVERY, FEINTS_PER_LIFE } from './feint';
-import { LEAP_AIM_RANGE, LEAP_LAND_EARLY, LEAP_LAND_MIN, LEAP_MAX_FALL, leapArc, leapCarry } from './leapArc';
-import { BLOCK_RECOIL_FRAMES, BLOCK_RECOIL_PX, BLOCK_REVERSAL, blockLagFor } from './blockEdge';
+import { floorBelow, LEAP_LAND_EARLY, LEAP_LAND_MIN, LEAP_MAX_FALL, leapArc, leapCarry, leapTarget } from './leapArc';
+import { BLOCK_RECOIL_FRAMES, BLOCK_RECOIL_PX, BLOCK_REVERSAL, blockedActionFrame, blockLagFor } from './blockEdge';
 import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_GAP, PARRY_CHAIN_WINDOW } from './parryChain';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
@@ -562,7 +562,7 @@ function updatePlayer(s: GameState, p: Player) {
         // Still holding L after a blocked hit: stay in guard (a hold means a hold). The parry window
         // doesn't reopen: that needs a fresh press, and shieldContact stops a release from becoming a tap.
         const keepGuard = p.mode === 'shieldstun' && p.grounded && held(p, B.SHIELD) && p.guardBroken === 0 && p.shieldHp > 0;
-        if (p.mode === 'shieldstun') p.blockRev = BLOCK_REVERSAL;
+        if (p.mode === 'shieldstun') p.blockRev = BLOCK_REVERSAL + 1; // tickTimers takes one before the first check
         p.mode = keepGuard ? 'shield' : p.grounded ? 'idle' : 'air';
         if (keepGuard) p.timer = 30; // already a clear hold: the client shows the guard bubble straight away
         p.move = null;
@@ -827,45 +827,29 @@ function startMove(s: GameState, p: Player, mv: Move) {
   if (mv.name === 'upSpecial') p.usedUpSpecial = true;
   if (mv.name === 'sideSpecial' && !p.grounded) p.usedSideSpecial = true;
   p.leapG = 0;
+  p.blockRev = 0; // the reversal is spent once you swing
   if (isLeap(p, mv)) startLeap(s, p);
 }
 
 /**
  * Leaping slash: carried forward onto the fighter in front (your focus first), the current motion bends into one
- * arc that lands as the cut finishes (leapArc.ts). No floor under the arc (over a pit): plain gravity.
+ * arc that lands as the cut finishes (leapArc.ts). No floor under it (over a pit): plain air physics, no aim.
  */
 function startLeap(s: GameState, p: Player) {
-  const frames = p.mvStartup + p.mvActive - LEAP_LAND_EARLY;
-  const foe = leapTarget(s, p);
-  const air = AIR_SPEED * modsOf(p).airSpeedMul;
-  p.vx = p.facing * leapCarry(foe ? (foe.x - p.x) * p.facing : undefined, frames, p.vx * p.facing, Math.max(air, p.vx * p.facing));
-  const floor = floorBelow(s, p.x + p.vx * frames, p.y) ?? floorBelow(s, p.x, p.y);
-  const arc = floor === undefined ? { vy: p.vy, g: GRAVITY } : leapArc(floor - p.y, p.vy, frames, p.mvStartup + LEAP_LAND_MIN);
-  p.vy = arc.vy;
-  p.leapG = arc.g;
   p.fastFall = false;
   p.grounded = false;
-}
-
-/** Who a Leaping slash lands on: your focus if they're in front and in range, else the closest fighter in front. */
-function leapTarget(s: GameState, p: Player): Player | null {
-  const ahead = (q: Player) => (q.x - p.x) * p.facing;
-  const ok = (q: Player | null) => !!q && q !== p && q.mode !== 'dead' && q.mode !== 'out' && ahead(q) > 0 && ahead(q) <= LEAP_AIM_RANGE;
-  const f = liveFocus(s, p);
-  if (ok(f)) return f;
-  let best: Player | null = null;
-  for (const q of s.players) if (ok(q) && (!best || ahead(q) < ahead(best))) best = q;
-  return best;
-}
-
-/** y of the highest platform top at or below feet height y that spans x (undefined: nothing to land on). */
-function floorBelow(s: GameState, x: number, y: number): number | undefined {
-  let best: number | undefined;
-  for (const pl of stageOf(s).platforms) {
-    if (x < pl.x1 || x > pl.x2 || pl.y < y - 0.01) continue;
-    if (best === undefined || pl.y < best) best = pl.y;
-  }
-  return best;
+  const platforms = stageOf(s).platforms;
+  const under = floorBelow(platforms, p.x, p.y);
+  const frames = p.mvStartup + p.mvActive - LEAP_LAND_EARLY;
+  const fwd = p.vx * p.facing;
+  const foe = under === undefined ? null : leapTarget(p, liveFocus(s, p), s.players, under);
+  const air = AIR_SPEED * modsOf(p).airSpeedMul;
+  p.vx = p.facing * leapCarry(foe ? (foe.x - p.x) * p.facing : undefined, frames, fwd, Math.max(air, fwd));
+  const floor = floorBelow(platforms, p.x + p.vx * frames, p.y) ?? under;
+  if (floor === undefined) return;
+  const arc = leapArc(floor - p.y, p.vy, frames, p.mvStartup + LEAP_LAND_MIN);
+  p.vy = arc.vy;
+  p.leapG = arc.g;
 }
 
 /** How far (px, signed) a grounded player can move by dx without their feet leaving the platform they stand on. */
@@ -956,7 +940,8 @@ function updateAttack(s: GameState, p: Player) {
   // Cancels: on hit, a higher-tier attack can interrupt the rest of this move.
   // Duelist combo-tree moves only cancel into specials this way; their strings use the routes above.
   const window = (p.arch === 'duelist' ? DUELIST_CANCEL_WINDOW : CANCEL_WINDOW) + modsOf(p).cancelWindowAdd;
-  if (p.moveHit && f > p.mvStartup + p.blockLag && f <= p.mvStartup + p.mvActive + window + p.blockLag) {
+  const cancelFrom = p.blockLag ? blockedActionFrame(p) : p.mvStartup; // on block, not before the blocker's edge
+  if (p.moveHit && f > cancelFrom && f <= (p.blockLag ? cancelFrom : p.mvStartup + p.mvActive) + window) {
     const next: Tier | 0 = p.buffer & B.SPECIAL ? 3 : p.buffer & B.HEAVY ? 2 : p.buffer & B.LIGHT ? 1 : 0;
     const inString = !!node && (!!node.routes || !!node.ends);
     const allowed = inString ? next === 3 : next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3);
@@ -1307,7 +1292,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     if (vic.mode !== 'shieldbreak' && by && addGuardPip(s, vic, by, blockPips(vic, att, mv, fromX))) {
       setMode(vic, 'shieldbreak', OVERHEAD_BREAK_STUN);
     }
-    if (att && att.mode === 'attack' && vic.mode === 'shieldstun') blockEdge(att, vic, dir);
+    if (att && att.mode === 'attack' && vic.mode === 'shieldstun') blockEdge(s, att, vic, dir);
     return 'block';
   }
 
@@ -1436,15 +1421,27 @@ function addGuardPip(s: GameState, p: Player, by: Player, n = 1) {
   return true;
 }
 
-/** A held block hands the blocker the next move: the attacker's swing is stretched and they recoil a little. */
-function blockEdge(att: Player, vic: Player, dir: number) {
-  const lag = blockLagFor(att, vic.timer);
-  if (lag > att.blockLag) { // a second blocker in the same swing gets the edge too
-    att.mvTotal += lag - att.blockLag;
-    att.blockLag = lag;
+/**
+ * A held block hands the blocker the next move: the attacker's swing is stretched and they recoil a little. This
+ * hit just reset the blocker's stun, so anyone else this guard blocked this frame is stretched to match it too.
+ */
+function blockEdge(s: GameState, att: Player, vic: Player, dir: number) {
+  stretchBlocked(att, vic.timer);
+  for (const e of s.events) {
+    if (e.k !== 'block' || e.v !== vic.id || e.a === att.id) continue;
+    const other = s.players.find((q) => q.id === e.a);
+    if (other && other.mode === 'attack') stretchBlocked(other, vic.timer);
   }
   att.stickPx = -dir * BLOCK_RECOIL_PX;
   att.stickStep = BLOCK_RECOIL_PX / BLOCK_RECOIL_FRAMES;
+}
+
+/** Stretch a blocked swing so its owner acts BLOCK_EDGE frames after `stun` runs out; it only ever grows. */
+function stretchBlocked(att: Player, stun: number) {
+  const lag = blockLagFor(att, stun);
+  if (lag <= att.blockLag) return;
+  att.mvTotal += lag - att.blockLag;
+  att.blockLag = lag;
 }
 
 /** Meter a block costs: BLOCK_PIP_HEAVY for a heavy, BLOCK_PIP_LIGHT for a light (or a projectile), more from behind. */
