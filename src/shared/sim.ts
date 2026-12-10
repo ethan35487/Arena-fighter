@@ -47,6 +47,8 @@ export interface Player {
   jumps: number;
   airDashes: number;
   usedUpSpecial: boolean;
+  /** A Duelist air slash whiffed since the last touchdown: the next landing is heavy (AIR_WHIFF_LAND). */
+  airWhiff: boolean;
   usedSideSpecial: boolean;
   fastFall: boolean;
   mode: Mode;
@@ -286,6 +288,10 @@ export const LEAP_HIT_LAND = 4; // landing after a leap that connected (hit or g
 export const LEAP_WHIFF_LAND = 34; // landing after a whiffed leap
 export const OVERHEAD_BREAK_STUN = 42; // guard-break stagger from a leap (the meter break's StaggerEnd)
 const LEAP_KB = 0.45; // small push, no pop-up: the target stays in reach of the follow-up
+// Ground vs air (10 Dec): miss with a Duelist air slash and your next touchdown is heavy (Rivals-style hit/whiff
+// landing lag), whether the swing was still out or had finished on the way down, unless something connects before
+// you land. Hopping in and missing costs a beat; a hit keeps its short landing (landLag).
+export const AIR_WHIFF_LAND = 12;
 export const isOverhead = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && (mv.tier === 1 || mv.tier === 2);
 export const isLeap = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && mv.tier === 2;
 const STICKY_MOVES = new Set(['jab', 'sideLight', 'hl', 'ghostStep']); // the light links (Duelist L1, L2, Pommel, dash light)
@@ -319,7 +325,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       id: s.id, slot: i, trim: trims[i], name: s.name, arch: s.arch, bot: !!s.bot, tapJump: s.tapJump !== false,
       x, y: main.y, vx: 0, vy: 0, facing: x < stage.centerX ? 1 : -1,
       grounded: true, dropTimer: 0, downHeld: 0, jumps: 1, airDashes: airDashesFor(s.arch),
-      usedUpSpecial: false, usedSideSpecial: false, fastFall: false,
+      usedUpSpecial: false, usedSideSpecial: false, airWhiff: false, fastFall: false,
       mode: 'idle', timer: 0, jumpFromUp: false, pendingAirJump: 0,
       move: null, moveFrame: 0, mvStartup: 0, mvActive: 0, mvTotal: 0, hitIds: [], moveHit: false,
       dashCd: 0, dashX: 0, dashY: 0,
@@ -985,21 +991,30 @@ function updateAttack(s: GameState, p: Player) {
     if (step > 0) p.x += ledgeRoom(s, p, p.facing * step);
   }
 
+  const duelAir = p.arch === 'duelist' && mv.aerial;
+  // first recovery frame: every hit of the live frames has been resolved by now
+  if (duelAir && f === p.mvStartup + p.mvActive + 1) p.airWhiff = !p.moveHit && !isLeap(p, mv);
   const wasGrounded = p.grounded;
   integrate(s, p, true, MAX_FALL, base === 'upSpecial' && f < mv.startup + mv.active ? 0.5 : 1);
-  const duelAir = p.arch === 'duelist' && mv.aerial;
   if (!wasGrounded && p.grounded && mv.aerial && f > 1 && !(duelAir && f < p.mvStartup + p.mvActive)) {
-    setMode(p, 'landing', isLeap(p, mv) ? (p.moveHit ? LEAP_HIT_LAND : LEAP_WHIFF_LAND) : mv.landLag ?? 4);
+    setMode(p, 'landing', airLandLag(p, mv));
     return;
   }
   // Duelist air swing that touched down early: it finishes its live frames on the floor, then lands
   if (duelAir && p.grounded && f >= p.mvStartup + p.mvActive) {
-    setMode(p, 'landing', isLeap(p, mv) ? (p.moveHit ? LEAP_HIT_LAND : LEAP_WHIFF_LAND) : mv.landLag ?? 4);
+    setMode(p, 'landing', airLandLag(p, mv));
     return;
   }
   if (f >= p.mvTotal) {
     setMode(p, p.grounded ? 'idle' : 'air', 0);
   }
+}
+
+/** Landing lag (frames) for an air attack that touches down mid-move: Duelist swings land heavier on a whiff. */
+function airLandLag(p: Player, mv: Move): number {
+  if (isLeap(p, mv)) return p.moveHit ? LEAP_HIT_LAND : LEAP_WHIFF_LAND;
+  if (p.arch === 'duelist' && !p.moveHit) return AIR_WHIFF_LAND;
+  return mv.landLag ?? 4;
 }
 
 function shieldBreak(s: GameState, p: Player) {
@@ -1071,7 +1086,10 @@ function land(s: GameState, p: Player, pl: Platform, wasGrounded: boolean) {
   p.usedUpSpecial = false;
   p.usedSideSpecial = false;
   p.pendingAirJump = 0;
-  if (!wasGrounded && p.mode === 'air') p.mode = 'idle';
+  const heavy = p.airWhiff && !wasGrounded && p.mode === 'air';
+  p.airWhiff = false; // any touchdown spends it (a swing that lands mid-move takes airLandLag instead)
+  if (heavy) setMode(p, 'landing', AIR_WHIFF_LAND);
+  else if (!wasGrounded && p.mode === 'air') p.mode = 'idle';
 }
 
 // ---------------------------------------------------------------- hits
@@ -1335,6 +1353,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   vic.fastFall = false;
   vic.pendingAirJump = 0;
   vic.usedUpSpecial = false; // getting hit gives your recovery back
+  vic.airWhiff = false; // ...and wipes a whiffed air slash: no heavy landing after a knock
   vic.usedSideSpecial = false;
   vic.jumps = 1;
   vic.combo = 0;
@@ -1498,7 +1517,7 @@ function respawn(s: GameState, p: Player) {
   p.grounded = true;
   p.jumps = 1;
   p.airDashes = airDashesFor(p.arch);
-  p.usedUpSpecial = p.usedSideSpecial = false;
+  p.usedUpSpecial = p.usedSideSpecial = p.airWhiff = false;
   p.shieldHp = shieldMax(p);
   p.guardPips = p.guardPipTimer = p.guardBroken = 0;
   p.stunRun = p.stunFree = 0;

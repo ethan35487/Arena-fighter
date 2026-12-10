@@ -290,7 +290,7 @@ export const DRILLS: DrillDef[] = [
   {
     id: 'overhead', chapter: 'Fight', title: 'Overheads', keys: ['W', 'J', 'K', 'L'],
     why: 'Air attacks come down over a block. The air light hits through it; the air heavy, the Leaping slash, breaks it. Both can still be parried.',
-    hint: 'Jump from just outside sword reach, then swing',
+    hint: 'Jump from just outside sword reach, swing as you come down',
     ring: true,
     me: 680, bots: [{ id: CYAN, x: 800, mode: 'guard' }],
     goals: [
@@ -312,7 +312,7 @@ export const DRILLS: DrillDef[] = [
       if (s.k === 'parry' && s.a === CYAN) run.bump('parry');
       if (s.k === 'gotHit' && run.flags.leaping) run.toast('Watch the hop: tap L as the ring turns white');
     },
-    demo: [{ wait: 0, btn: B.UP | B.RIGHT, hold: 6 }, { wait: 8, btn: L | B.RIGHT, hold: 3 }],
+    demo: [{ wait: 0, btn: B.UP | B.RIGHT, hold: 6 }, { wait: 14, btn: L | B.RIGHT, hold: 3 }], // swings on the way down, where the blade reaches
   },
   {
     id: 'crowd', chapter: 'Crowd', title: 'Focus and cleave', keys: ['J', 'K', 'A', 'D'],
