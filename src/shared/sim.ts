@@ -4,6 +4,8 @@
 
 import { B } from './input';
 import { DEFAULT_CONFIG, GameConfig } from './config';
+import { duelistEnder, ENDER_LOCK, ENDER_SAFE_PLUS, LAUNCH_VY, LAUNCH_VX, LAUNCH_STUN, SPLAT_BOUNCE_VY, SPLAT_VX, SPLAT_STUN, GUARD_CRUSH_PIPS, SWITCH_ANGLE } from './enders';
+import type { EnderKind } from './enders';
 import { STAGES, StageId, stageFor, PLAYER_H, PLAYER_HW, Platform, Stage } from './stage';
 import { Dir, Move, Tier, moveByName, pickMove } from './moves';
 import { duelistNode } from './duelistTree';
@@ -148,6 +150,8 @@ export interface Player {
   struck: boolean;
   /** Frames of continuous hit-stun so far, and frames since it last ended (burst.ts: the cap resets after STUN_RESET). */
   stunRun: number;
+  /** Frames left in which no string ender can set this fighter up for another follow-up (enders.ts ENDER_LOCK). */
+  enderLock: number;
   stunFree: number;
   /** Hits taken since last actionable, and who landed the latest (-1 = none): a combo counts only one attacker's hits. */
   comboHits: number;
@@ -157,7 +161,7 @@ export interface Player {
 }
 
 export type GameEvent =
-  | { k: 'hit'; a: number; v: number; dmg: number; x: number; y: number; kb: number; riposte?: boolean }
+  | { k: 'hit'; a: number; v: number; dmg: number; x: number; y: number; kb: number; riposte?: boolean; ender?: EnderKind }
   | { k: 'block'; a: number; v: number; x: number; y: number }
   /** perfect: met in the first frames of the parry (full stagger + riposte); otherwise a late deflect. */
   | { k: 'parry'; a: number; v: number; x: number; y: number; perfect: boolean }
@@ -367,7 +371,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0,
       feints: FEINTS_PER_LIFE, feintTimer: 0,
       guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0, blockRev: 0, leapG: 0,
-      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, comboHits: 0, comboBy: -1, stats: emptyStats(),
+      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, enderLock: 0, comboHits: 0, comboBy: -1, stats: emptyStats(),
     };
   });
   return {
@@ -450,6 +454,7 @@ function tickTimers(s: GameState, p: Player) {
   if (p.flash > 0) p.flash--;
   if (p.riposte > 0) p.riposte--;
   if (p.feintTimer > 0) p.feintTimer--;
+  if (p.enderLock > 0) p.enderLock--;
   if (p.blockRev > 0) p.blockRev--;
   decayChain(s, p);
   if (p.comboTimer > 0 && --p.comboTimer === 0) p.combo = 0;
@@ -1004,7 +1009,10 @@ function updateAttack(s: GameState, p: Player) {
   if (p.moveHit && f > cancelFrom && f <= (p.blockLag ? cancelFrom : p.mvStartup + p.mvActive) + window) {
     const next: Tier | 0 = p.buffer & B.SPECIAL ? 3 : p.buffer & B.HEAVY ? 2 : p.buffer & B.LIGHT ? 1 : 0;
     const inString = !!node && (!!node.routes || !!node.ends);
-    const allowed = inString ? next === 3 : next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3 && !(mv.aerial && !p.grounded));
+    // Duelist down/up + J (hits on f12) don't cancel into another light: they cancelled into J and skipped the 14f
+    // string opener (PR 39), a faster way into the light strings than pressing J.
+    const quickLight = p.arch === 'duelist' && (mv.name === 'downLight' || mv.name === 'upLight') && next === 1;
+    const allowed = inString ? next === 3 : next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3 && !quickLight && !(mv.aerial && !p.grounded));
     if (next && allowed && tryAttack(s, p, !p.grounded, true)) {
       updateAttack(s, p);
       return;
@@ -1382,7 +1390,8 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     s.events.push({ k: 'block', a: att ? att.id : creditId, v: vic.id, x: cx, y: cy });
     // blocking fills your own guard meter; if that breaks it, you're knocked out of guard into a stagger
     const by = att ?? s.players.find((q) => q.id === creditId);
-    if (vic.mode !== 'shieldbreak' && by && addGuardPip(s, vic, by, blockPips(vic, att, mv, fromX))) {
+    const crush = att?.arch === 'duelist' && duelistEnder(mv.name)?.kind === 'guardCrush' ? GUARD_CRUSH_PIPS : 0;
+    if (vic.mode !== 'shieldbreak' && by && addGuardPip(s, vic, by, blockPips(vic, att, mv, fromX) + crush)) {
       setMode(vic, 'shieldbreak', OVERHEAD_BREAK_STUN);
     }
     if (att && att.mode === 'attack' && vic.mode === 'shieldstun') blockEdge(s, att, vic, dir);
@@ -1458,11 +1467,12 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     vic.vy = -ly * kb;
   }
   if (att) setFocus(att, vic);
+  const ender = inCombo && att ? enderEffect(s, att, vic, mv, dir, kb) : undefined;
   if (vic.grounded && vic.vy < 0) vic.grounded = false;
   // Duelist string moves hold the target for at least the rig's stun, so strings combo at low damage.
   const minStun = att && att.arch === 'duelist' ? duelistNode(mv.name)?.stun ?? 0 : 0;
   // A held heavy link stuns for exactly its string stun: enough for the follow-up, no free combo near the 80% cutoff.
-  const stun = sticky && heavyLink ? minStun : Math.max(minStun, Math.floor(kb * 1.6) + 4);
+  const stun = ender?.stun ?? (sticky && heavyLink ? minStun : Math.max(minStun, Math.floor(kb * 1.6) + 4));
   setMode(vic, 'hitstun', Math.min(HITSTUN_MAX, stun));
   vic.fastFall = false;
   vic.pendingAirJump = 0;
@@ -1489,8 +1499,45 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   }
   if (att && overGuard && heldGuard) att.stats.overheads++;
   if (att && mv.name.endsWith('riposte')) att.stats.ripostes++;
-  s.events.push({ k: 'hit', a: creditId, v: vic.id, dmg, x: cx, y: cy, kb, riposte: mv.name.endsWith('riposte') || undefined });
+  s.events.push({ k: 'hit', a: creditId, v: vic.id, dmg, x: cx, y: cy, kb, riposte: mv.name.endsWith('riposte') || undefined, ender: ender?.kind });
   return 'hit';
+}
+
+/**
+ * A Duelist string ender landing as a combo hit (enders.ts): sets the foe's launch for the ender's job. Returns its
+ * kind, and the hit-stun to use when the ender sets one. Follow-up enders (Launcher, Floor splat) start the foe's
+ * hit-stun cap over and lock out the next follow-up for ENDER_LOCK frames; inside the lock they knock back as usual.
+ */
+function enderEffect(s: GameState, att: Player, vic: Player, mv: Move, dir: number, kb: number): { kind: EnderKind; stun?: number } | undefined {
+  const info = duelistEnder(mv.name);
+  if (!info) return undefined;
+  // never minus on hit: the foe stays in hit-stun at least until the attacker can act (Rending leap was -12)
+  const safe = Math.max(duelistNode(mv.name)?.stun ?? 0, Math.floor(kb * 1.6) + 4, att.mvTotal - att.moveFrame + ENDER_SAFE_PLUS);
+  // the ender ends the combo, so the hit-stun cap starts over: K,K,K runs past the 1.5 s cap, and the burst used to
+  // cancel its launch mid-flight (the foe hung in the air, and the attacker was left -12)
+  vic.stunRun = vic.stunFree = 0;
+  const followUp = info.kind === 'launcher' || info.kind === 'splat';
+  if (followUp && vic.enderLock > 0) return { kind: info.kind, stun: safe };
+  if (info.kind === 'switch') {
+    const rad = (SWITCH_ANGLE * Math.PI) / 180;
+    vic.vx = Math.cos(rad) * dir * kb;
+    vic.vy = -Math.sin(rad) * kb;
+  }
+  if (!followUp) return { kind: info.kind, stun: safe };
+  vic.enderLock = ENDER_LOCK;
+  const stun = info.kind === 'launcher' ? LAUNCH_STUN : SPLAT_STUN;
+  // the follow-up's own window doesn't count towards the cap: the new chain gets the full 1.5 s from its first hit
+  // (else a K string after the splat burst out on its second hit, while a J string fit)
+  vic.stunRun = -stun;
+  if (info.kind === 'launcher') {
+    vic.vx = dir * LAUNCH_VX;
+    vic.vy = -LAUNCH_VY;
+  } else {
+    vic.vx = dir * SPLAT_VX;
+    vic.vy = -SPLAT_BOUNCE_VY;
+    emitAct(s, vic, 'bodyFloor');
+  }
+  return { kind: info.kind, stun };
 }
 
 /** Damage after loadout perks: flat changes first, then the attacker's and victim's multipliers. */
@@ -1662,6 +1709,7 @@ function respawn(s: GameState, p: Player) {
   p.shieldHp = shieldMax(p);
   p.guardPips = p.guardPipTimer = p.guardBroken = 0;
   p.stunRun = p.stunFree = 0;
+  p.enderLock = 0;
   p.feints = FEINTS_PER_LIFE;
   p.feintTimer = 0;
   p.invuln = s.config.respawnInvulnFrames;
