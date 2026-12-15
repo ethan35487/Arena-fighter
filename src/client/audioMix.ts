@@ -1,11 +1,18 @@
 // Decides WHICH combat sounds play and how loud, with no WebAudio in it so tests can run it headless.
 // Rule it keeps: in a crowd your own fights read loudest. Other players' hits are quiet and rate-limited.
 import type { GameEvent } from '../shared/sim';
+import type { EnderKind } from '../shared/enders';
 
 export type CueId =
   | 'lightHit' | 'heavyHit' | 'riposteHit' | 'block' | 'clash' | 'parry' | 'perfectParry' | 'guardBreak' | 'burst' | 'ko'
   | 'swing' | 'heavySwing' | 'dash' | 'jump' | 'doubleJump' | 'land' | 'landSoft' | 'step' | 'stepSoft'
-  | 'bodyFloor' | 'bodyWall' | 'scrape' | 'feint';
+  | 'bodyFloor' | 'bodyWall' | 'scrape' | 'feint'
+  | 'enderPush' | 'enderKill' | 'enderLaunch' | 'enderSplat' | 'enderCrush' | 'enderSwitch' | 'enderCrowd';
+
+/** A landed combo ender plays its own hit sound (the cut plus an accent for its job) instead of the plain one. */
+export const ENDER_CUE: Record<EnderKind, CueId> = {
+  space: 'enderPush', kill: 'enderKill', launcher: 'enderLaunch', splat: 'enderSplat', guardCrush: 'enderCrush', switch: 'enderSwitch', crowd: 'enderCrowd',
+};
 
 export interface Cue {
   id: CueId;
@@ -59,6 +66,13 @@ export const CUE_LIFE: Record<CueId, number> = {
   guardBreak: 0.6,
   burst: 0.55,
   ko: 0.7,
+  enderPush: 0.3,
+  enderKill: 0.6,
+  enderLaunch: 0.4,
+  enderSplat: 0.45,
+  enderCrush: 0.45,
+  enderSwitch: 0.4,
+  enderCrowd: 0.45,
 };
 
 /** Maps one sim event to a cue, or null when it has no sound. myId < 0 means spectator. */
@@ -70,10 +84,12 @@ export function cueFor(e: GameEvent, myId: number): Cue | null {
     gain: own ? ownGain : myId < 0 ? SPECTATOR_GAIN * ownGain : otherGain,
   });
   switch (e.k) {
-    case 'hit':
-      return { ...make(e.riposte ? 'riposteHit' : e.dmg >= HEAVY_DMG ? 'heavyHit' : 'lightHit', involved(e.a, e.v), 1), by: e.a };
+    case 'hit': {
+      const id: CueId = e.ender ? ENDER_CUE[e.ender] : e.riposte ? 'riposteHit' : e.dmg >= HEAVY_DMG ? 'heavyHit' : 'lightHit';
+      return { ...make(id, involved(e.a, e.v), 1), by: e.a };
+    }
     case 'block':
-      return make('block', involved(e.a, e.v), 0.9);
+      return make(e.crush ? 'enderCrush' : 'block', involved(e.a, e.v), 0.9);
     case 'parry':
       return make(e.perfect ? 'perfectParry' : 'parry', involved(e.a, e.v), 1);
     case 'clash':

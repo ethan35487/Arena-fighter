@@ -11,6 +11,8 @@
 //   a follow-up ender, and one more string, whose ender just knocks them away. In an 8-player scrum that is ~2.5 s.
 // - Every ender is safe on hit (ENDER_SAFE_PLUS); on block they keep the block edge (blockEdge.ts).
 // - Frame data is untouched (the rig clips and parry tells stay as they are); enders change knockback and stun only.
+// - The confirm freeze (ENDER_FREEZE) stops both fighters for the same frames, so it never changes who acts first,
+//   and it doesn't count towards the foe's hit-stun cap. It only plays when the ender's job really happened.
 // Shared sim code: deterministic, plain data only.
 
 /** What a string's ender is for. */
@@ -32,7 +34,7 @@ export const DUELIST_ENDERS: Record<string, EnderInfo> = {
   downHeavy: { kind: 'kill', keys: 'J J K', name: 'Wheel cleave', use: 'Kill move: a long flat launch, best near the edge.' },
   lhl: { kind: 'launcher', keys: 'J K J', name: 'Sky-piercer', use: 'Launcher: pops them up, then jump + J to keep going.' },
   lhh: { kind: 'splat', keys: 'J K K', name: 'Meteor wheel', use: 'Floor splat: slams them down, they bounce up into a new string.' },
-  hll: { kind: 'guardCrush', keys: 'K J J', name: 'Low sweep', use: 'Guard crush: if they block it, it fills a whole guard pip.' },
+  hll: { kind: 'guardCrush', keys: 'K J J', name: 'Iron ram', use: 'Guard crush: if they block it, it fills a whole guard pip.' },
   hlh: { kind: 'switch', keys: 'K J K', name: 'Passing moon-cut', use: 'Side switch: throws them behind you, away from the crowd or off your edge.' },
   hhl: { kind: 'crowd', keys: 'K K J', name: 'Turning cut', use: 'Crowd clear: hits both sides and pushes everyone off you.' },
   hhh: { kind: 'kill', keys: 'K K K', name: 'Rending leap', use: 'Kill move: the biggest launch, slow and unsafe if it misses.' },
@@ -42,6 +44,12 @@ DUELIST_ENDERS.finisherRecoil = DUELIST_ENDERS.finisher;
 
 /** Every ender leaves the attacker at least this many frames ahead on hit (the foe's hit-stun is stretched to fit). */
 export const ENDER_SAFE_PLUS = 2;
+
+/**
+ * Confirm freeze: extra hit-stop frames on top of the hit's own when an ender's job lands, for the attacker and the
+ * foe alike (the "it worked" beat, like a kill-hit freeze). Bigger jobs hold a little longer; the safe push is a blink.
+ */
+export const ENDER_FREEZE: Record<EnderKind, number> = { space: 2, guardCrush: 3, switch: 3, crowd: 3, launcher: 4, splat: 5, kill: 6 };
 
 /** Frames after a follow-up ender in which the same foe can't be set up by another one. */
 export const ENDER_LOCK = 180;
@@ -62,7 +70,7 @@ export const SPLAT_VX = 0.5;
 /** Hit-stun frames: long enough for a fresh J or K string opener from the attacker's recovery. */
 export const SPLAT_STUN = 50;
 
-/** Guard crush (Low sweep): a block of it fills this many extra guard pips (a full one). */
+/** Guard crush (Iron ram): a block of it fills this many extra guard pips (a full one). */
 export const GUARD_CRUSH_PIPS = 1;
 
 // Side switch (Passing moon-cut): sends them behind the attacker on a low arc.

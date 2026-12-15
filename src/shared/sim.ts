@@ -4,7 +4,7 @@
 
 import { B } from './input';
 import { DEFAULT_CONFIG, GameConfig } from './config';
-import { duelistEnder, ENDER_LOCK, ENDER_SAFE_PLUS, LAUNCH_VY, LAUNCH_VX, LAUNCH_STUN, SPLAT_BOUNCE_VY, SPLAT_VX, SPLAT_STUN, GUARD_CRUSH_PIPS, SWITCH_ANGLE } from './enders';
+import { duelistEnder, ENDER_FREEZE, ENDER_LOCK, ENDER_SAFE_PLUS, LAUNCH_VY, LAUNCH_VX, LAUNCH_STUN, SPLAT_BOUNCE_VY, SPLAT_VX, SPLAT_STUN, GUARD_CRUSH_PIPS, SWITCH_ANGLE } from './enders';
 import type { EnderKind } from './enders';
 import { STAGES, StageId, stageFor, PLAYER_H, PLAYER_HW, Platform, Stage } from './stage';
 import { Dir, Move, Tier, moveByName, pickMove } from './moves';
@@ -162,7 +162,7 @@ export interface Player {
 
 export type GameEvent =
   | { k: 'hit'; a: number; v: number; dmg: number; x: number; y: number; kb: number; riposte?: boolean; ender?: EnderKind }
-  | { k: 'block'; a: number; v: number; x: number; y: number }
+  | { k: 'block'; a: number; v: number; x: number; y: number; /** A guard crush ender (enders.ts) was blocked. */ crush?: true }
   /** perfect: met in the first frames of the parry (full stagger + riposte); otherwise a late deflect. */
   | { k: 'parry'; a: number; v: number; x: number; y: number; perfect: boolean }
   /** Two live hitboxes met: both swings bounce and both fighters reset to neutral. */
@@ -1280,6 +1280,24 @@ function resolveHits(s: GameState) {
     h.att.hitIds.push(h.vic.id);
     if (applyHit(s, h.att, h.vic, h.mv, h.dir, h.att.id) !== 'miss') h.att.airWhiff = false; // any contact clears a whiffed air slash
   }
+  holdForEnderFreeze(s, pending);
+}
+
+/**
+ * A landed ender's confirm freeze (enders.ts) holds everyone its swing touched this frame, not only its foe: a crowd
+ * clear's second foe, or someone who blocked it, would otherwise spend the attacker's freeze as free frames.
+ */
+function holdForEnderFreeze(s: GameState, pending: PendingHit[]) {
+  for (const e of s.events) {
+    if (e.k !== 'hit' || !e.ender) continue;
+    for (const h of pending) {
+      if (h.att.id !== e.a || (h.vic.mode !== 'hitstun' && h.vic.mode !== 'shieldstun')) continue;
+      const add = h.att.hitstop - h.vic.hitstop;
+      if (add <= 0) continue;
+      h.vic.hitstop += add;
+      if (h.vic.mode === 'hitstun') h.vic.stunRun -= add; // not hit-stun the cap should count
+    }
+  }
 }
 
 const focusDist = (a: Player, b: Player) => Math.abs(b.x - a.x) + Math.abs(b.y - a.y) * 0.5;
@@ -1387,11 +1405,12 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
       vic.vx = dir * BLOCK_PUSH;
     }
     vic.stats.blocks++;
-    s.events.push({ k: 'block', a: att ? att.id : creditId, v: vic.id, x: cx, y: cy });
     // blocking fills your own guard meter; if that breaks it, you're knocked out of guard into a stagger
     const by = att ?? s.players.find((q) => q.id === creditId);
     const crush = att?.arch === 'duelist' && duelistEnder(mv.name)?.kind === 'guardCrush' ? GUARD_CRUSH_PIPS : 0;
-    if (vic.mode !== 'shieldbreak' && by && addGuardPip(s, vic, by, blockPips(vic, att, mv, fromX) + crush)) {
+    const pips = vic.mode !== 'shieldbreak' && !!by;
+    s.events.push({ k: 'block', a: att ? att.id : creditId, v: vic.id, x: cx, y: cy, crush: (pips && crush > 0) || undefined });
+    if (pips && by && addGuardPip(s, vic, by, blockPips(vic, att, mv, fromX) + crush)) {
       setMode(vic, 'shieldbreak', OVERHEAD_BREAK_STUN);
     }
     if (att && att.mode === 'attack' && vic.mode === 'shieldstun') blockEdge(s, att, vic, dir);
@@ -1489,10 +1508,15 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     vic.comboBy = src.id;
     src.stats.bestCombo = Math.max(src.stats.bestCombo, vic.comboHits);
   }
-  const stop = Math.min(12, 3 + Math.floor(mv.dmg / 3));
-  vic.hitstop = stop;
+  // an ender whose job landed adds its confirm freeze to both sides; the freeze isn't hit-stun the cap should count
+  const freeze = ender?.kind ? ENDER_FREEZE[ender.kind] : 0;
+  const stop = Math.min(12, 3 + Math.floor(mv.dmg / 3)) + freeze;
+  vic.hitstop = Math.max(vic.hitstop, stop); // max: a plain hit landing on the same frame mustn't cut the freeze short
+  vic.stunRun -= freeze;
   if (att) {
-    att.hitstop = stop;
+    // max: a crowd clear can land its ender and a plain hit on the same frame, and the attacker must stay frozen as
+    // long as the ender's foe (or the confirm freeze would hand the attacker free frames)
+    att.hitstop = Math.max(att.hitstop, stop);
     att.moveHit = true;
     att.combo++;
     att.comboTimer = COMBO_RESET;
@@ -1506,9 +1530,10 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
 /**
  * A Duelist string ender landing as a combo hit (enders.ts): sets the foe's launch for the ender's job. Returns its
  * kind, and the hit-stun to use when the ender sets one. Follow-up enders (Launcher, Floor splat) start the foe's
- * hit-stun cap over and lock out the next follow-up for ENDER_LOCK frames; inside the lock they knock back as usual.
+ * hit-stun cap over and lock out the next follow-up for ENDER_LOCK frames; inside the lock they knock back as usual
+ * and return no kind (the job didn't happen, so the hit isn't tagged and gets no confirm).
  */
-function enderEffect(s: GameState, att: Player, vic: Player, mv: Move, dir: number, kb: number): { kind: EnderKind; stun?: number } | undefined {
+function enderEffect(s: GameState, att: Player, vic: Player, mv: Move, dir: number, kb: number): { kind?: EnderKind; stun?: number } | undefined {
   const info = duelistEnder(mv.name);
   if (!info) return undefined;
   // never minus on hit: the foe stays in hit-stun at least until the attacker can act (Rending leap was -12)
@@ -1517,7 +1542,7 @@ function enderEffect(s: GameState, att: Player, vic: Player, mv: Move, dir: numb
   // cancel its launch mid-flight (the foe hung in the air, and the attacker was left -12)
   vic.stunRun = vic.stunFree = 0;
   const followUp = info.kind === 'launcher' || info.kind === 'splat';
-  if (followUp && vic.enderLock > 0) return { kind: info.kind, stun: safe };
+  if (followUp && vic.enderLock > 0) return { stun: safe };
   if (info.kind === 'switch') {
     const rad = (SWITCH_ANGLE * Math.PI) / 180;
     vic.vx = Math.cos(rad) * dir * kb;

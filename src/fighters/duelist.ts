@@ -360,12 +360,12 @@ const HL: Key[] = [ // H→L pommel strike: hilt pulled to the chest with the bl
   { t: F(30), still: true, pose: GUARD },
 ];
 
-const HLL: Key[] = [ // H→L→L floor sweep: drop into a split crouch with the blade raised behind, bring it over and down so the tip skims forward along the floor
+const HLL: Key[] = [ // H→L→L iron ram (guard crush): coil low with the hilt at the rear hip and the blade angled up like a wedge, then lunge and drive it two-handed through their guard at chest height
   { t: 0, still: true, pose: GUARD },
-  { t: F(8), still: true, pose: P({ root: { x: -4, y: 34 }, local: { pelvis: -2, torso: -16, head: 14, arm_f_upper: 170, arm_f_lower: 40, hand_f: 0, arm_b_upper: 60, arm_b_lower: 60 }, world: { katana: 150 }, ik: { leg_f: { x: 34, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
-  { t: F(11), pose: P({ root: { x: 2, y: 42 }, local: { pelvis: -6, torso: -28, head: 24, arm_f_upper: 96, arm_f_lower: 10, hand_f: 0, arm_b_upper: 10, arm_b_lower: 50 }, world: { katana: -50 }, ik: { leg_f: { x: 42, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
-  { t: F(13), pose: P({ root: { x: 6, y: 46 }, local: { pelvis: -8, torso: -34, head: 30, arm_f_upper: 70, arm_f_lower: 6, hand_f: 0, arm_b_upper: -20, arm_b_lower: 50 }, world: { katana: -22 }, ik: { leg_f: { x: 44, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
-  { t: F(16), still: true, pose: P({ root: { x: 8, y: 46 }, local: { pelvis: -8, torso: -34, head: 30, arm_f_upper: 58, arm_f_lower: 4, hand_f: 0, arm_b_upper: -40, arm_b_lower: 40 }, world: { katana: -10 }, ik: { leg_f: { x: 45, y: ANKLE }, leg_b: { x: -36, y: ANKLE } } }) },
+  { t: F(8), still: true, pose: P({ root: { x: -15, y: 26 }, local: { pelvis: 8, torso: 16, head: -12, arm_f_upper: -62, arm_f_lower: 104, hand_f: 0 }, world: { katana: 48 }, ik: { leg_f: { x: 28, y: ANKLE }, leg_b: { x: -38, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(11), pose: P({ root: { x: 8, y: 20 }, local: { pelvis: -4, torso: -20, head: 16, arm_f_upper: 52, arm_f_lower: 40, hand_f: 0 }, world: { katana: 36 }, ik: { leg_f: { x: 46, y: ANKLE }, leg_b: { x: -34, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(13), pose: P({ root: { x: 16, y: 21 }, local: { pelvis: -6, torso: -30, head: 24, arm_f_upper: 76, arm_f_lower: 12, hand_f: 0 }, world: { katana: 26 }, ik: { leg_f: { x: 54, y: ANKLE }, leg_b: { x: -42, y: ANKLE }, arm_b: { ...GRIP } } }) },
+  { t: F(16), still: true, pose: P({ root: { x: 18, y: 22 }, local: { pelvis: -6, torso: -32, head: 26, arm_f_upper: 80, arm_f_lower: 8, hand_f: 0 }, world: { katana: 24 }, ik: { leg_f: { x: 55, y: ANKLE }, leg_b: { x: -44, y: ANKLE }, arm_b: { ...GRIP } } }) },
   { t: F(30), still: true, pose: GUARD },
 ];
 
@@ -732,7 +732,7 @@ export const DUELIST_TREE: ComboNode[] = [
   { input: 'LHH', clip: 'lhh', name: 'Meteor wheel', role: 'Spike: full forward circle slams them to the floor (or off a platform)', cost: 'Long recovery (21f), biggest punish in the L branch' },
   { input: 'H', clip: 'heavy', name: 'Overhead chop', role: 'Guard break from neutral (white star tell)', cost: 'Long windup, parry bait' },
   { input: 'HL', clip: 'hl', name: 'Pommel strike', role: 'Guard pressure: quick hilt jab frame-traps after the chop', cost: 'Tiny range, tiny knockback' },
-  { input: 'HLL', clip: 'hll', name: 'Floor sweep', role: 'Safe-on-block ender: the tip skims the floor and pops them off their feet', cost: 'Low damage, short reach' },
+  { input: 'HLL', clip: 'hll', name: 'Iron ram', role: 'Guard crush: a two-handed lunge drives the blade through their guard at chest height', cost: 'Low damage, short reach' },
   { input: 'HLH', clip: 'hlh', name: 'Passing moon-cut', role: 'Gap closer / escape: slides 56 px through behind one wide one-handed wheel over the top', cost: 'Very unsafe on block, long recovery (21f)' },
   { input: 'HH', clip: 'hh', name: 'Rising crescent', role: 'Anti-air + guard damage: carries the blade up and over the head', cost: 'Slow, leans you back' },
   { input: 'HHL', clip: 'hhl', name: 'Reversing cut', role: 'Crowd clear: the blade falls behind you and wheels under, up the front (hits behind, then in front)', cost: 'Medium damage, 17f recovery' },

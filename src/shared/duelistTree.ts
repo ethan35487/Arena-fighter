@@ -54,7 +54,7 @@ export const DUELIST_TREE: Record<string, TreeNode> = {
   // H branch
   sideHeavy: { clip: 'heavy', f: [20, 5, 18], link: 0, win: [21, 25, 36], routes: { light: 'hl', heavy: 'hh' }, stun: 30 },
   hl: { clip: 'hl', f: [11, 3, 16], link: 0, win: [11, 14, 24], routes: { light: 'hll', heavy: 'hlh' }, stun: 24 },
-  hll: { ends: true, clip: 'hll', f: [11, 4, 15], link: 0, stun: 24 },
+  hll: { ends: true, clip: 'hll', f: [11, 4, 15], link: 0, stun: 24, hb: { x: 58, y: -46, w: 44, h: 32 } }, // Iron ram: the blade driven forward at chest height (x 39..77, y -60..-32, plus a few px of grace)
   hlh: { ends: true, clip: 'hlh', f: [18, 5, 21], link: 0, stun: 30 },
   hh: { clip: 'hh', f: [20, 6, 20], link: 0, win: [21, 26, 38], routes: { light: 'hhl', heavy: 'hhh' }, stun: 30 },
   hhl: { ends: true, clip: 'hhl', f: [13, 6, 17], link: 0, stun: 25, hb: { x: 0, y: -30, w: 150, h: 56, centred: true } }, // Reversing cut: continues H→H's turn: falls behind, wheels under, up the front (low sweep, both sides)
