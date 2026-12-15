@@ -216,6 +216,23 @@ test('a blocked Iron ram (K,J,J) is flagged as a guard crush; other blocks are n
   }
 });
 
+test('Iron ram (K,J,J) shoves them back rather than popping them up', () => {
+  for (const damage of [0, 60]) {
+    const { s, a, b } = duel(damage);
+    let next = 0, pressedFor = '', launch: [number, number] | null = null;
+    for (let f = 0; f < 160 && !launch; f++) {
+      const n = a.move ? DUELIST_TREE[a.move] : undefined;
+      const k = 'HLL'[next];
+      const go = !!k && (next === 0 ? f === 0 : a.mode === 'attack' && pressedFor !== a.move && !!n?.win && a.moveFrame >= n.win[0] + (a.mvStartup - n.f[0]));
+      if (go) { pressedFor = a.move ?? ''; next++; }
+      step(s, { 1: go ? (k === 'L' ? B.LIGHT : B.HEAVY) : 0, 2: 0 });
+      if (s.events.some((e) => e.k === 'hit' && e.ender === 'guardCrush')) launch = [b.vx, b.vy];
+    }
+    assert.ok(launch, `ram landed at ${damage}%`);
+    assert.ok(launch![0] > -launch![1], `back ${launch![0].toFixed(1)} vs up ${(-launch![1]).toFixed(1)} at ${damage}%`);
+  }
+});
+
 test('Side switch (K,J,K): throws them behind you', () => {
   for (const damage of [0, 60]) {
     const r = play(['HLH'], { damage });

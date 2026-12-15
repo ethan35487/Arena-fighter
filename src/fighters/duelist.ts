@@ -625,7 +625,7 @@ export const DUELIST_CLIPS: Record<string, ClipDef> = {
     hit: { kb: 120, up: -520, stop: 0.12, stun: 0.55, guardDmg: 3 } },
   hll: { duration: F(30), loop: false, keys: HLL, hot: hotAround(10, 16), hitbox: blade(11, 15), move: { window: [F(8), F(15)], dist: 10 },
     events: { WindupEnd: F(8) },
-    hit: { kb: 150, up: 300, stop: 0.06, stun: 0.4, guardDmg: 1 } },
+    hit: { kb: 150, up: 105, stop: 0.06, stun: 0.4, guardDmg: 1 } }, // up/kb = tan 35°: a shove, like the sim's angle
   hlh: { duration: F(44), loop: false, keys: HLH, hot: hotAround(17, 24), hitbox: blade(18, 23), move: { window: [F(16), F(23)], dist: 56 },
     events: { WindupEnd: F(16) },
     hit: { kb: 260, stop: 0.1, stun: 0.5, guardDmg: 2 } },

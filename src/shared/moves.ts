@@ -66,7 +66,7 @@ const UNARMED: Record<string, Move> = {
   hh: m('hh', 2, false, [20, 6, 20], 11, 7, 0.16, 76, { x: 18, y: -74, w: 72, h: 64 }, { shieldDmg: 20 }), // Rising crescent
   lhl: m('lhl', 1, false, [11, 5, 20], 5, 7, 0.06, 72, { x: 34, y: -72, w: 52, h: 44 }), // Sky-piercer
   lhh: m('lhh', 2, false, [19, 6, 21], 12, 8, 0.18, -70, { x: 32, y: -50, w: 72, h: 64 }), // Meteor wheel (spike)
-  hll: m('hll', 1, false, [11, 4, 15], 5, 6, 0.05, 80, { x: 38, y: -10, w: 62, h: 20 }, { shieldDmg: 3 }), // Iron ram (Duelist box in duelistTree.ts)
+  hll: m('hll', 1, false, [11, 4, 15], 5, 6, 0.05, 35, { x: 38, y: -10, w: 62, h: 20 }, { shieldDmg: 3 }), // Iron ram: a low 35° shove, not a pop-up (Duelist box in duelistTree.ts)
   hlh: m('hlh', 2, false, [18, 5, 21], 10, 7, 0.18, 30, { x: 40, y: -62, w: 76, h: 92 }), // Passing moon-cut: one wide wheel over the top, high front to low front
   hhl: m('hhl', 2, false, [13, 6, 17], 9, 7, 0.14, 40, { x: 0, y: -40, w: 124, h: 36 }, { centred: true }), // Turning cut
   hhh: m('hhh', 2, false, [24, 6, 22], 15, 9, 0.24, 50, { x: 40, y: -32, w: 72, h: 64 }), // Rending leap
