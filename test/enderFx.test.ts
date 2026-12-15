@@ -33,6 +33,8 @@ test('shapes point the way the foe goes', () => {
     const up = plan('launcher', facing).fx.find((f) => f.kind === 'beam')!;
     assert.ok(Math.sin(up.dir!) < -0.99, 'launcher column rises');
     assert.ok(plan('launcher', facing).kick.dy < 0, 'launcher kicks up');
+    const slam = enderPlan('splat', 0, 0, att(facing), { ...vic(facing), y: 300, vy: 16 }, TRIM).fx.find((f) => f.kind === 'beam')!;
+    assert.ok(Math.sin(slam.dir!) > 0.99, 'a splat in the air streaks downward');
     const wave = plan('splat', facing).fx.find((f) => f.kind === 'floorwave')!;
     assert.equal(wave.y, 400, 'splat wave sits on the foe\'s feet');
     assert.ok(plan('splat', facing).kick.dy > 0, 'splat kicks down');

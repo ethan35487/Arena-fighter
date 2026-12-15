@@ -18,6 +18,18 @@ export const BURST_REEL = 12;
 /** Frames (0.5 s) the burster can't be hit. */
 export const BURST_IFRAMES = 30;
 
+/** Player.runBy once a second attacker has hit during the same hit-stun run. */
+export const RUN_MIXED = -2;
+
+/**
+ * Notes who is hitting p in the current hit-stun run. Call on every hit, before its hit-stun is set: a fresh run
+ * belongs to its first attacker, and becomes RUN_MIXED as soon as anyone else lands a hit in it.
+ */
+export function noteRunHit(p: Player, by: number) {
+  const fresh = p.mode !== 'hitstun' && p.stunRun === 0;
+  p.runBy = fresh || p.runBy === by ? by : RUN_MIXED;
+}
+
 /** Counts continuous hit-stun. Runs every frame for every fighter who is in play, hit-stop frames too. */
 export function trackStun(p: Player) {
   if (p.mode !== 'hitstun') {

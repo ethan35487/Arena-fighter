@@ -4,7 +4,7 @@
 //
 // Rules this file keeps:
 // - Each job has one shape that points the way the foe goes: launcher a rising column, floor splat a shockwave
-//   along the floor, side switch an arc over the attacker's head, crowd clear twin streaks out both sides, safe push
+//   along the floor (or a downward streak when it catches them in the air), side switch an arc over the attacker's head, crowd clear twin streaks out both sides, safe push
 //   and guard crush a forward streak (crush adds guard shards), kill moves a glitch burst with a screen flash.
 // - Effects are in the attacker's trim; white only for the guard-shard danger colour, like a guard break.
 // - Never bigger than a fighter is tall (~77 px) except the columns and streaks, which are thin. Camera kicks are
@@ -39,6 +39,8 @@ interface Body {
   /** Feet, world px. */
   y: number;
   facing: number;
+  /** px/frame, + down. A floor splat that caught them in the air is heading down at the hit. */
+  vy?: number;
 }
 
 const WHITE = 0xffffff;
@@ -102,6 +104,14 @@ export function enderPlan(kind: EnderKind, x: number, y: number, att: Body, vic:
         flash: false,
       };
     case 'splat':
+      if ((vic.vy ?? 0) > 0) {
+        // caught in the air: a streak drives them down; the floor bounce plays its own thud when they land
+        return {
+          fx: [{ kind: 'beam', x: vic.x, y: vic.y - CHEST, color: trim, size: RISE_LEN, life: LIFE_LONG, dir: Math.PI / 2 }, { kind: 'shards', x, y, color: trim, size: SHARDS_SPLAT, life: LIFE_SHORT }],
+          kick: { dx: 0, dy: 1, px: KICK_MEDIUM },
+          flash: false,
+        };
+      }
       return {
         fx: [{ kind: 'floorwave', x: vic.x, y: vic.y, color: trim, size: SPLAT_WIDTH, life: LIFE_LONG }, { kind: 'shards', x: vic.x, y: vic.y - SHARD_LIFT, color: trim, size: SHARDS_SPLAT, life: LIFE_SHORT }],
         kick: { dx: 0, dy: 1, px: KICK_MEDIUM },

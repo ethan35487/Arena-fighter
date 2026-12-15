@@ -4,7 +4,7 @@
 
 import { B } from './input';
 import { DEFAULT_CONFIG, GameConfig } from './config';
-import { duelistEnder, ENDER_FREEZE, ENDER_LOCK, ENDER_SAFE_PLUS, LAUNCH_VY, LAUNCH_VX, LAUNCH_STUN, SPLAT_BOUNCE_VY, SPLAT_VX, SPLAT_STUN, GUARD_CRUSH_PIPS, SWITCH_ANGLE } from './enders';
+import { duelistEnder, enderStunRun, ENDER_FREEZE, ENDER_LOCK, ENDER_SAFE_PLUS, LAUNCH_VY, LAUNCH_VX, LAUNCH_STUN, SPLAT_BOUNCE_VY, SPLAT_SLAM_VY, SPLAT_VX, SPLAT_STUN, GUARD_CRUSH_PIPS, SWITCH_ANGLE } from './enders';
 import type { EnderKind } from './enders';
 import { STAGES, StageId, stageFor, PLAYER_H, PLAYER_HW, Platform, Stage } from './stage';
 import { Dir, Move, Tier, moveByName, pickMove } from './moves';
@@ -13,7 +13,7 @@ import { HOLD_BITS, notePress, tickHold } from './inputHold';
 import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
 import { emptyLoadout, Loadout, moveVariants } from './progression';
 import { trimSlots } from './cosmetics';
-import { burstOuts, trackStun } from './burst';
+import { burstOuts, noteRunHit, trackStun } from './burst';
 import { emptyStats } from './matchStats';
 import type { MatchStats } from './matchStats';
 import { canFeint, FEINT_RECOVERY, FEINTS_PER_LIFE } from './feint';
@@ -153,6 +153,8 @@ export interface Player {
   /** Frames left in which no string ender can set this fighter up for another follow-up (enders.ts ENDER_LOCK). */
   enderLock: number;
   stunFree: number;
+  /** Who owns the current hit-stun run: its only attacker's id, -1 none, RUN_MIXED once two have hit (burst.ts). */
+  runBy: number;
   /** Hits taken since last actionable, and who landed the latest (-1 = none): a combo counts only one attacker's hits. */
   comboHits: number;
   comboBy: number;
@@ -371,7 +373,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0,
       feints: FEINTS_PER_LIFE, feintTimer: 0,
       guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0, blockRev: 0, leapG: 0,
-      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, enderLock: 0, comboHits: 0, comboBy: -1, stats: emptyStats(),
+      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, runBy: -1, enderLock: 0, comboHits: 0, comboBy: -1, stats: emptyStats(),
     };
   });
   return {
@@ -1450,20 +1452,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   const fixedLaunch = inCombo && FIXED_LAUNCH_LINKS.has(mv.name);
   const kb = (mv.base + (fixedLaunch ? 0 : vic.damage * mv.growth)) * modsOf(vic).kbTakenMul * (src ? (vic.id === s.leader ? modsOf(src).leaderKbMul : modsOf(src).otherKbMul) : 1);
   const rad = (mv.angle * Math.PI) / 180;
-  let lx = Math.cos(rad) * dir;
-  let ly = Math.sin(rad); // y-up
-  // Directional influence: holding a direction bends the launch angle a little.
-  const hx = dirX(vic);
-  const hy = (held(vic, B.UP) ? 1 : 0) - (held(vic, B.DOWN) ? 1 : 0);
-  if (hx || hy) {
-    const hl = Math.hypot(hx, hy);
-    const cross = (lx * hy - ly * hx) / hl;
-    const rot = (DI_DEGREES * Math.PI / 180) * cross;
-    const nx = lx * Math.cos(rot) - ly * Math.sin(rot);
-    const ny = lx * Math.sin(rot) + ly * Math.cos(rot);
-    lx = nx;
-    ly = ny;
-  }
+  const [lx, ly] = influence(vic, Math.cos(rad) * dir, Math.sin(rad)); // y-up
   // Combo links push only a little and keep a grounded target on the ground; the attacker slides after them.
   const heavyLink = att?.arch === 'duelist' && DUELIST_STICKY_HEAVIES.has(mv.name) && (prevDamage < HEAVY_LINK_MAX_DAMAGE || (inCombo && HELD_AT_ANY_DAMAGE.has(mv.name)));
   const link = STICKY_MOVES.has(mv.name) || heavyLink;
@@ -1486,6 +1475,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     vic.vy = -ly * kb;
   }
   if (att) setFocus(att, vic);
+  noteRunHit(vic, creditId);
   const ender = inCombo && att ? enderEffect(s, att, vic, mv, dir, kb) : undefined;
   if (vic.grounded && vic.vy < 0) vic.grounded = false;
   // Duelist string moves hold the target for at least the rig's stun, so strings combo at low damage.
@@ -1508,11 +1498,11 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     vic.comboBy = src.id;
     src.stats.bestCombo = Math.max(src.stats.bestCombo, vic.comboHits);
   }
-  // an ender whose job landed adds its confirm freeze to both sides; the freeze isn't hit-stun the cap should count
+  // an ender whose job landed adds its confirm freeze to both sides (enderStunRun keeps it off the cap's count)
   const freeze = ender?.kind ? ENDER_FREEZE[ender.kind] : 0;
   const stop = Math.min(12, 3 + Math.floor(mv.dmg / 3)) + freeze;
   vic.hitstop = Math.max(vic.hitstop, stop); // max: a plain hit landing on the same frame mustn't cut the freeze short
-  vic.stunRun -= freeze;
+  if (ender) enderStunRun(vic, creditId, !!ender.followUp, vic.timer + vic.hitstop);
   if (att) {
     // max: a crowd clear can land its ender and a plain hit on the same frame, and the attacker must stay frozen as
     // long as the ender's foe (or the confirm freeze would hand the attacker free frames)
@@ -1527,42 +1517,52 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   return 'hit';
 }
 
+/** Directional influence: holding a direction bends a launch (lx, ly: unit vector, y-up) a little. */
+function influence(vic: Player, lx: number, ly: number): [number, number] {
+  const hx = dirX(vic);
+  const hy = (held(vic, B.UP) ? 1 : 0) - (held(vic, B.DOWN) ? 1 : 0);
+  if (!hx && !hy) return [lx, ly];
+  const hl = Math.hypot(hx, hy);
+  const rot = (DI_DEGREES * Math.PI / 180) * ((lx * hy - ly * hx) / hl);
+  return [lx * Math.cos(rot) - ly * Math.sin(rot), lx * Math.sin(rot) + ly * Math.cos(rot)];
+}
+
 /**
  * A Duelist string ender landing as a combo hit (enders.ts): sets the foe's launch for the ender's job. Returns its
- * kind, and the hit-stun to use when the ender sets one. Follow-up enders (Launcher, Floor splat) start the foe's
- * hit-stun cap over and lock out the next follow-up for ENDER_LOCK frames; inside the lock they knock back as usual
- * and return no kind (the job didn't happen, so the hit isn't tagged and gets no confirm).
+ * kind, the hit-stun to use, and whether it set up a follow-up (the caller fixes the stun cap: enderStunRun). Follow-up
+ * enders (Launcher, Floor splat) lock out the next follow-up for ENDER_LOCK frames; inside the lock they knock back as
+ * usual and return no kind (the job didn't happen, so the hit isn't tagged and gets no confirm).
  */
-function enderEffect(s: GameState, att: Player, vic: Player, mv: Move, dir: number, kb: number): { kind?: EnderKind; stun?: number } | undefined {
+function enderEffect(s: GameState, att: Player, vic: Player, mv: Move, dir: number, kb: number): { kind?: EnderKind; stun?: number; followUp?: boolean } | undefined {
   const info = duelistEnder(mv.name);
   if (!info) return undefined;
   // never minus on hit: the foe stays in hit-stun at least until the attacker can act (Rending leap was -12)
   const safe = Math.max(duelistNode(mv.name)?.stun ?? 0, Math.floor(kb * 1.6) + 4, att.mvTotal - att.moveFrame + ENDER_SAFE_PLUS);
-  // the ender ends the combo, so the hit-stun cap starts over: K,K,K runs past the 1.5 s cap, and the burst used to
-  // cancel its launch mid-flight (the foe hung in the air, and the attacker was left -12)
-  vic.stunRun = vic.stunFree = 0;
   const followUp = info.kind === 'launcher' || info.kind === 'splat';
   if (followUp && vic.enderLock > 0) return { stun: safe };
   if (info.kind === 'switch') {
+    // thrown behind you on SWITCH_ANGLE; the foe's DI still bends it like any other launch
     const rad = (SWITCH_ANGLE * Math.PI) / 180;
-    vic.vx = Math.cos(rad) * dir * kb;
-    vic.vy = -Math.sin(rad) * kb;
+    const [sx, sy] = influence(vic, Math.cos(rad) * dir, Math.sin(rad));
+    vic.vx = sx * kb;
+    vic.vy = -sy * kb;
   }
   if (!followUp) return { kind: info.kind, stun: safe };
   vic.enderLock = ENDER_LOCK;
   const stun = info.kind === 'launcher' ? LAUNCH_STUN : SPLAT_STUN;
-  // the follow-up's own window doesn't count towards the cap: the new chain gets the full 1.5 s from its first hit
-  // (else a K string after the splat burst out on its second hit, while a J string fit)
-  vic.stunRun = -stun;
   if (info.kind === 'launcher') {
     vic.vx = dir * LAUNCH_VX;
     vic.vy = -LAUNCH_VY;
-  } else {
+  } else if (vic.grounded) {
     vic.vx = dir * SPLAT_VX;
     vic.vy = -SPLAT_BOUNCE_VY;
     emitAct(s, vic, 'bodyFloor');
+  } else {
+    // caught in the air: slammed down, and the floor bounces them up into the follow-up (land() in this file)
+    vic.vx = dir * SPLAT_VX;
+    vic.vy = SPLAT_SLAM_VY;
   }
-  return { kind: info.kind, stun };
+  return { kind: info.kind, stun, followUp: true };
 }
 
 /** Damage after loadout perks: flat changes first, then the attacker's and victim's multipliers. */
@@ -1735,6 +1735,7 @@ function respawn(s: GameState, p: Player) {
   p.guardPips = p.guardPipTimer = p.guardBroken = 0;
   p.stunRun = p.stunFree = 0;
   p.enderLock = 0;
+  p.runBy = -1;
   p.feints = FEINTS_PER_LIFE;
   p.feintTimer = 0;
   p.invuln = s.config.respawnInvulnFrames;
