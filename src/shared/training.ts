@@ -13,8 +13,7 @@ import { duelistNode } from './duelistTree';
 import { emptyLoadout } from './progression';
 import { PARRY_CHAIN_MAX } from './parryChain';
 import { FEINT_VARIANT, FEINTS_PER_LIFE } from './feint';
-import { BLOCK_REVERSAL } from './blockEdge';
-import { botInput, BotBrain } from '../../server/bot';
+import { botMask, newBot, BotState } from './trainingBots';
 
 export const ME = 1;
 export const CYAN = 2;
@@ -102,14 +101,6 @@ export interface DrillDef {
 const L = B.LIGHT, H = B.HEAVY, SH = B.SHIELD;
 /** A block counts as answered if you hit the attacker back within this many frames (1 s) of it. */
 const PUNISH_FRAMES = 60;
-/** The leaping bot jumps when it's this close (px, feet to feet)... */
-const LEAP_RANGE = 120;
-/** ...and presses heavy this many frames into the jump. */
-const LEAP_PRESS = 9;
-/** A guarding bot raises its shield when you're this close (px). */
-const GUARD_RANGE = 240;
-/** The baiting bot holds its parry this many frames (about one parry window) before letting go. */
-const BAIT_HOLD = 14;
 /** A hit counts as a feint punish if it lands within this many frames (1.5 s) of the feint. */
 const FEINT_PUNISH_FRAMES = 90;
 /** Training chapter for optional drills: they don't count toward the completion reward. */
@@ -126,14 +117,8 @@ export const OPTIONAL_CHAPTERS: Record<string, string> = {
 export const STUCK_FAILS = 3;
 /** A 'blade' demo step fires this many frames before the attacker's hitbox: inside the perfect-parry window. */
 const BLADE_WAIT = 2;
-/** A string bot presses its button again every this many frames inside a swing (a masher). */
-const MASH_EVERY = 4;
-/** A reversing guard bot swings out of its guard this many frames after its block-stun ends (a human reaction). */
-const REVERSE_DELAY = 3;
 /** The chain drill's bot swings every this many frames, so parries land well inside the 1 s chain window. */
 const CHAIN_EVERY = 30;
-/** Breathing room (frames) an attacking bot gives you after you get hit or parry. */
-const BOT_REST = 40;
 /**
  * The chain drill's shorter breathing room. With BOT_REST the next swing after a perfect parry landed exactly 60
  * frames later, right on the edge of the 1 s chain window, so a chain could drop with no mistake from you.
@@ -503,8 +488,16 @@ export const DRILLS: DrillDef[] = [
       }
     },
     on(run, s) {
-      if (s.k === 'block' && s.a === CYAN) { run.bump('block'); run.flags.blockAt = run.frames; }
-      if (s.k === 'hit' && s.v === CYAN && s.reversal) run.bump(run.flags.mashing ? 'string' : 'rev');
+      if (s.k === 'block' && s.a === CYAN) {
+        run.bump('block');
+        run.flags.blockAt = run.frames;
+        run.flags.blockedLink = run.bots.get(CYAN)!.links; // which hit of Cyan's string you just blocked
+      }
+      if (s.k === 'hit' && s.v === CYAN && s.reversal) {
+        if (!run.flags.mashing) run.bump('rev');
+        else if (run.flags.blockedLink === 1) run.bump('string');
+        else run.toast('Too late in the string: swing out after blocking the first hit');
+      }
       const afterBlock = run.frames - Number(run.flags.blockAt ?? -999) <= PUNISH_FRAMES;
       if (s.k === 'start' && !s.fromGuard && afterBlock && run.done('block')) run.fail('You let go of L first. Keep it held and press J');
       if (s.k === 'gotHit') run.fail(afterBlock ? 'Too slow: press J the moment the block spark fades' : 'Hold L before the blade lands');
@@ -574,13 +567,6 @@ function routesTo(prev: string, next: string) {
   return [r.light, r.heavy].some((x) => x === n || (x === 'finisher' && n.startsWith('finisher')));
 }
 
-/** air: frames since a leaping bot left the ground (0 = grounded). */
-/** links: swings so far in a string bot's current string; move: the swing it was in last frame; mash: frame counter. */
-interface BotState {
-  spec: BotSpec; home: number; cool: number; idle: number; last: number; air: number; brain: BotBrain;
-  links: number; move: string | null; mash: number;
-}
-
 export class TrainingRun {
   readonly drill: DrillDef;
   state: GameState;
@@ -631,7 +617,7 @@ export class TrainingRun {
     this.place(this.me, this.drill.me);
     for (const b of this.drill.bots) {
       this.place(this.player(b.id), b.x);
-      this.bots.set(b.id, { spec: { ...b }, home: b.x, cool: 60, idle: 0, last: 0, air: 0, brain: { last: 0, cooldown: 0 }, links: 0, move: null, mash: 0 });
+      this.bots.set(b.id, newBot(b));
     }
     this.prev = this.snap(this.me);
   }
@@ -707,74 +693,6 @@ export class TrainingRun {
     return m;
   }
 
-  private botMask(b: BotState, p: Player): number {
-    if (p.mode === 'dead' || p.mode === 'out') return 0;
-    if (b.spec.mode === 'spar') return botInput(this.state, p, b.brain);
-    const me = this.me;
-    const toward = me.x > p.x ? B.RIGHT : B.LEFT;
-    if (b.spec.mode === 'guard') {
-      // a guard only goes up on a fresh press, so let go for a frame after a hit or a break
-      // and only guard while you're close, because a held shield drains
-      const close = Math.abs(me.x - p.x) < GUARD_RANGE;
-      b.last = !close || (p.mode === 'idle' && b.last & SH) ? 0 : SH | (p.facing !== (me.x > p.x ? 1 : -1) ? toward : 0);
-      // the reversal: still holding L, swing J straight out of the guard a beat after the block-stun ends
-      if (b.spec.reverse && p.mode === 'shield' && p.blockRev > 0 && p.blockRev <= BLOCK_REVERSAL + 1 - REVERSE_DELAY && !(b.last & L)) b.last |= L;
-      return b.last;
-    }
-    if (b.spec.mode === 'baitParry') return this.baitMask(b, p);
-    b.cool--;
-    if (b.spec.mode === 'leap') return this.leapMask(b, p, toward);
-    let m = 0;
-    if (p.mode === 'attack' && b.spec.string) {
-      // a masher: keeps pressing through the combo windows until the string is spent
-      if (p.move !== b.move) { b.move = p.move; b.links++; }
-      b.last = b.links < b.spec.string && b.mash++ % MASH_EVERY === 0 ? (b.spec.btn === 'heavy' ? H : L) : 0;
-      return b.last;
-    }
-    if (p.mode !== 'idle') { b.idle = 0; b.last = 0; b.links = 0; b.move = null; return 0; }
-    b.idle++;
-    const tap = (bit: number) => { if (!(b.last & bit)) m |= bit; };
-    const dx = me.x - p.x;
-    const meBusy = me.mode === 'hitstun' || me.mode === 'dead' || me.invuln > 0;
-    if (b.spec.mode === 'stand' || meBusy || Math.abs(me.y - p.y) > 40) {
-      if (meBusy) b.cool = Math.max(b.cool, b.spec.rest ?? BOT_REST); // breathing room after you get hit or parry
-      // a dummy walks back to its spot once things calm down, so drills never end up pinned to an edge
-      if (b.idle > 50 && Math.abs(p.x - b.home) > 14) m |= b.home > p.x ? B.RIGHT : B.LEFT;
-    } else if (Math.abs(dx) > (b.spec.gap ?? 62) + 18) m |= toward;
-    else if (b.cool <= 0) {
-      if (p.facing !== (dx > 0 ? 1 : -1)) m |= toward; // turn first, swing next frame
-      else { tap(b.spec.btn === 'heavy' ? H : L); b.cool = b.spec.every ?? 90; }
-    }
-    b.last = m;
-    return m;
-  }
-
-  /** Parry the moment your heavy winds up, hold briefly, then let go and stand there. */
-  private baitMask(b: BotState, p: Player): number {
-    const me = this.me;
-    const winding = me.mode === 'attack' && this.lastBtn === 'H' && me.moveFrame < me.mvStartup;
-    if (b.air > 0) { b.air--; b.last = b.air > 0 ? SH : 0; return b.last; }
-    if (p.mode !== 'idle') { b.last = 0; return 0; }
-    if (winding && !(b.last & SH)) { b.air = BAIT_HOLD; b.last = SH; return SH; }
-    b.last = 0;
-    return 0;
-  }
-
-  /** Walk in, jump at you, and throw the Leaping slash near the top of the jump. */
-  private leapMask(b: BotState, p: Player, toward: number): number {
-    if (b.air > 0) {
-      if (p.mode === 'jumpsquat') return 0;
-      if (p.grounded && b.air > 1) { b.air = 0; return 0; }
-      return ++b.air === LEAP_PRESS ? H : 0;
-    }
-    if (p.mode !== 'idle' || this.me.mode === 'hitstun' || this.me.invuln > 0) return 0;
-    if (Math.abs(this.me.x - p.x) > LEAP_RANGE) return toward;
-    if (b.cool > 0) return 0;
-    b.cool = b.spec.every ?? 110;
-    b.air = 1;
-    return B.JUMP;
-  }
-
   private snap(p: Player) {
     return { mode: p.mode, grounded: p.grounded, jumps: p.jumps, dropTimer: p.dropTimer, move: p.move, moveFrame: p.moveFrame, vx: p.vx, airDashes: p.airDashes };
   }
@@ -790,7 +708,9 @@ export class TrainingRun {
     if (pressed & H) this.lastBtn = 'H';
     this.prevMask = mask;
     const inputs: Record<number, number> = { [ME]: mask };
-    for (const [id, b] of this.bots) inputs[id] = this.botMask(b, this.player(id));
+    const you = this.me;
+    const winding = you.mode === 'attack' && this.lastBtn === 'H' && you.moveFrame < you.mvStartup;
+    for (const [id, b] of this.bots) inputs[id] = botMask(this.state, b, this.player(id), you, winding);
     step(this.state, inputs);
     this.frames++;
     this.idleFrames++;

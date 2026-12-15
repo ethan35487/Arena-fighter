@@ -526,4 +526,20 @@ test('parry, guard break and feint demos show the move without ticking goals', (
   }
 });
 
+test('reversal drill: the masher mashes every string, and only a reversal off the first block counts', () => {
+  const run = new TrainingRun(idx('reversal'));
+  Object.assign(run.prog, { block: 1, rev: 2 });
+  const strings: number[] = [];
+  let links = 0, last = 0;
+  for (let f = 0; f < 60 * 12; f++) {
+    // a turtle that never swings: guard held (one let-go after any stun), so Cyan's strings play out in full
+    run.tick(last = run.me.mode === 'idle' && last & B.SHIELD ? 0 : B.SHIELD);
+    const b = run.bots.get(CYAN)!;
+    if (b.links) links = b.links;
+    else if (links) { strings.push(links); links = 0; }
+  }
+  assert.ok(strings.length >= 3 && strings.every((n) => n >= 2), `Cyan's strings: ${strings}`);
+  assert.ok(!run.done('string'), 'blocking alone never ticks it');
+});
+
 console.log(`\ntraining tests passed (${passed})`);

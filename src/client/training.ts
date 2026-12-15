@@ -246,7 +246,7 @@ export class Training {
     if (this.toastT > 0 && (this.toastT -= dt) <= 0) $('tr-toast').classList.remove('on');
     if (this.paused) return;
     const wasDemo = run.demoOn;
-    const ev = run.tick(this.clearing > 0 ? 0 : mask);
+    const ev = run.tick(mask); // controls stay live through the CLEAR banner
     if (ev.length) this.scene?.playEvents(ev, run.state);
     if (wasDemo && !run.demoOn) $('tr-demo').classList.remove('on');
     for (const t of run.toasts) this.toast(rich(t.msg), t.big ? 'big' : 'line');
