@@ -19,7 +19,7 @@ import type { MatchStats } from './matchStats';
 import { canFeint, FEINT_RECOVERY, FEINTS_PER_LIFE } from './feint';
 import { floorBelow, LEAP_LAND_EARLY, LEAP_LAND_MIN, LEAP_MAX_FALL, leapArc, leapCarry, leapTarget } from './leapArc';
 import { BLOCK_RECOIL_FRAMES, BLOCK_RECOIL_PX, BLOCK_REVERSAL, blockedActionFrame, blockLagFor } from './blockEdge';
-import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_GAP, PARRY_CHAIN_PERFECT, PARRY_CHAIN_WINDOW } from './parryChain';
+import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_GAP, PARRY_CHAIN_WINDOW, perfectWindow } from './parryChain';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
 export const ARCHETYPES: Arch[] = ['duelist', 'brawler', 'skirmisher', 'warden'];
@@ -265,7 +265,6 @@ const WARDEN_PARRY_WINDOW = 19; // was 14; Warden keeps the widest window
 const PARRY_GRACE = 4; // the window runs this much longer: a tap pressed a touch early still deflects (counts as late)
 const PARRY_STUN = 36;
 // Parry depth (Ethan, 2026-12-07), mirrored from the Duelist preview. Starting numbers, tune by feel.
-export const PERFECT_PARRY = 5; // frames after the press (0-5, so 6 frames; was 4) that count as a perfect parry
 const GUARD_DROP = 5; // frames of recovery after a guard or parry that met an attack ends
 const LATE_PARRY_STUN = 16; // a late parry only deflects: short stagger, the parrier keeps guarding
 const PARRY_IFRAMES = 4; // frames of i-frames after a parry (they hold through its hit-stop freeze)
@@ -651,12 +650,7 @@ function endGuard(s: GameState, p: Player) {
     setMode(p, 'landing', MASH_RECOVERY);
     s.events.push({ k: 'mash', v: p.id });
   } else setMode(p, 'landing', whiff ? WHIFF_RECOVERY : GUARD_DROP); // dropping a held guard keeps its 5f
-  if (!whiff) p.guardDropAt = s.frame;
-}
-
-/** Perfect-parry window (frames after the press): each chain stack adds PARRY_CHAIN_PERFECT. */
-export function perfectWindow(p: Player) {
-  return PERFECT_PARRY + p.parryChain * PARRY_CHAIN_PERFECT;
+  if (p.shieldContact) p.guardDropAt = s.frame;
 }
 
 /**
@@ -666,6 +660,7 @@ export function perfectWindow(p: Player) {
  */
 function guardAfterDrop(s: GameState, p: Player) {
   if (!p.grounded || p.guardBroken > 0 || p.shieldPressFrame <= p.guardDropAt) return false;
+  if (p.buffer & (B.LIGHT | B.HEAVY | B.SPECIAL | B.DASH)) return false; // an attack or dash pressed too goes first, as ever
   if (s.frame - p.guardDropAt > GUARD_DROP || s.frame - p.shieldPressFrame > parryWindow(p)) return false;
   consume(p, B.SHIELD);
   p.guardDropAt = -9999;

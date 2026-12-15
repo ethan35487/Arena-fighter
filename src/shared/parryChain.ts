@@ -6,6 +6,8 @@
 
 import type { GameState, Player } from './sim';
 
+/** Frames after the press (0-5, so 6 frames) that count as a perfect parry, with no chain. */
+export const PERFECT_PARRY = 5;
 /** Most stacks a chain can hold. */
 export const PARRY_CHAIN_MAX = 3;
 /**
@@ -39,6 +41,16 @@ export function breakChain(p: Player) {
 /** Stacks run out PARRY_CHAIN_GAP after the last parry. Runs every frame the fighter isn't frozen. */
 export function decayChain(s: GameState, p: Player) {
   if (p.parryChain > 0 && s.frame - p.parryChainAt > PARRY_CHAIN_GAP) p.parryChain = 0;
+}
+
+/** Perfect-parry window (frames after the press) for a given number of stacks (default: the fighter's now). */
+export function perfectWindow(p: Player, stacks = p.parryChain) {
+  return PERFECT_PARRY + stacks * PARRY_CHAIN_PERFECT;
+}
+
+/** Stacks still alive `ahead` frames from now if no parry lands before then. */
+export function stacksIn(s: GameState, p: Player, ahead: number) {
+  return s.frame + ahead - p.parryChainAt <= PARRY_CHAIN_GAP ? p.parryChain : 0;
 }
 
 /** Riposte startup with the chain's speed-up applied. */

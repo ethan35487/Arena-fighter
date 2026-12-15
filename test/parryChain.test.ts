@@ -59,7 +59,7 @@ function waitIdle(s: GameState, p: Player) {
   for (let i = 0; i < 120 && p.mode !== 'idle'; i++) tick(s, {});
 }
 
-test('back-to-back parries within 1 s build stacks, capped at 3', () => {
+test('back-to-back parries within the chain gap build stacks, capped at 3', () => {
   const { s, a, b, c } = crowd();
   const seen: number[] = [];
   for (const att of [a, c, a, c, a]) {
@@ -105,7 +105,7 @@ test('without a fresh press the post-parry i-frames still just let a swing pass 
   assert.equal(b.damage, 0, 'the i-frames still protect');
 });
 
-test('the chain clears after 1 s with no parry', () => {
+test('the chain clears after the chain gap (1.5 s) with no parry', () => {
   const { s, b } = crowd();
   b.parryChain = 2;
   b.parryChainAt = s.frame;
