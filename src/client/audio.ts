@@ -347,6 +347,38 @@ const RECIPES: Record<CueId, (v: Voice) => void> = {
   },
 };
 
+/**
+ * Gain of one Training coach blip note (goal ticks and clears). At the default volume this lands on the old
+ * Training-only AudioContext's level (0.05 straight to the speakers).
+ */
+const CHIME_GAIN = 0.17;
+/** Seconds between the notes of a chime, each note's attack and length, and the tail before the oscillator stops. */
+const CHIME_STEP_S = 0.07;
+const CHIME_ATTACK_S = 0.01;
+const CHIME_NOTE_S = 0.12;
+const CHIME_TAIL_S = 0.02;
+/** Gain the chime ramps from and back to (exponential ramps can't reach 0). */
+const CHIME_FLOOR = 0.0001;
+
+/**
+ * Training's coach blips (goal tick, goal done, drill clear) on the game's own audio graph, so Training never
+ * builds a second AudioContext and follows the volume and mute settings.
+ */
+export function playChime(freqs: number[]) {
+  if (!ctx || !master || muted || volume <= 0 || ctx.state !== 'running') return;
+  freqs.forEach((f, n) => {
+    const o = ctx!.createOscillator(), g = ctx!.createGain(), t0 = ctx!.currentTime + n * CHIME_STEP_S;
+    o.type = 'square';
+    o.frequency.value = f;
+    g.gain.setValueAtTime(CHIME_FLOOR, t0);
+    g.gain.exponentialRampToValueAtTime(CHIME_GAIN, t0 + CHIME_ATTACK_S);
+    g.gain.exponentialRampToValueAtTime(CHIME_FLOOR, t0 + CHIME_NOTE_S);
+    o.connect(g).connect(master!);
+    o.start(t0);
+    o.stop(t0 + CHIME_NOTE_S + CHIME_TAIL_S);
+  });
+}
+
 /** Plays a cue if audio is unlocked, unmuted and the voice budget allows it. */
 export function playCue(cue: Cue) {
   if (!ctx || !master || muted || volume <= 0 || ctx.state !== 'running') return;

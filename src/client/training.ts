@@ -8,7 +8,8 @@ import type { Profile } from '../shared/progression';
 import { claimReward, clearedCount, markCleared, rewardClaimed, rewardNames, rewardOptions, trainingComplete, TRAINING_IDS } from '../shared/trainingReward';
 import { PLAYER_H } from '../shared/stage';
 import { PERFECT_PARRY } from '../shared/sim';
-import { ADVANCED, CORE_DRILLS, DRILLS, TrainingRun, GATES, LOW_PLATFORMS, ME } from '../shared/training';
+import { CORE_DRILLS, DRILLS, OPTIONAL_CHAPTERS, TrainingRun, GATES, LOW_PLATFORMS, ME } from '../shared/training';
+import { playChime } from './audio';
 import { TRIMS, TRIM_CSS } from './render';
 import type { Keyboard } from './keys';
 
@@ -16,8 +17,19 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const pad = (n: number) => String(n).padStart(2, '0');
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const NAME_CSS: Record<string, string> = { Cyan: TRIM_CSS[1], Amber: TRIM_CSS[4] };
-/** Goal text tokens like {Cyan} become the bot's name in its trim colour. */
-const rich = (t: string) => t.replace(/\{(\w+)\}/g, (_, n: string) => `<b style="color:${NAME_CSS[n] ?? '#fff'}">${n}</b>`);
+/** Key names inside a goal's brackets, like "(W, then J)", become keycaps. */
+const KEY_RE = /\b(Shift|[WASDJKLI])\b/g;
+/** Goal text tokens like {Cyan} become the bot's name in its trim colour; keys in brackets become keycaps. */
+const rich = (t: string) => t
+  .replace(/\(([^)]*)\)/g, (_, inner: string) => `<span class="keys">(${inner.replace(KEY_RE, '<kbd>$1</kbd>')})</span>`)
+  .replace(/\{(\w+)\}/g, (_, n: string) => `<b style="color:${NAME_CSS[n] ?? '#fff'}">${n}</b>`);
+/** Seconds without goal progress before the coach offers the demo (or repeats the hint). */
+const NUDGE_S = 8;
+type ToastKind = 'line' | 'big' | 'hint';
+/** How long each kind of coach line stays up (s). */
+const TOAST_S: Record<ToastKind, number> = { line: 2.4, big: 1.6, hint: 4.5 };
+/** Coach blips: a step of a goal, a finished goal, a cleared drill (Hz). */
+const CHIMES = { tick: [660], goal: [880, 1320], clear: [523, 784, 1047, 1568] };
 const WHITE = 0xffffff;
 const PINK = TRIMS[0];
 /** Keycap label -> key codes that light it up. */
@@ -47,15 +59,16 @@ export class Training {
   private toastT = 0;
   private toastMsg = '';
   private down = new Set<string>();
-  private audio: AudioContext | null = null;
   private muted = false;
+  /** The HUD is showing its stuck state (hint lit, Show me pulsing). */
+  private stuck = false;
   private scene: ReturnType<TrainingDeps['enterGame']> | null = null;
   private pick: { look: string | null; ability: string | null } = { look: null, ability: null };
 
   constructor(private deps: TrainingDeps) {
     window.addEventListener('keydown', (e) => this.onKey(e));
-    window.addEventListener('keyup', (e) => this.down.delete(e.code));
-    window.addEventListener('blur', () => this.down.clear());
+    window.addEventListener('keyup', (e) => { this.down.delete(e.code); this.renderKeys(); });
+    window.addEventListener('blur', () => { this.down.clear(); this.renderKeys(); });
     $('tr-start').addEventListener('click', () => this.start(0));
     $('tr-again').addEventListener('click', () => { this.times = []; this.start(0); });
     $('tr-pick').addEventListener('click', () => this.openMenu());
@@ -104,7 +117,11 @@ export class Training {
     $('tr-reward').classList.add('hidden');
     $('tr-menu').classList.remove('hidden');
     const cleared = this.deps.profile().training?.cleared ?? [];
-    $('tr-list').innerHTML = DRILLS.map((d, i) => `${i === CORE_DRILLS.length ? `<li class="tr-sec"><b>${ADVANCED}</b> Optional. These don’t count toward the reward.</li>` : ''}<li><button data-drill="${i}"><span class="num">${pad(i + 1)}</span><span>${d.title}<small>${d.chapter}${cleared.includes(d.id) ? ' · cleared' : ''}</small></span></button></li>`).join('');
+    const head = (i: number) => {
+      const ch = DRILLS[i].chapter;
+      return ch in OPTIONAL_CHAPTERS && DRILLS[i - 1]?.chapter !== ch ? `<li class="tr-sec"><b>${ch}</b> ${OPTIONAL_CHAPTERS[ch]}</li>` : '';
+    };
+    $('tr-list').innerHTML = DRILLS.map((d, i) => `${head(i)}<li><button data-drill="${i}"><span class="num">${pad(i + 1)}</span><span>${d.title}<small>${d.chapter}${cleared.includes(d.id) ? ' · cleared' : ''}</small></span></button></li>`).join('');
     this.renderRewardBoxes();
     $('tr-list').querySelectorAll<HTMLButtonElement>('[data-drill]').forEach((b) => b.addEventListener('click', () => this.start(+b.dataset.drill!)));
     $('tr-start').focus();
@@ -112,6 +129,8 @@ export class Training {
 
   start(i: number) {
     this.run = new TrainingRun(i, { tapJump: this.deps.keys.tapJump });
+    this.stuck = false;
+    $('tr-hud').classList.remove('stuck');
     this.paused = false;
     this.clearing = 0;
     $('tr-menu').classList.add('hidden');
@@ -140,7 +159,7 @@ export class Training {
     $('tr-hud').classList.add('hidden');
     const total = this.times.reduce<number>((a, b) => a + (b ?? 0), 0);
     $('tr-total').textContent = `${Math.floor(total / 60)}:${pad(Math.round(total % 60))}`;
-    $('tr-times').innerHTML = DRILLS.map((d, i) => d.chapter === ADVANCED && this.times[i] === undefined ? '' : `<li><span>${pad(i + 1)} ${d.title}</span><b>${this.times[i] !== undefined ? this.times[i]!.toFixed(1) + ' s' : 'skipped'}</b></li>`).join('');
+    $('tr-times').innerHTML = DRILLS.map((d, i) => d.chapter in OPTIONAL_CHAPTERS && this.times[i] === undefined ? '' : `<li><span>${pad(i + 1)} ${d.title}</span><b>${this.times[i] !== undefined ? this.times[i]!.toFixed(1) + ' s' : 'skipped'}</b></li>`).join('');
     $('tr-done').classList.remove('hidden');
     this.renderRewardBoxes();
     $('tr-again').focus();
@@ -198,6 +217,7 @@ export class Training {
     if (!this.active || e.repeat) return;
     if (e.target instanceof HTMLInputElement) return;
     this.down.add(e.code);
+    this.renderKeys();
     if (e.code === 'Escape') {
       e.preventDefault();
       if (!$('tr-menu').classList.contains('hidden')) this.close();
@@ -226,18 +246,27 @@ export class Training {
     if (this.toastT > 0 && (this.toastT -= dt) <= 0) $('tr-toast').classList.remove('on');
     if (this.paused) return;
     const wasDemo = run.demoOn;
-    const ev = run.tick(this.clearing > 0 ? 0 : mask);
+    const ev = run.tick(mask); // controls stay live through the CLEAR banner
     if (ev.length) this.scene?.playEvents(ev, run.state);
     if (wasDemo && !run.demoOn) $('tr-demo').classList.remove('on');
-    for (const t of run.toasts) this.toast(rich(t.msg), t.big);
-    if (run.drill.demo && run.idleFrames === 60 * 10) this.toast('Stuck? Press F and watch it once');
+    for (const t of run.toasts) this.toast(rich(t.msg), t.big ? 'big' : 'line');
+    const stuckNow = run.stuck && !this.stuck;
+    if (stuckNow || run.idleFrames === 60 * NUDGE_S) this.nudge();
+    if (run.stuck !== this.stuck) { this.stuck = run.stuck; $('tr-hud').classList.toggle('stuck', this.stuck); }
     if (run.justDone.length) {
       const fin = run.justDone.filter(Boolean);
       this.sfx(fin.length ? 'goal' : 'tick');
       this.renderGoals(fin[0]);
     }
     if (run.cleared && this.clearing <= 0) this.clear();
-    this.renderKeys();
+  }
+
+  /** Missed a few times, or idle a while: say the drill's hint out loud and point at the demo. */
+  private nudge() {
+    const d = this.run!.drill;
+    const tip = d.hint ? rich(d.hint) : '';
+    if (d.demo) this.toast(`${tip ? `${tip} · ` : ''}Stuck? Press <kbd>F</kbd> to watch it once`, 'hint');
+    else if (tip) this.toast(tip, 'hint');
   }
 
   private clear() {
@@ -263,14 +292,16 @@ export class Training {
     el.classList.add('go');
   }
 
-  private toast(html: string, big = false) {
+  /** A coach line: 'line' (a miss or a note), 'big' (a moment: guard broken) or 'hint' (how to do it, stays longer). */
+  private toast(html: string, kind: ToastKind = 'line') {
     if (html === this.toastMsg && this.toastT > 0) return;
-    if (this.toastT > 1.4 && !big) return; // don't stomp a fresh line
+    if (this.toastT > 1.4 && kind === 'line') return; // don't stomp a fresh line
     this.toastMsg = html;
-    this.toastT = big ? 1.6 : 2.4;
+    this.toastT = TOAST_S[kind];
     const el = $('tr-toast');
     el.innerHTML = html;
-    el.classList.toggle('big', big);
+    el.classList.toggle('big', kind === 'big');
+    el.classList.toggle('hint', kind === 'hint');
     el.classList.add('on');
   }
 
@@ -280,14 +311,17 @@ export class Training {
     $('tr-chapter').textContent = `${pad(run.index + 1)} / ${pad(DRILLS.length)} · ${d.chapter}`;
     $('tr-name').textContent = d.title;
     $('tr-why').textContent = d.why;
+    const current = d.goals.find((g) => run.unlocked(g) && !run.done(g.id)); // the one to do next
     $('tr-goals').innerHTML = d.goals.map((g) => {
       const n = run.prog[g.id] ?? 0, need = run.need(g);
-      const cls = [n >= need ? 'ok' : '', run.unlocked(g) ? '' : 'lock', popId === g.id ? 'pop' : ''].join(' ');
+      const now = g === current;
+      const cls = [n >= need ? 'ok' : '', run.unlocked(g) ? '' : 'lock', popId === g.id ? 'pop' : '', now ? 'now' : ''].join(' ');
       return `<li class="${cls}"><i></i><span>${rich(g.text)}</span>${need > 1 ? `<span class="n">${n}/${need}</span>` : ''}</li>`;
     }).join('');
     $('tr-keys').innerHTML = d.keys.map((k) => `<kbd data-k="${k}">${k}</kbd>`).join('');
-    $('tr-hint').textContent = d.hint ?? '';
+    $('tr-hint').innerHTML = d.hint ? rich(d.hint) : '';
     $('tr-showme').classList.toggle('hidden', !d.demo);
+    this.renderKeys();
   }
   private renderProgress() {
     const at = this.run?.index ?? -1;
@@ -327,23 +361,7 @@ export class Training {
     }
   }
 
-  private sfx(kind: 'tick' | 'goal' | 'clear') {
-    if (this.muted) return;
-    try {
-      this.audio ??= new AudioContext();
-      const ac = this.audio;
-      const notes = kind === 'tick' ? [660] : kind === 'goal' ? [880, 1320] : [523, 784, 1047, 1568];
-      notes.forEach((f, n) => {
-        const o = ac.createOscillator(), g = ac.createGain(), t0 = ac.currentTime + n * 0.07;
-        o.type = 'square';
-        o.frequency.value = f;
-        g.gain.setValueAtTime(0.0001, t0);
-        g.gain.exponentialRampToValueAtTime(0.05, t0 + 0.01);
-        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.12);
-        o.connect(g).connect(ac.destination);
-        o.start(t0);
-        o.stop(t0 + 0.14);
-      });
-    } catch { /* no audio: fine */ }
+  private sfx(kind: keyof typeof CHIMES) {
+    if (!this.muted) playChime(CHIMES[kind]);
   }
 }
