@@ -6,9 +6,10 @@
 // Duelist combo-tree moves that have routes. Those can only be cancelled on hit into a special, so a held J or K
 // becomes the next route or a fresh swing after recovery, never an automatic hit-confirmed cancel.
 // Block-stun keeps only the end of the plain buffer: a J or K pressed in its last inputBufferFrames frames waits for
-// the first frame you can act (the block reversal, blockEdge.ts), instead of running out a frame or two early. An
-// earlier press, a mash from the start of the block, still runs out, so the reversal stays a timed press. It can
-// come out no sooner than a frame-perfect press could, so it beats nothing a perfect press couldn't.
+// the first frame you can act (the block reversal, blockEdge.ts), instead of running out a frame or two early. It
+// gets that one frame and is then gone, so it never carries into the swing it starts. A press made earlier in the
+// block-stun runs out as before. It comes out no sooner than a frame-perfect press, so it beats nothing a perfect
+// press couldn't; mashing through the block reaches the same frame (as a mash every 4 frames mostly did before).
 // Each button keeps its own countdown, so pressing another button never extends an old press past the cap.
 import type { Player } from './sim';
 import type { GameConfig } from './config';
@@ -18,10 +19,14 @@ import { duelistNode } from './duelistTree';
 /** The buttons that can be held. */
 export const HOLD_BITS = B.LIGHT | B.HEAVY;
 
-/** Fresh presses this frame: start each held button's own countdown. */
+/** Fresh presses this frame: start each held button's own countdown, and mark the ones made late in block-stun. */
 export function notePress(p: Player, pressed: number, cfg: GameConfig) {
   if (pressed & B.LIGHT) p.holdLight = [cfg.inputBufferFrames, 0];
   if (pressed & B.HEAVY) p.holdHeavy = [cfg.inputBufferFrames, 0];
+  const bits = pressed & HOLD_BITS;
+  // p.timer is the block-stun left including this frame (the sim counts it down later in the frame)
+  if (p.mode === 'shieldstun' && p.timer <= cfg.inputBufferFrames) p.lateStun |= bits;
+  else p.lateStun &= ~bits;
 }
 
 /** True while you're locked in a move you chose and a press can't be used yet (see the rules above). */
@@ -38,17 +43,17 @@ export function tickHold(p: Player, cfg: GameConfig) {
   p.holdHeavy = tick(p, B.HEAVY, p.holdHeavy, holding, cfg);
 }
 
-/** Was this press made in the last inputBufferFrames frames of the block-stun you're in? `age` counts this frame. */
-function lateInBlockStun(p: Player, age: number, cfg: GameConfig): boolean {
-  return p.mode === 'shieldstun' && p.timer + age - 1 <= cfg.inputBufferFrames;
-}
-
 /** [frames left, frames since the press] for one button. */
 function tick(p: Player, bit: number, [left, age]: [number, number], holding: boolean, cfg: GameConfig): [number, number] {
-  if (!(p.buffer & bit)) return [0, 0];
+  if (!(p.buffer & bit)) { p.lateStun &= ~bit; return [0, 0]; }
   age++;
-  const kept = (holding && age <= cfg.inputHoldFrames) || lateInBlockStun(p, age, cfg);
-  if (!kept) left--;
+  if (p.lateStun & bit) {
+    if (p.mode === 'shieldstun') return [left, age]; // waits for the end of block-stun
+    // the first frame you can act: usable this frame only (left 1, past the hold cap, so nothing holds it after)
+    p.lateStun &= ~bit;
+    return [1, cfg.inputHoldFrames + 1];
+  }
+  if (!(holding && age <= cfg.inputHoldFrames)) left--;
   if (left <= 0) p.buffer &= ~bit;
   return [left, age];
 }

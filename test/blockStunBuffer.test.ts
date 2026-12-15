@@ -3,7 +3,8 @@
 // runs out, and a mashed reversal never comes out sooner (or wins anything more) than a frame-perfect press.
 // Run: npx tsx test/blockStunBuffer.test.ts
 import assert from 'node:assert/strict';
-import { createMatch, step, GameState } from '../src/shared/sim';
+import { createMatch, step } from '../src/shared/sim';
+import type { GameState } from '../src/shared/sim';
 import { B } from '../src/shared/input';
 import { DEFAULT_CONFIG } from '../src/shared/config';
 import { duelistNode } from '../src/shared/duelistTree';
@@ -62,7 +63,7 @@ const STRINGS: [string, Record<number, number>][] = [
   ['mashed J', Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i * 4, B.LIGHT]))],
 ];
 
-test('a reversal pressed up to the buffer length before block-stun ends comes out (it used to be eaten from 3 frames early)', () => {
+test('a reversal pressed up to the buffer length before block-stun ends comes out (it used to be eaten from 4 frames early)', () => {
   for (const [name, seq] of STRINGS) for (const btn of [B.LIGHT, B.HEAVY]) for (let at = 1; at <= BUF; at++) {
     const o = exchange(seq, { at, btn });
     assert.notEqual(o.swingAt, -1, `${name}: ${btn === B.LIGHT ? 'J' : 'K'} pressed ${at}f before the end never swung`);
@@ -84,7 +85,7 @@ test('a press well before the end of a long block-stun still runs out: the rever
 test('mashing J through block-stun never beats a frame-perfect press: same frame, same result, every string', () => {
   for (const [name, seq] of STRINGS) {
     const perfect = exchange(seq, { at: 1, btn: B.LIGHT });
-    for (const mash of [2, 3, 4]) assert.deepEqual(exchange(seq, { mash, btn: B.LIGHT }), perfect, `${name}, mash every ${mash}f`);
+    for (const mash of [2, 3, 4, 5]) assert.deepEqual(exchange(seq, { mash, btn: B.LIGHT }), perfect, `${name}, mash every ${mash}f`);
   }
 });
 
@@ -98,6 +99,52 @@ test('the attacker can still read a mashed reversal: a parry-cancel after the bl
     return B.SHIELD;
   });
   assert.equal(o.result, 'hurt', 'A parried the reversal');
+});
+
+/** B holds L into A's jab, pressing `early` (frame -> B's extra buttons, counted from the block) around it. */
+function blockWith(extra: (f: number, blockF: number) => number) {
+  const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }, { id: 2, name: 'B', arch: 'duelist' }]);
+  for (let i = 0; i < 5; i++) step(s, {});
+  const a = P(s, 1), b = P(s, 2);
+  b.x = a.x + 45;
+  a.facing = 1;
+  b.facing = -1;
+  for (let i = 0; i < 25; i++) step(s, { 2: B.SHIELD });
+  let blockF = -1;
+  const moves: string[] = [];
+  for (let f = 0; f < 90; f++) {
+    step(s, { 1: f === 0 ? B.LIGHT : 0, 2: (b.mode === 'attack' ? 0 : B.SHIELD) | extra(f, blockF) });
+    if (blockF < 0 && s.events.some((e) => e.k === 'block')) blockF = f;
+    if (b.mode === 'attack' && b.move && moves[moves.length - 1] !== b.move) moves.push(b.move);
+  }
+  return moves;
+}
+
+test('a J pressed just before the block (in the held guard) is not kept into the reversal', () => {
+  // the jab's blade lands on f13 or so: press J on the frames just before it, while B is still in a plain guard
+  const moves = blockWith((f, blockF) => (blockF < 0 && f >= 10 && f <= 11 ? B.LIGHT : 0));
+  assert.deepEqual(moves, [], `B swung: ${moves}`);
+});
+
+test('a late press gets the first frame only: J and K both pressed late make one reversal, not an auto-linked string', () => {
+  const s = createMatch([{ id: 1, name: 'A', arch: 'duelist' }, { id: 2, name: 'B', arch: 'duelist' }]);
+  for (let i = 0; i < 5; i++) step(s, {});
+  const a = P(s, 1), b = P(s, 2);
+  b.x = a.x + 45;
+  a.facing = 1;
+  b.facing = -1;
+  for (let i = 0; i < 25; i++) step(s, { 2: B.SHIELD });
+  const moves: string[] = [];
+  let j = false, k = false;
+  for (let f = 0; f < 120; f++) {
+    let bb = b.mode === 'attack' ? 0 : B.SHIELD;
+    if (b.mode === 'shieldstun' && b.timer === BUF && !j) { bb |= B.LIGHT; j = true; }
+    else if (b.mode === 'shieldstun' && b.timer === 2 && !k) { bb |= B.HEAVY; k = true; }
+    step(s, { 1: f === 0 ? B.LIGHT : 0, 2: bb });
+    if (b.mode === 'attack' && b.move && moves[moves.length - 1] !== b.move) moves.push(b.move);
+  }
+  assert.ok(j && k, 'both pressed in block-stun');
+  assert.equal(moves.length, 1, `B's swings: ${moves}`);
 });
 
 console.log(`blockStunBuffer: ${passed} passed`);
