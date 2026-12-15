@@ -3,7 +3,7 @@
 // Run: npx tsx test/training.test.ts
 import assert from 'node:assert/strict';
 import { B } from '../src/shared/input';
-import { ADVANCED, DRILLS, TrainingRun, CYAN, AMBER, ME, enderOf } from '../src/shared/training';
+import { ADVANCED, DRILLS, OPTIONAL_CHAPTERS, TrainingRun, CYAN, AMBER, ME, enderOf } from '../src/shared/training';
 import { TRAINING_IDS } from '../src/shared/trainingReward';
 import { duelistNode } from '../src/shared/duelistTree';
 import type { Player } from '../src/shared/sim';
@@ -63,8 +63,8 @@ const parryBrain = (p: Pilot) => {
   return inc ? p.tap(B.SHIELD) : 0;
 };
 
-test('fourteen drills, every goal has text, ids are unique', () => {
-  assert.equal(DRILLS.length, 15);
+test('seventeen drills, every goal has text, ids are unique', () => {
+  assert.equal(DRILLS.length, 17);
   assert.equal(new Set(DRILLS.map((d) => d.id)).size, DRILLS.length);
   for (const d of DRILLS) {
     assert.equal(new Set(d.goals.map((g) => g.id)).size, d.goals.length, d.id);
@@ -365,8 +365,8 @@ test('feint drill: feint a heavy to bait the parry, then punish the whiff', () =
 
 test('Advanced drills are optional: they sit after the core drills and do not count toward the reward', () => {
   const adv = DRILLS.filter((d) => d.chapter === ADVANCED).map((d) => d.id);
-  assert.deepEqual(adv, ['feint', 'chain']);
-  assert.deepEqual(DRILLS.slice(-2).map((d) => d.id), adv);
+  assert.deepEqual(adv, ['feint', 'chain', 'reversal', 'overguard']);
+  assert.deepEqual(DRILLS.slice(-adv.length).map((d) => d.id), adv);
   assert.equal(TRAINING_IDS.length, DRILLS.length - adv.length);
   assert.ok(adv.every((id) => !TRAINING_IDS.includes(id)));
 });
@@ -406,6 +406,124 @@ test('chain drill: a human-paced player (one tap per blade, held 6 frames) clear
   }
   assert.ok(run.cleared, JSON.stringify(run.prog));
   assert.ok(gaps.length >= 3 && Math.max(...gaps) <= 50, `parry gaps ${gaps}`);
+});
+
+/** Hold L (a fresh press after any action) and swing J out of the guard on the first frame after block-stun. */
+const reversalBrain = (p: Pilot) => {
+  const me = p.me;
+  if (me.mode === 'shield' && me.blockRev > 0) return B.SHIELD | p.tap(B.LIGHT);
+  if (me.mode === 'attack') return 0;
+  return me.mode === 'idle' && p.last & B.SHIELD ? 0 : B.SHIELD;
+};
+
+test('reversal drill: block, swing straight out of the guard twice, then beat a mashed string', () => {
+  const run = new TrainingRun(idx('reversal'));
+  let gotHit = 0;
+  play(run, (p) => {
+    if (run.state.events.some((e) => e.k === 'hit' && e.v === ME)) gotHit++;
+    return reversalBrain(p);
+  });
+  assert.equal(gotHit, 0, 'a first-frame reversal never gets hit');
+});
+
+test('reversal drill: letting go of L before swinging does not count, and the coach says why', () => {
+  const run = new TrainingRun(idx('reversal'));
+  const lines: string[] = [];
+  for (let f = 0; f < 60 * 12; f++) {
+    const me = run.me;
+    // block, then let go and jab like the turtle drill teaches
+    const m = me.mode === 'shield' && me.blockRev > 0 ? 0 : me.mode === 'idle' && run.done('block') && run.frames - Number(run.flags.blockAt) < 30 ? B.LIGHT : me.mode === 'attack' ? 0 : B.SHIELD;
+    run.tick(m);
+    lines.push(...run.toasts.map((t) => t.msg));
+  }
+  assert.ok(!run.done('rev'), JSON.stringify(run.prog));
+  assert.ok(lines.some((l) => l.startsWith('You let go of L')), lines.join(' | '));
+});
+
+test('reversal demo swings out of a held guard and ticks nothing', () => {
+  const run = new TrainingRun(idx('reversal'));
+  run.startDemo();
+  let rev = false;
+  for (let f = 0; f < 600 && run.demoOn; f++) { run.tick(0); if (run.me.mode === 'attack' && run.reversal) rev = true; }
+  assert.ok(rev, 'demo never reversed');
+  assert.ok(!run.demoOn);
+  assert.deepEqual(run.prog, {});
+});
+
+test('overguard drill: a ground swing gets blocked and reversed, air lights go over, a leap breaks it, then survive two leaps', () => {
+  const run = new TrainingRun(idx('overguard'));
+  let t = 0;
+  play(run, (p) => {
+    const cy = run.player(CYAN);
+    if (run.done('crack')) return parryBrain(p);
+    const gap = Math.abs(cy.x - p.me.x);
+    if (!run.done('see')) {
+      if (p.me.mode !== 'idle') return 0;
+      return gap > 70 ? p.toward(cy) : p.tap(B.LIGHT);
+    }
+    if (cy.guardBroken > 0 && p.me.grounded) return p.me.mode === 'idle' ? (gap > 60 ? p.toward(cy) : p.tap(B.LIGHT)) : 0;
+    if (p.me.grounded && p.me.mode === 'idle') {
+      const [near, far] = run.done('air') ? [95, 125] : [70, 110];
+      if (gap > far) return p.toward(cy);
+      if (gap < near) return p.toward(cy) === B.RIGHT ? B.LEFT : B.RIGHT;
+      t = 0;
+      return p.tap(B.UP);
+    }
+    t++;
+    return t === 10 ? (run.done('air') ? B.HEAVY : B.LIGHT) : 0;
+  }, 60 * 90);
+});
+
+test('overguard drill: holding L against the leap fails with a coach line and does not count', () => {
+  const run = new TrainingRun(idx('overguard'));
+  Object.assign(run.prog, { see: 1, air: 2, crack: 1 });
+  const lines: string[] = [];
+  for (let f = 0; f < 150; f++) { // a turtle: guard up from the start, held through Cyan's first leap
+    run.tick(B.SHIELD);
+    lines.push(...run.toasts.map((t) => t.msg));
+  }
+  assert.ok(!run.done('dodge'), JSON.stringify(run.prog));
+  assert.ok(lines.some((l) => l.startsWith('A held block can’t stop the leap')), lines.join(' | '));
+});
+
+test('misses without progress make the drill stuck; progress clears it', () => {
+  const run = new TrainingRun(idx('block'));
+  for (let f = 0; f < 60 * 12 && !run.stuck; f++) run.tick(0); // never block: Cyan keeps hitting
+  assert.ok(run.stuck, `fails ${run.fails}`);
+  let last = 0;
+  for (let f = 0; f < 60 * 12 && !run.prog.block; f++) run.tick(last = run.me.mode === 'idle' && last & B.SHIELD ? 0 : B.SHIELD);
+  assert.ok(run.prog.block && run.fails === 0, `block ${run.prog.block}, fails ${run.fails}`);
+  assert.ok(!run.stuck);
+});
+
+test('controls stay live through the CLEAR banner', () => {
+  const run = new TrainingRun(idx('dash'));
+  run.cleared = true;
+  run.tick(B.RIGHT);
+  run.tick(B.RIGHT);
+  assert.ok(run.me.vx > 0, 'you can still move after clearing');
+});
+
+test('Optional chapters cover exactly the drills after the core ones', () => {
+  const firstOptional = DRILLS.findIndex((d) => d.chapter in OPTIONAL_CHAPTERS);
+  assert.ok(DRILLS.slice(firstOptional).every((d) => d.chapter in OPTIONAL_CHAPTERS));
+  assert.equal(firstOptional, TRAINING_IDS.length);
+});
+
+test('parry, guard break and feint demos show the move without ticking goals', () => {
+  const want: Record<string, (e: { k: string; a?: number; v?: number; act?: string; id?: number }) => boolean> = {
+    parry: (e) => e.k === 'parry' && e.v === ME,
+    break: (e) => e.k === 'guardbreak' && e.a === ME,
+    feint: (e) => e.k === 'act' && e.id === ME && e.act === 'feint',
+  };
+  for (const [id, seen] of Object.entries(want)) {
+    const run = new TrainingRun(idx(id));
+    run.startDemo();
+    let ok = false;
+    for (let f = 0; f < 900 && run.demoOn; f++) if (run.tick(0).some((e) => seen(e as never))) ok = true;
+    assert.ok(ok, `${id} demo never showed it`);
+    assert.deepEqual(run.prog, {}, id);
+  }
 });
 
 console.log(`\ntraining tests passed (${passed})`);

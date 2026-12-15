@@ -345,6 +345,15 @@ body.training #hud, body.training #hud-top, body.training #feed, body.training #
 #tr-goals li.lock { opacity: .4; }
 #tr-goals li.lock i { border-style: dashed; }
 #tr-goals li .n { margin-left: auto; font-weight: 800; font-variant-numeric: tabular-nums; }
+/* the goal to do next: lit, with a trim marker, so the eye lands on it first */
+#tr-goals li.now { color: #fff; font-weight: 700; box-shadow: inset 3px 0 0 #ff2e63; padding-left: .35em; margin-left: -.35em; }
+#tr-goals li.now i { border-color: #fff; }
+#tr-hud .keys { white-space: nowrap; }
+#tr-goals kbd, #tr-toast kbd, #tr-hint kbd { font-size: .8em; height: 1.7em; min-width: 1.7em; vertical-align: .05em; }
+#tr-hud.stuck #tr-hint { color: #fff; }
+#tr-hud.stuck #tr-showme { border-color: #fff; box-shadow: 0 0 12px #ff2e63; animation: tr-nudge 1.2s ease-in-out infinite alternate; }
+@keyframes tr-nudge { from { box-shadow: 0 0 4px #ff2e63; } to { box-shadow: 0 0 16px #ff2e63; } }
+@media (prefers-reduced-motion: reduce) { #tr-hud.stuck #tr-showme { animation: none; } }
 #tr-goals li.pop { animation: tr-pop .5s ease-out; }
 @keyframes tr-pop { 0% { background: rgba(255, 46, 99, .45); } 100% { background: transparent; } }
 #tr-why { margin: .6em 0 0; color: var(--muted); font-size: .86em; line-height: 1.35; }
@@ -360,6 +369,7 @@ body.training #hud, body.training #hud-top, body.training #feed, body.training #
 #tr-demo.on { opacity: 1; }
 #tr-toast { position: absolute; left: 50%; bottom: 20%; transform: translate(-50%, 8px); background: rgba(7, 10, 18, .92); border: 1px solid #2a3556; border-radius: 6px; padding: .45em .9em; opacity: 0; transition: opacity .15s, transform .15s; white-space: nowrap; }
 #tr-toast.on { opacity: 1; transform: translate(-50%, 0); }
+#tr-toast.hint { white-space: normal; max-width: min(80%, 40em); text-align: center; border-color: #ff2e63; }
 #tr-toast.big { font-size: 1.5em; font-weight: 800; border-color: #fff; box-shadow: 0 0 16px rgba(255, 255, 255, .35); }
 #tr-banner, #tr-title { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; opacity: 0; }
 #tr-banner { top: 32%; }
@@ -418,3 +428,5 @@ button.danger:hover, button.danger:focus-visible { border-color: #ff6b81; }
 .slot-note { margin: 10px 0 0; font-size: 12px; color: #8a96ad; }
 #pane-customise .cosmetic-slots { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 0; align-items: start; }
 .overlay-head .tabs { border-bottom: 0; margin-right: auto; margin-left: 16px; }
+/* F3 in Training: below the coach card instead of on top of it */
+body.training #netstats-box { top: auto !important; bottom: 7%; left: 2% !important; }

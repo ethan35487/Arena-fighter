@@ -360,7 +360,7 @@ function ensureGame(): ArenaScene {
     scene.getInterp = () => (training.active ? null : interp);
     scene.getAlpha = () => acc / STEP;
     scene.onFrame = (me) => {
-      if (!training.active) pressLatency.frame(me, performance.now());
+      pressLatency.frame(me, performance.now());
     };
     scene.lowFx = lowFx;
     game = new Phaser.Game({
@@ -384,6 +384,7 @@ const training = new Training({
   keys,
   enterGame: () => {
     $('results').classList.add('hidden');
+    pressLatency.reset();
     return ensureGame();
   },
   exit: () => show('menu'),
@@ -401,7 +402,6 @@ window.addEventListener('arena:open-training', (e) => {
   e.preventDefault();
   if (!predictor) training.open();
 });
-if (location.hash === '#training') training.open();
 
 function leaveGame() {
   predictor = null;
@@ -445,13 +445,24 @@ let lastPing = 0;
 let frames = 0;
 let fpsT = 0;
 let fps = 0;
+/** Longest gap between two rendered frames in the current half-second window (ms): a hitch shows here first. */
+let worstMs = 0;
+let lastFrameT = 0;
 function updateStats(now: number) {
   frames++;
+  if (lastFrameT) worstMs = Math.max(worstMs, now - lastFrameT);
+  lastFrameT = now;
   if (now - fpsT >= 500) {
     fps = Math.round((frames * 1000) / (now - fpsT));
+    const worst = Math.round(worstMs);
     frames = 0;
     fpsT = now;
-    if (showStats && predictor) {
+    worstMs = 0;
+    if (showStats && training.active) {
+      // Training is offline: no ping, but the same frame and input numbers as a match
+      const press = pressLatency.median();
+      statsBox().textContent = `${fps} FPS · worst frame ${worst} ms${lowFx ? ' · Low FX' : ''} · press→motion ${press < 0 ? '…' : Math.round(press) + ' ms'}`;
+    } else if (showStats && predictor) {
       const press = pressLatency.median();
       statsBox().textContent = `${fps} FPS · ${pingMs < 0 ? '…' : Math.round(pingMs) + ' ms'}${lowFx ? ' · Low FX' : ''}`
         + ` · press→motion ${press < 0 ? '…' : Math.round(press) + ' ms'}`;
@@ -948,3 +959,6 @@ nameInput.addEventListener('input', refreshHero);
 
 refreshHero();
 show('menu');
+// After the boot menu: opening Training first left it ticking unseen behind the menu (and its state on screen in
+// the next online match), with the menu fighter animating over it.
+if (location.hash === '#training') training.open();

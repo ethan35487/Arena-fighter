@@ -13,6 +13,7 @@ import { duelistNode } from './duelistTree';
 import { emptyLoadout } from './progression';
 import { PARRY_CHAIN_MAX } from './parryChain';
 import { FEINT_VARIANT, FEINTS_PER_LIFE } from './feint';
+import { BLOCK_REVERSAL } from './blockEdge';
 import { botInput, BotBrain } from '../../server/bot';
 
 export const ME = 1;
@@ -46,15 +47,25 @@ export interface BotSpec {
   id: number; x: number; mode: 'stand' | 'attack' | 'guard' | 'leap' | 'spar' | 'baitParry'; btn?: 'light' | 'heavy'; every?: number; gap?: number;
   /** Frames an attacking bot waits after you get hit or parry before it may swing again (default BOT_REST). */
   rest?: number;
+  /** attack: mash `btn` through the combo windows for up to this many hits (a string, not one swing). */
+  string?: number;
+  /** guard: swing J straight out of the guard after blocking you (the block reversal). */
+  reverse?: boolean;
 }
-/** A demo step: wait (frames, or until your current move's combo window opens), then hold buttons. */
-export interface DemoStep { wait: number | 'chain'; btn: number; hold?: number }
+/**
+ * A demo step: wait, then hold buttons. The wait is frames, 'chain' (your current move's combo window opens),
+ * 'blade' (an attacker's hitbox is BLADE_WAIT frames away: parry timing) or 'guard' (your block-stun just ended).
+ */
+export interface DemoStep { wait: number | 'chain' | 'blade' | 'guard'; btn: number; hold?: number }
 
 /** Normalised things that happened this frame, for goals and coach lines. */
 export type Signal =
   | { k: 'jump' } | { k: 'doubleJump' } | { k: 'drop' } | { k: 'dash'; air: boolean } | { k: 'dashJump' }
-  | { k: 'start'; btn: 'L' | 'H'; running: boolean; chained: boolean; swing: number }
-  | { k: 'hit'; v: number; move: string; btn: 'L' | 'H'; chained: boolean; riposte: boolean; broken: boolean; swing: number; stringLen: number; ender: string }
+  /** fromGuard: the swing came straight out of a held guard (the block reversal). */
+  | { k: 'start'; btn: 'L' | 'H'; running: boolean; chained: boolean; swing: number; fromGuard: boolean }
+  | { k: 'hit'; v: number; move: string; btn: 'L' | 'H'; chained: boolean; riposte: boolean; broken: boolean; swing: number; stringLen: number; ender: string; reversal: boolean }
+  /** Your swing was blocked by `v`. */
+  | { k: 'blocked'; v: number }
   | { k: 'gotHit'; a: number }
   | { k: 'block'; a: number }
   | { k: 'parry'; a: number; perfect: boolean }
@@ -103,6 +114,22 @@ const BAIT_HOLD = 14;
 const FEINT_PUNISH_FRAMES = 90;
 /** Training chapter for optional drills: they don't count toward the completion reward. */
 export const ADVANCED = 'Advanced';
+/**
+ * Optional chapters, in menu order, with the line the drill list shows above each. Their drills sit after the core
+ * drills and don't count toward the reward. A new optional section (Combos) adds its chapter here and appends its
+ * drills to DRILLS.
+ */
+export const OPTIONAL_CHAPTERS: Record<string, string> = {
+  [ADVANCED]: 'Optional. These don’t count toward the reward.',
+};
+/** Misses since your last goal progress before the coach shows the drill's hint (and offers the demo). */
+export const STUCK_FAILS = 3;
+/** A 'blade' demo step fires this many frames before the attacker's hitbox: inside the perfect-parry window. */
+const BLADE_WAIT = 2;
+/** A string bot presses its button again every this many frames inside a swing (a masher). */
+const MASH_EVERY = 4;
+/** A reversing guard bot swings out of its guard this many frames after its block-stun ends (a human reaction). */
+const REVERSE_DELAY = 3;
 /** The chain drill's bot swings every this many frames, so parries land well inside the 1 s chain window. */
 const CHAIN_EVERY = 30;
 /** Breathing room (frames) an attacking bot gives you after you get hit or parry. */
@@ -231,7 +258,7 @@ export const DRILLS: DrillDef[] = [
       { id: 'run3', text: 'Run at {Cyan} and land J J J straight off the run', after: 'lll' },
     ],
     on(run, s) {
-      if (s.k === 'start' && !s.chained && (run.stringLen === 1 || run.stringLen === 2)) run.toast('Dropped: press the next button as soon as the blade connects');
+      if (s.k === 'start' && !s.chained && (run.stringLen === 1 || run.stringLen === 2)) run.fail('Dropped: press the next button as soon as the blade connects');
       if (s.k === 'hit' && s.stringLen >= 3 && s.ender === 'LLL') { if (run.done('lll') && run.stringRunning) run.bump('run3'); run.bump('lll'); }
       if (s.k === 'hit' && s.stringLen >= 3 && s.ender === 'LLH') run.bump('llh');
     },
@@ -255,7 +282,7 @@ export const DRILLS: DrillDef[] = [
     },
     on(run, s) {
       if (s.k === 'block' && s.a === CYAN) run.bump(run.done('block') ? 'heavy' : 'block');
-      if (s.k === 'gotHit') run.toast('Hold L before the blade lands');
+      if (s.k === 'gotHit') run.fail('Hold L before the blade lands');
     },
     demo: [{ wait: 0, btn: SH, hold: 150 }],
   },
@@ -277,9 +304,10 @@ export const DRILLS: DrillDef[] = [
         else run.toast('Late parry: it only deflects. Tap a touch earlier for a perfect');
       }
       if (s.k === 'hit' && s.riposte) run.bump('riposte');
-      if (s.k === 'gotHit') run.toast('Too late: tap L just as the ring turns white');
-      if (s.k === 'mash') run.toast('Mashed: one clean tap, or you stay open for longer');
+      if (s.k === 'gotHit') run.fail('Too late: tap L just as the ring turns white');
+      if (s.k === 'mash') run.fail('Mashed: one clean tap, or you stay open for longer');
     },
+    demo: [{ wait: 'blade', btn: SH, hold: 4 }, { wait: 10, btn: L, hold: 3 }],
   },
   {
     id: 'break', chapter: 'Defend', title: 'Guard break', keys: ['L', 'J', 'K'],
@@ -292,8 +320,9 @@ export const DRILLS: DrillDef[] = [
     on(run, s) {
       if (s.k === 'guardbreak' && s.v === CYAN) { run.bump('break'); run.toast('Guard broken: hit them now!', true); }
       if (s.k === 'hit' && s.v === CYAN && s.broken) run.bump('punish');
-      if (s.k === 'gotHit') run.toast('Tap L as the blade comes. Pips drain if you wait too long');
+      if (s.k === 'gotHit') run.fail('Tap L as the blade comes. Pips drain if you wait too long');
     },
+    demo: [{ wait: 'blade', btn: SH, hold: 4 }, { wait: 'blade', btn: SH, hold: 4 }, { wait: 'blade', btn: SH, hold: 4 }, { wait: 16, btn: L, hold: 3 }],
   },
   {
     id: 'turtle', chapter: 'Defend', title: 'Don’t turtle', keys: ['L', 'J'],
@@ -310,7 +339,7 @@ export const DRILLS: DrillDef[] = [
         run.bump('turtle');
         run.toast('Broken by your own blocks. Mix in parries and let go of L', true);
       }
-      if (s.k === 'gotHit' && !run.done('punish')) run.toast('Hold L until the blade lands, then let go and hit');
+      if (s.k === 'gotHit' && !run.done('punish')) run.fail('Hold L until the blade lands, then let go and hit');
     },
   },
   {
@@ -336,7 +365,7 @@ export const DRILLS: DrillDef[] = [
       if (s.k === 'hit' && s.v === CYAN && s.btn === 'L' && isAirMove(s.move)) run.bump('air');
       if (s.k === 'guardbreak' && s.v === CYAN) { run.bump('leap'); run.toast('Guard broken!', true); }
       if (s.k === 'parry' && s.a === CYAN) run.bump('parry');
-      if (s.k === 'gotHit' && run.flags.leaping) run.toast('Watch the hop: tap L as the ring turns white');
+      if (s.k === 'gotHit' && run.flags.leaping) run.fail('Watch the hop: tap L as the ring turns white');
     },
     demo: [{ wait: 0, btn: B.UP | B.RIGHT, hold: 6 }, { wait: 14, btn: L | B.RIGHT, hold: 3 }], // swings on the way down, where the blade reaches
   },
@@ -427,8 +456,9 @@ export const DRILLS: DrillDef[] = [
         run.flags.feintAt = -999;
         run.bump('punish');
       }
-      if (s.k === 'gotHit') run.toast('Tap I during the windup, before the blade comes out');
+      if (s.k === 'gotHit') run.fail('Tap I during the windup, before the blade comes out');
     },
+    demo: [{ wait: 0, btn: H, hold: 3 }, { wait: 6, btn: B.SPECIAL, hold: 3 }, { wait: 18, btn: L, hold: 3 }],
     update(run) { run.me.feints = FEINTS_PER_LIFE; },
   },
   {
@@ -455,6 +485,74 @@ export const DRILLS: DrillDef[] = [
       if (s.k === 'mash') run.toast('Mashed: one clean tap per swing');
     },
   },
+  {
+    id: 'reversal', chapter: ADVANCED, title: 'Swing out of a block', keys: ['L', 'J'],
+    why: 'A block hands you the next move: the blocked attacker is stuck for a beat after your block-stun ends. Keep holding L and press J as the block spark fades, and your swing comes straight out of the guard. Against a mashed string you must be quick: their next hit is coming. Let go of L first and you lose the head start.',
+    hint: 'Hold L. As the spark fades (not before), press J with L still down',
+    me: 700, bots: [{ id: CYAN, x: 790, mode: 'attack', btn: 'light', string: 1, every: 100, gap: 62 }],
+    goals: [
+      { id: 'block', text: 'Hold L and block {Cyan}’s swing (L)' },
+      { id: 'rev', text: 'Keep L held and press J as the block ends: your swing comes out of the guard (L + J)', need: 2, after: 'block' },
+      { id: 'string', text: '{Cyan} mashes J J J now: swing out of the guard before their second hit, quick', after: 'rev' },
+    ],
+    update(run) {
+      if (run.done('rev') && !run.flags.mashing) {
+        run.flags.mashing = true;
+        run.bots.get(CYAN)!.spec.string = 3;
+        run.toast('{Cyan} mashes strings now');
+      }
+    },
+    on(run, s) {
+      if (s.k === 'block' && s.a === CYAN) { run.bump('block'); run.flags.blockAt = run.frames; }
+      if (s.k === 'hit' && s.v === CYAN && s.reversal) run.bump(run.flags.mashing ? 'string' : 'rev');
+      const afterBlock = run.frames - Number(run.flags.blockAt ?? -999) <= PUNISH_FRAMES;
+      if (s.k === 'start' && !s.fromGuard && afterBlock && run.done('block')) run.fail('You let go of L first. Keep it held and press J');
+      if (s.k === 'gotHit') run.fail(afterBlock ? 'Too slow: press J the moment the block spark fades' : 'Hold L before the blade lands');
+    },
+    demo: [{ wait: 0, btn: SH, hold: 400 }, { wait: 'guard', btn: SH | L, hold: 4 }],
+  },
+  {
+    id: 'overguard', chapter: ADVANCED, title: 'Beat a turtle', keys: ['W', 'J', 'K', 'L', 'Shift'],
+    why: 'A held block stops ground swings, and the blocker swings back first. Go over it: an air light hits over a block, and the Leaping slash breaks it. The leap can’t be feinted, so once it’s in the air it’s coming. When someone leaps at you, don’t hold L: parry it or dash away.',
+    hint: 'Jump from just outside sword reach, swing as you come down',
+    ring: true,
+    me: 680, bots: [{ id: CYAN, x: 800, mode: 'guard', reverse: true }],
+    goals: [
+      { id: 'see', text: 'Swing at {Cyan}’s guard on the ground (J): they block and hit straight back' },
+      { id: 'air', text: 'Go over it: hit the guard with an air light (W, then J)', need: 2, after: 'see' },
+      { id: 'crack', text: 'Break the guard with a Leaping slash (W, then K), then hit {Cyan} while it’s down', after: 'air' },
+      { id: 'dodge', text: '{Cyan} leaps at you: don’t hold L. Parry it (tap L) or dash away (Shift)', need: 2, after: 'crack' },
+    ],
+    update(run) {
+      if (run.done('crack') && !run.flags.leaping) {
+        run.flags.leaping = true;
+        Object.assign(run.bots.get(CYAN)!, { cool: 70 });
+        run.bots.get(CYAN)!.spec.mode = 'leap';
+        run.toast('Your turn to defend: {Cyan} leaps in');
+      }
+      if (!run.flags.leaping) return;
+      // a leap you came through clean (parried, dodged or out-ran) counts once it's over
+      const cy = run.player(CYAN);
+      const leap = cy.mode === 'attack' && !!cy.move && isAirMove(cy.move) && cy.move.includes('Heavy');
+      if (leap && !run.flags.inLeap) Object.assign(run.flags, { inLeap: true, leapHurt: false });
+      if (!leap && run.flags.inLeap) {
+        run.flags.inLeap = false;
+        if (!run.flags.leapHurt) { run.bump('dodge'); run.toast('Clean!'); }
+      }
+    },
+    on(run, s) {
+      if (s.k === 'blocked' && s.v === CYAN) run.bump('see');
+      if (s.k === 'gotHit' && !run.flags.leaping && run.done('see')) run.fail('The blocker moves first: go over the guard instead (W, then J)');
+      if (s.k === 'hit' && s.v === CYAN && s.btn === 'L' && isAirMove(s.move)) run.bump('air');
+      if (s.k === 'guardbreak' && s.v === CYAN && run.done('air')) { run.flags.brokeSwing = run.swing; run.toast('Guard broken: hit them now!', true); }
+      if (s.k === 'hit' && s.v === CYAN && s.broken && run.flags.brokeSwing && s.swing > Number(run.flags.brokeSwing)) run.bump('crack');
+      if (run.flags.inLeap && (s.k === 'gotHit' || s.k === 'guardbroken')) {
+        run.flags.leapHurt = true;
+        run.fail(s.k === 'guardbroken' ? 'A held block can’t stop the leap: tap L to parry it, or dash' : 'Tap L as the ring turns white, or dash away');
+      }
+    },
+    demo: [{ wait: 0, btn: B.UP | B.RIGHT, hold: 6 }, { wait: 14, btn: L | B.RIGHT, hold: 3 }], // swings on the way down, where the blade reaches
+  },
 ];
 
 const BOT_NAMES: Record<number, { name: string; trim: string }> = { [CYAN]: { name: 'Cyan', trim: 'cyan' }, [AMBER]: { name: 'Amber', trim: 'orange' } };
@@ -477,7 +575,11 @@ function routesTo(prev: string, next: string) {
 }
 
 /** air: frames since a leaping bot left the ground (0 = grounded). */
-interface BotState { spec: BotSpec; home: number; cool: number; idle: number; last: number; air: number; brain: BotBrain }
+/** links: swings so far in a string bot's current string; move: the swing it was in last frame; mash: frame counter. */
+interface BotState {
+  spec: BotSpec; home: number; cool: number; idle: number; last: number; air: number; brain: BotBrain;
+  links: number; move: string | null; mash: number;
+}
 
 export class TrainingRun {
   readonly drill: DrillDef;
@@ -491,6 +593,8 @@ export class TrainingRun {
   /** Frames since the drill started, and since the last goal progress (for the "Press F" nudge). */
   frames = 0;
   idleFrames = 0;
+  /** Misses since the last goal progress (see fail()). */
+  fails = 0;
   flags: Record<string, number | boolean> = {};
   bots = new Map<number, BotState>();
   // what the drill knows about your swings
@@ -498,6 +602,8 @@ export class TrainingRun {
   swing = 0;
   swingVictims = new Set<number>();
   lastStartRunning = false;
+  /** The current string began straight out of a held guard (a block reversal). */
+  reversal = false;
   /** The current string began with a light swung on the run. */
   stringRunning = false;
   private lastHitMove = '';
@@ -510,6 +616,7 @@ export class TrainingRun {
   private demo: DemoStep[] = [];
   private demoWait = 0;
   private demoChain = '';
+  private demoBlade = '';
   private demoHolds: { btn: number; left: number }[] = [];
   demoOn = false;
 
@@ -524,7 +631,7 @@ export class TrainingRun {
     this.place(this.me, this.drill.me);
     for (const b of this.drill.bots) {
       this.place(this.player(b.id), b.x);
-      this.bots.set(b.id, { spec: { ...b }, home: b.x, cool: 60, idle: 0, last: 0, air: 0, brain: { last: 0, cooldown: 0 } });
+      this.bots.set(b.id, { spec: { ...b }, home: b.x, cool: 60, idle: 0, last: 0, air: 0, brain: { last: 0, cooldown: 0 }, links: 0, move: null, mash: 0 });
     }
     this.prev = this.snap(this.me);
   }
@@ -546,17 +653,27 @@ export class TrainingRun {
     if (!g || this.cleared || this.demoOn || !this.unlocked(g) || this.done(id)) return;
     this.prog[id] = Math.min(this.need(g), (this.prog[id] ?? 0) + n);
     this.idleFrames = 0;
+    this.fails = 0;
     if (this.done(id)) this.justDone.push(id);
     else this.justDone.push(''); // progress without finishing: still a tick sound
     if (this.drill.goals.every((x) => this.done(x.id))) this.cleared = true;
   }
   toast(msg: string, big = false) { this.toasts.push({ msg, big }); }
+  /** A miss: a coach line now, and after STUCK_FAILS misses without progress the client shows the hint. */
+  fail(msg: string) {
+    if (this.demoOn || this.cleared) return;
+    this.fails++;
+    this.toast(msg);
+  }
+  /** Missed STUCK_FAILS times since the last goal progress. */
+  get stuck() { return this.fails >= STUCK_FAILS; }
 
   startDemo() {
     if (!this.drill.demo) return;
     this.demo = this.drill.demo.map((d) => ({ ...d }));
     this.demoWait = 0;
     this.demoChain = '';
+    this.demoBlade = '';
     this.demoHolds = [];
     this.demoOn = true;
   }
@@ -568,12 +685,17 @@ export class TrainingRun {
       const d = this.demo[0];
       const node = me.mode === 'attack' && me.move ? duelistNode(me.move) : undefined;
       const tag = `${me.move}@${this.swing}`;
-      const ready = d.wait === 'chain'
-        ? !!node?.win && me.moveFrame >= node.win[0] && this.demoChain !== tag
+      const close = this.incoming().find((i) => i.left <= BLADE_WAIT);
+      const blade = close ? `${close.p.id}@${this.state.frame - close.p.moveFrame}` : ''; // one tap per swing
+      const ready = d.wait === 'chain' ? !!node?.win && me.moveFrame >= node.win[0] && this.demoChain !== tag
+        : d.wait === 'blade' ? !!blade && blade !== this.demoBlade
+        : d.wait === 'guard' ? me.mode === 'shield' && me.blockRev > 0
         : this.demoWait >= d.wait;
       if (!ready) break;
       this.demo.shift();
       if (d.wait === 'chain') this.demoChain = tag;
+      if (d.wait === 'blade') this.demoBlade = blade;
+      if (d.wait === 'guard') this.demoHolds = []; // the step says what to hold from here (L stays down for a reversal)
       this.demoWait = 0;
       this.demoHolds.push({ btn: d.btn, left: Math.max(2, d.hold ?? 2) });
     }
@@ -595,13 +717,21 @@ export class TrainingRun {
       // and only guard while you're close, because a held shield drains
       const close = Math.abs(me.x - p.x) < GUARD_RANGE;
       b.last = !close || (p.mode === 'idle' && b.last & SH) ? 0 : SH | (p.facing !== (me.x > p.x ? 1 : -1) ? toward : 0);
+      // the reversal: still holding L, swing J straight out of the guard a beat after the block-stun ends
+      if (b.spec.reverse && p.mode === 'shield' && p.blockRev > 0 && p.blockRev <= BLOCK_REVERSAL + 1 - REVERSE_DELAY && !(b.last & L)) b.last |= L;
       return b.last;
     }
     if (b.spec.mode === 'baitParry') return this.baitMask(b, p);
     b.cool--;
     if (b.spec.mode === 'leap') return this.leapMask(b, p, toward);
     let m = 0;
-    if (p.mode !== 'idle') { b.idle = 0; b.last = 0; return 0; }
+    if (p.mode === 'attack' && b.spec.string) {
+      // a masher: keeps pressing through the combo windows until the string is spent
+      if (p.move !== b.move) { b.move = p.move; b.links++; }
+      b.last = b.links < b.spec.string && b.mash++ % MASH_EVERY === 0 ? (b.spec.btn === 'heavy' ? H : L) : 0;
+      return b.last;
+    }
+    if (p.mode !== 'idle') { b.idle = 0; b.last = 0; b.links = 0; b.move = null; return 0; }
     b.idle++;
     const tap = (bit: number) => { if (!(b.last & bit)) m |= bit; };
     const dx = me.x - p.x;
@@ -654,7 +784,7 @@ export class TrainingRun {
     this.justDone = [];
     this.toasts = [];
     if (this.demoOn && myMask) this.stopDemo(); // any key takes over
-    const mask = this.demoOn ? this.demoMask() : this.cleared ? 0 : myMask;
+    const mask = this.demoOn ? this.demoMask() : myMask; // controls stay live through the CLEAR banner
     const pressed = mask & ~this.prevMask;
     if (pressed & L) this.lastBtn = 'L';
     if (pressed & H) this.lastBtn = 'H';
@@ -686,8 +816,9 @@ export class TrainingRun {
       this.swing++;
       this.swingVictims = new Set();
       this.lastStartRunning = me.grounded && Math.abs(pv.vx) > 3.5 && !this.chained;
-      if (!this.chained && this.drill.on) this.drill.on(this, { k: 'start', btn: this.lastBtn, running: this.lastStartRunning, chained: false, swing: this.swing });
-      if (!this.chained) { this.stringLen = 0; this.stringRunning = this.lastStartRunning; }
+      const fromGuard = pv.mode === 'shield';
+      if (!this.chained && this.drill.on) this.drill.on(this, { k: 'start', btn: this.lastBtn, running: this.lastStartRunning, chained: false, swing: this.swing, fromGuard });
+      if (!this.chained) { this.stringLen = 0; this.stringRunning = this.lastStartRunning; this.reversal = fromGuard; }
     }
     for (const e of this.state.events) {
       if (e.k === 'hit' && e.a === ME) {
@@ -696,11 +827,12 @@ export class TrainingRun {
         this.lastHitMove = move;
         this.swingVictims.add(e.v);
         const v = this.player(e.v);
-        sig.push({ k: 'hit', v: e.v, move, btn: this.chained ? (move.includes('Heavy') || move.startsWith('hh') || move.startsWith('lhh') || move === 'hlh' ? 'H' : 'L') : this.lastBtn, chained: this.chained, riposte: !!e.riposte, broken: !!v && v.guardBroken > 0, swing: this.swing, stringLen: this.stringLen, ender: enderOf(move) });
+        sig.push({ k: 'hit', v: e.v, move, btn: this.chained ? (move.includes('Heavy') || move.startsWith('hh') || move.startsWith('lhh') || move === 'hlh' ? 'H' : 'L') : this.lastBtn, chained: this.chained, riposte: !!e.riposte, broken: !!v && v.guardBroken > 0, swing: this.swing, stringLen: this.stringLen, ender: enderOf(move), reversal: this.reversal });
         if (enderOf(move)) { this.lastHitMove = ''; }
       }
       if (e.k === 'hit' && e.v === ME) sig.push({ k: 'gotHit', a: e.a });
       if (e.k === 'block' && e.v === ME) sig.push({ k: 'block', a: e.a });
+      if (e.k === 'block' && e.a === ME) sig.push({ k: 'blocked', v: e.v });
       if (e.k === 'parry' && e.v === ME) sig.push({ k: 'parry', a: e.a, perfect: e.perfect });
       if (e.k === 'guardbreak' && e.a === ME) sig.push({ k: 'guardbreak', v: e.v });
       if ((e.k === 'guardbreak' || e.k === 'shieldbreak') && e.v === ME) sig.push({ k: 'guardbroken' });
@@ -726,4 +858,4 @@ export class TrainingRun {
 }
 
 /** The core drills, which earn the completion reward. */
-export const CORE_DRILLS = DRILLS.filter((d) => d.chapter !== ADVANCED);
+export const CORE_DRILLS = DRILLS.filter((d) => !(d.chapter in OPTIONAL_CHAPTERS));
