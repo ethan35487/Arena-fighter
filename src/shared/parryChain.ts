@@ -1,17 +1,23 @@
 // Parry chain (Ethan approved 8 Dec, "let skilled solo players beat crowds"): back-to-back parries build stacks.
 // Each successful parry (perfect or late) within PARRY_CHAIN_GAP of the previous one adds a stack, up to
-// PARRY_CHAIN_MAX. Every stack widens the parry window and quickens the riposte. A whiffed parry, getting hit, or
-// PARRY_CHAIN_GAP with no parry clears it. Only skill is rewarded: nothing here looks at how many foes there are.
+// PARRY_CHAIN_MAX. Every stack widens the parry window, a little of it the perfect window, and quickens the riposte.
+// A whiffed parry, getting hit, or PARRY_CHAIN_GAP with no parry clears it. Only skill is rewarded: nothing here looks at how many foes there are.
 // Shared sim code: deterministic, plain data only.
 
 import type { GameState, Player } from './sim';
 
 /** Most stacks a chain can hold. */
 export const PARRY_CHAIN_MAX = 3;
-/** Frames (1 s) allowed between two parries for the second to add a stack; also how long stacks last with no parry. */
-export const PARRY_CHAIN_GAP = 60;
+/**
+ * Frames (1.5 s) allowed between two parries for the second to add a stack; also how long stacks last with no parry.
+ * Was 1 s, but a perfect-parried attacker is stunned 44f and a jab takes 14f, so a 1v1 chain needed a frame-perfect
+ * re-attack (58f). 1.5 s leaves the attacker about half a second to come again.
+ */
+export const PARRY_CHAIN_GAP = 90;
 /** Frames added to the parry window per stack. */
 export const PARRY_CHAIN_WINDOW = 2;
+/** Frames added to the perfect-parry window per stack (6f with none, 9f at 3 stacks). */
+export const PARRY_CHAIN_PERFECT = 1;
 /** Frames taken off the riposte's startup per stack. */
 export const PARRY_CHAIN_RIPOSTE = 2;
 /** Fewest startup frames a riposte can have, whatever the stacks. */

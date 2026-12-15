@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createMatch, step, GameEvent, GameState, Player } from '../src/shared/sim';
 import { B } from '../src/shared/input';
 import { moveByName } from '../src/shared/moves';
-import { PARRY_CHAIN_GAP, PARRY_CHAIN_MAX, PARRY_CHAIN_RIPOSTE, PARRY_CHAIN_WINDOW } from '../src/shared/parryChain';
+import { PARRY_CHAIN_GAP, PARRY_CHAIN_MAX, PARRY_CHAIN_PERFECT, PARRY_CHAIN_RIPOSTE, PARRY_CHAIN_WINDOW } from '../src/shared/parryChain';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -156,6 +156,46 @@ test('each stack widens the parry window by 2 frames', () => {
   assert.ok(none >= 0, 'a parry is possible at all');
   assert.equal(longest(1) - none, PARRY_CHAIN_WINDOW);
   assert.equal(longest(3) - none, 3 * PARRY_CHAIN_WINDOW);
+});
+
+test('each stack widens the perfect window by 1 frame', () => {
+  /** Earliest press (frames before the jab's hitbox) that still ends in a perfect parry. */
+  const earliest = (stacks: number) => {
+    let best = -1;
+    for (let lead = 0; lead < 14; lead++) {
+      const { s, a, b } = crowd();
+      b.parryChain = stacks;
+      b.parryChainAt = s.frame;
+      if (jabIntoParry(s, a, lead)?.perfect) best = lead;
+    }
+    return best;
+  };
+  const none = earliest(0);
+  assert.ok(none >= 0, 'a perfect parry is possible at all');
+  assert.equal(earliest(3) - none, 3 * PARRY_CHAIN_PERFECT);
+});
+
+test('1v1: an attacker who swings again soon after being perfect-parried can still be chained', () => {
+  // Before: 44f of stun and hit-stop plus a 14f jab left 2f of a 1 s window, so a 1v1 chain needed a frame-perfect
+  // re-attack. Here the attacker waits a human 15 frames after recovering.
+  const { s, a, b } = crowd();
+  assert.ok(jabIntoParry(s, a)?.perfect, 'first parry perfect');
+  waitIdle(s, a);
+  run(s, 15);
+  assert.ok(jabIntoParry(s, a), 'second parry');
+  assert.equal(b.parryChain, 1);
+});
+
+test('an L tapped at the start of the recovery after a parry still comes out (it used to be dropped)', () => {
+  const { s, a, b, c } = crowd();
+  assert.equal(jabIntoParry(s, a, 10)?.perfect, false, 'late parry');
+  for (let i = 0; i < 60 && b.mode !== 'landing'; i++) tick(s, {});
+  assert.equal(b.mode, 'landing', 'in the guard-drop recovery');
+  const ev = run(s, 1, { [SOLO]: B.SHIELD, 3: B.LIGHT }); // a one-frame tap, and a jab from the other side
+  ev.push(...run(s, 30));
+  assert.ok(ev.some((e) => e.k === 'parry' && e.v === SOLO && e.a === c.id), 'the tap parried the next jab');
+  assert.equal(b.damage, 0);
+  assert.equal(b.parryChain, 1, 'and the chain grew');
 });
 
 test('each stack takes 2 frames off the riposte startup', () => {

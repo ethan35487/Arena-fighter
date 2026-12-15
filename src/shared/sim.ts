@@ -19,7 +19,7 @@ import type { MatchStats } from './matchStats';
 import { canFeint, FEINT_RECOVERY, FEINTS_PER_LIFE } from './feint';
 import { floorBelow, LEAP_LAND_EARLY, LEAP_LAND_MIN, LEAP_MAX_FALL, leapArc, leapCarry, leapTarget } from './leapArc';
 import { BLOCK_RECOIL_FRAMES, BLOCK_RECOIL_PX, BLOCK_REVERSAL, blockedActionFrame, blockLagFor } from './blockEdge';
-import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_GAP, PARRY_CHAIN_WINDOW } from './parryChain';
+import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_GAP, PARRY_CHAIN_PERFECT, PARRY_CHAIN_WINDOW } from './parryChain';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
 export const ARCHETYPES: Arch[] = ['duelist', 'brawler', 'skirmisher', 'warden'];
@@ -86,6 +86,8 @@ export interface Player {
   hitstop: number;
   shieldHp: number;
   shieldPressFrame: number;
+  /** Frame a guard or parry that met an attack dropped into its GUARD_DROP recovery (-9999 if none). */
+  guardDropAt: number;
   /** Duelist Blade Dance stacks (consecutive combo hits). */
   combo: number;
   comboTimer: number;
@@ -264,6 +266,7 @@ const PARRY_GRACE = 4; // the window runs this much longer: a tap pressed a touc
 const PARRY_STUN = 36;
 // Parry depth (Ethan, 2026-12-07), mirrored from the Duelist preview. Starting numbers, tune by feel.
 export const PERFECT_PARRY = 5; // frames after the press (0-5, so 6 frames; was 4) that count as a perfect parry
+const GUARD_DROP = 5; // frames of recovery after a guard or parry that met an attack ends
 const LATE_PARRY_STUN = 16; // a late parry only deflects: short stagger, the parrier keeps guarding
 const PARRY_IFRAMES = 4; // frames of i-frames after a parry (they hold through its hit-stop freeze)
 const PARRY_STOP = 8; // frames of hit-stop on both sides of a perfect parry (a late parry holds half)
@@ -364,7 +367,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       move: null, moveFrame: 0, mvStartup: 0, mvActive: 0, mvTotal: 0, hitIds: [], moveHit: false,
       dashCd: 0, dashX: 0, dashY: 0,
       damage: 0, lives: config.startingLives, kills: 0, streak: 0, shell: false, lastHitBy: -1, lastHitFrame: -9999,
-      invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: shield, shieldPressFrame: -9999,
+      invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: shield, shieldPressFrame: -9999, guardDropAt: -9999,
       combo: 0, comboTimer: 0,
       btn: 0, prev: 0, buffer: 0, bufferTimer: 0, holdLight: [0, 0], holdHeavy: [0, 0], respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
@@ -597,6 +600,7 @@ function updatePlayer(s: GameState, p: Player) {
       else p.vx *= p.grounded ? 0.82 : 0.95;
       integrate(s, p, true, p.mode === 'hitstun' ? MAX_FALL_HITSTUN : MAX_FALL);
       if (p.timer <= 0) {
+        if (p.mode === 'landing' && guardAfterDrop(s, p)) break;
         if (p.mode === 'shieldbreak') p.shieldHp = 40;
         // Still holding L after a blocked hit: stay in guard (a hold means a hold). The parry window
         // doesn't reopen: that needs a fresh press, and shieldContact stops a release from becoming a tap.
@@ -646,7 +650,29 @@ function endGuard(s: GameState, p: Player) {
   if (whiff && p.shieldPressFrame - p.parryPrev <= MASH_WINDOW) {
     setMode(p, 'landing', MASH_RECOVERY);
     s.events.push({ k: 'mash', v: p.id });
-  } else setMode(p, 'landing', whiff ? WHIFF_RECOVERY : 5); // dropping a held guard keeps its 5f
+  } else setMode(p, 'landing', whiff ? WHIFF_RECOVERY : GUARD_DROP); // dropping a held guard keeps its 5f
+  if (!whiff) p.guardDropAt = s.frame;
+}
+
+/** Perfect-parry window (frames after the press): each chain stack adds PARRY_CHAIN_PERFECT. */
+export function perfectWindow(p: Player) {
+  return PERFECT_PARRY + p.parryChain * PARRY_CHAIN_PERFECT;
+}
+
+/**
+ * Out of a guard drop: an L pressed during those GUARD_DROP frames comes out now, as a guard if still held or a
+ * tapped parry if not, timed from the press. The input buffer ran out a frame early here, and a tap released before
+ * the recovery ended was dropped, so the next parry of a chain could vanish.
+ */
+function guardAfterDrop(s: GameState, p: Player) {
+  if (!p.grounded || p.guardBroken > 0 || p.shieldPressFrame <= p.guardDropAt) return false;
+  if (s.frame - p.guardDropAt > GUARD_DROP || s.frame - p.shieldPressFrame > parryWindow(p)) return false;
+  consume(p, B.SHIELD);
+  p.guardDropAt = -9999;
+  setMode(p, held(p, B.SHIELD) ? 'shield' : 'parry', 0);
+  p.blockRev = 0;
+  p.move = null;
+  return true;
 }
 
 function setMode(p: Player, mode: Mode, timer: number) {
@@ -1351,7 +1377,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
         const hb = hitboxRect(att, mv);
         py = Math.min(vic.y, Math.max(vic.y - PLAYER_H, (hb.y1 + hb.y2) / 2));
       }
-      parry(s, vic, att, cx, py, s.frame - vic.shieldPressFrame <= PERFECT_PARRY);
+      parry(s, vic, att, cx, py, s.frame - vic.shieldPressFrame <= perfectWindow(vic));
       return 'parry';
     }
     if (att && isLeap(att, mv)) {
