@@ -26,6 +26,8 @@ export { TRIM_HEX as TRIMS, TRIM_CSS } from '../shared/cosmetics';
 import { TRIM_HEX as TRIMS, TRIM_CSS } from '../shared/cosmetics';
 import { playCue } from './audio';
 import { cueFor } from './audioMix';
+import { crushBlockPlan, drawEnderFx, enderPlan } from './enderFx';
+import type { EnderPlan } from './enderFx';
 const CHASSIS = 0x121624;
 const CHASSIS_EDGE = 0x1e2438;
 const WHITE = 0xffffff;
@@ -50,6 +52,8 @@ const KICK_HIT_MAX = 12;
 const KICK_SMALL = 4;
 const KICK_MEDIUM = 8;
 const KICK_KO = 14;
+/** Screen flash on a kill-move ender you are part of, ms (shorter than the perfect parry's). */
+const ENDER_FLASH_MS = 45;
 /** Parry glint: shown from this many frames before a foe's hitbox comes out, down to this many. */
 const GLINT_LEAD = [8, 2];
 const SLASH_ANGLE = (40 * Math.PI) / 180; // Run-up Uppercut slash mark, above forward (other cuts follow the blade tip)
@@ -59,8 +63,8 @@ const FEINT_STUTTER = 2;
 const OTHERS_FX = 0.7; // effects between two other players are drawn smaller and fainter than your own
 
 interface Fx {
-  kind: 'spark' | 'core' | 'ring' | 'glitch' | 'shards' | 'slash' | 'wave';
-  /** Slash direction (radians, screen space) for 'slash'. */
+  kind: 'spark' | 'core' | 'ring' | 'glitch' | 'shards' | 'slash' | 'wave' | 'beam' | 'floorwave' | 'arc';
+  /** Direction (radians, screen space) for 'slash' and 'beam'; the foe's starting side (±1) for 'arc'. */
   dir?: number;
   x: number;
   y: number;
@@ -145,13 +149,20 @@ export class ArenaScene extends Phaser.Scene {
               }
             }
           }
-          if (e.kb > 14 && this.fxLocal) this.kickAlong(s, e.a, e.v, Math.min(KICK_HIT_MAX, e.kb * KICK_PER_KB));
+          const atk = s.players.find((p) => p.id === e.a);
+          const vic = s.players.find((p) => p.id === e.v);
+          // a landed ender's confirm replaces the plain kick with its own directional one
+          if (e.ender && atk && vic) this.playPlan(enderPlan(e.ender, e.x, e.y, atk, vic, trimOf(e.a)));
+          else if (e.kb > 14 && this.fxLocal) this.kickAlong(s, e.a, e.v, Math.min(KICK_HIT_MAX, e.kb * KICK_PER_KB));
           break;
         }
-        case 'block':
+        case 'block': {
           this.fxLocal = mine(e.a, e.v);
           this.addFx('ring', e.x, e.y, trimOf(e.v), 30, 12);
+          const atk = s.players.find((p) => p.id === e.a);
+          if (e.crush && atk) this.playPlan(crushBlockPlan(e.x, e.y, atk, trimOf(e.v)));
           break;
+        }
         case 'parry':
           this.duelists.deflect(e.v, e.y);
           this.fxLocal = mine(e.a, e.v);
@@ -261,6 +272,19 @@ export class ArenaScene extends Phaser.Scene {
     const pa = s.players.find((p) => p.id === a);
     const pv = s.players.find((p) => p.id === v);
     if (pa && pv) this.kick(pv.x - pa.x || pa.facing, pv.y - pa.y, px);
+  }
+
+  /** Spawns a combo ender's confirm (enderFx.ts); the kick and flash only for enders you are part of. */
+  private playPlan(plan: EnderPlan) {
+    if (this.lowFx && !this.fxLocal) return; // low FX: other players' enders show only the plain hit
+    for (const f of plan.fx) {
+      const fx = this.addFx(f.kind, f.x, f.y, f.color, f.size, f.life);
+      if (fx && f.dir !== undefined) fx.dir = f.dir;
+      if (fx && f.kind === 'arc') fx.size = f.size; // the arc runs through the foe, so keep its real radius
+    }
+    if (!this.fxLocal) return;
+    this.kick(plan.kick.dx, plan.kick.dy, plan.kick.px);
+    if (plan.flash) this.flash(ENDER_FLASH_MS, 255, 255, 255, false);
   }
 
   private flash(ms: number, r: number, g: number, b: number, force: boolean) {
@@ -830,6 +854,7 @@ function drawLeaderChevrons(g: Phaser.GameObjects.Graphics, x: number, y: number
 }
 
 function drawFx(g: Phaser.GameObjects.Graphics, f: Fx) {
+  if (drawEnderFx(g, f)) return;
   const k = f.t / f.life;
   let r = f.seed;
   const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
