@@ -103,13 +103,13 @@ const BAIT_HOLD = 14;
 const FEINT_PUNISH_FRAMES = 90;
 /** Training chapter for optional drills: they don't count toward the completion reward. */
 export const ADVANCED = 'Advanced';
-/** The chain drill's bot swings every this many frames, so parries land well inside the 1 s chain window. */
+/** The chain drill's bot swings every this many frames, so parries land well inside the chain window. */
 const CHAIN_EVERY = 30;
 /** Breathing room (frames) an attacking bot gives you after you get hit or parry. */
 const BOT_REST = 40;
 /**
  * The chain drill's shorter breathing room. With BOT_REST the next swing after a perfect parry landed exactly 60
- * frames later, right on the edge of the 1 s chain window, so a chain could drop with no mistake from you.
+ * frames later, right on the edge of the old 1 s chain window, so a chain could drop with no mistake from you.
  */
 const CHAIN_REST = 16;
 const isAirMove = (move: string) => move.startsWith('air') || move.includes('Air');
@@ -261,7 +261,7 @@ export const DRILLS: DrillDef[] = [
   },
   {
     id: 'parry', chapter: 'Defend', title: 'Parry and riposte', keys: ['L', 'J'],
-    why: 'A parry staggers the attacker and opens a riposte that hits everyone in front of you. Chain parries within 1 s for up to 3 stacks: wider window, faster riposte. Mashing L leaves you wide open.',
+    why: 'A parry staggers the attacker and opens a riposte that hits everyone in front of you. Chain parries within 1.5 s for up to 3 stacks: wider window, faster riposte. Mashing L leaves you wide open.',
     hint: 'Tap L when the ring turns white and the blade glints',
     ring: true,
     me: 700, bots: [{ id: CYAN, x: 800, mode: 'attack', btn: 'heavy', every: 125, gap: 62 }],
@@ -433,12 +433,12 @@ export const DRILLS: DrillDef[] = [
   },
   {
     id: 'chain', chapter: ADVANCED, title: 'Parry chain', keys: ['L', 'J'],
-    why: 'Parries within 1 s of each other stack: each stack widens your window and speeds up your riposte. A whiff or a hit taken clears the chain. Three stacks need four parries in a row. Any parry keeps the chain, but only a perfect one (tapped as the ring turns white) opens the riposte.',
+    why: 'Parries within 1.5 s of each other stack: each stack widens your window (perfect too) and speeds up your riposte. A whiff or a hit taken clears the chain. Three stacks need four parries in a row. Any parry keeps the chain, but only a perfect one (tapped as the ring turns white) opens the riposte.',
     hint: 'Parry each blade, both sides. At 3 stacks wait for white, tap L, then J straight away',
     ring: true,
     me: 700, bots: [{ id: CYAN, x: 770, mode: 'attack', btn: 'light', every: CHAIN_EVERY, gap: 62, rest: CHAIN_REST }, { id: AMBER, x: 630, mode: 'attack', btn: 'light', every: CHAIN_EVERY, gap: 62, rest: CHAIN_REST }],
     goals: [
-      { id: 'two', text: 'Chain 2 parries inside 1 s (1 stack)' },
+      { id: 'two', text: 'Chain 2 parries inside 1.5 s (1 stack)' },
       { id: 'three', text: 'Build the chain to 3 stacks (4 parries in a row)', after: 'two' },
       { id: 'riposte', text: 'Cash it in at 3 stacks: perfect parry (tap on white), then J at once', after: 'three' },
     ],
