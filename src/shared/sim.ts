@@ -4,22 +4,22 @@
 
 import { B } from './input';
 import { DEFAULT_CONFIG, GameConfig } from './config';
-import { duelistEnder, ENDER_LOCK, ENDER_SAFE_PLUS, LAUNCH_VY, LAUNCH_VX, LAUNCH_STUN, SPLAT_BOUNCE_VY, SPLAT_VX, SPLAT_STUN, GUARD_CRUSH_PIPS, SWITCH_ANGLE } from './enders';
+import { enderStunRun, ENDER_FREEZE, ENDER_LOCK, ENDER_SAFE_PLUS, LAUNCH_VY, LAUNCH_VX, LAUNCH_STUN, SPLAT_BOUNCE_VY, SPLAT_SLAM_VY, SPLAT_VX, SPLAT_STUN, GUARD_CRUSH_PIPS, SWITCH_ANGLE } from './enders';
 import type { EnderKind } from './enders';
 import { STAGES, StageId, stageFor, PLAYER_H, PLAYER_HW, Platform, Stage } from './stage';
 import { Dir, Move, Tier, moveByName, pickMove } from './moves';
-import { duelistNode } from './duelistTree';
+import { isKitLight, kitEnder, kitNode, kitOf } from './fighterKit';
 import { HOLD_BITS, notePress, tickHold } from './inputHold';
 import { NEUTRAL_MODS, PerkMods, perkMods, sanitizePerks } from './perks';
 import { emptyLoadout, Loadout, moveVariants } from './progression';
 import { trimSlots } from './cosmetics';
-import { burstOuts, trackStun } from './burst';
+import { burstOuts, noteRunHit, trackStun } from './burst';
 import { emptyStats } from './matchStats';
 import type { MatchStats } from './matchStats';
 import { canFeint, FEINT_RECOVERY, FEINTS_PER_LIFE } from './feint';
 import { floorBelow, LEAP_LAND_EARLY, LEAP_LAND_MIN, LEAP_MAX_FALL, leapArc, leapCarry, leapTarget } from './leapArc';
 import { BLOCK_RECOIL_FRAMES, BLOCK_RECOIL_PX, BLOCK_REVERSAL, blockedActionFrame, blockLagFor } from './blockEdge';
-import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_GAP, PARRY_CHAIN_WINDOW } from './parryChain';
+import { breakChain, chainedRiposteStartup, chainParry, decayChain, PARRY_CHAIN_GAP, PARRY_CHAIN_WINDOW, perfectWindow } from './parryChain';
 
 export type Arch = 'duelist' | 'brawler' | 'skirmisher' | 'warden';
 export const ARCHETYPES: Arch[] = ['duelist', 'brawler', 'skirmisher', 'warden'];
@@ -86,6 +86,8 @@ export interface Player {
   hitstop: number;
   shieldHp: number;
   shieldPressFrame: number;
+  /** Frame a guard or parry that met an attack dropped into its GUARD_DROP recovery (-9999 if none). */
+  guardDropAt: number;
   /** Duelist Blade Dance stacks (consecutive combo hits). */
   combo: number;
   comboTimer: number;
@@ -98,6 +100,8 @@ export interface Player {
   /** J and K: [frames left, frames since the press] (inputHold.ts). */
   holdLight: [number, number];
   holdHeavy: [number, number];
+  /** J/K bits pressed in the last inputBufferFrames frames of the block-stun you're in (inputHold.ts). */
+  lateStun: number;
   respawnTimer: number;
   eliminated: boolean;
   placement: number;
@@ -153,6 +157,8 @@ export interface Player {
   /** Frames left in which no string ender can set this fighter up for another follow-up (enders.ts ENDER_LOCK). */
   enderLock: number;
   stunFree: number;
+  /** Who owns the current hit-stun run: its only attacker's id, -1 none, RUN_MIXED once two have hit (burst.ts). */
+  runBy: number;
   /** Hits taken since last actionable, and who landed the latest (-1 = none): a combo counts only one attacker's hits. */
   comboHits: number;
   comboBy: number;
@@ -162,7 +168,7 @@ export interface Player {
 
 export type GameEvent =
   | { k: 'hit'; a: number; v: number; dmg: number; x: number; y: number; kb: number; riposte?: boolean; ender?: EnderKind }
-  | { k: 'block'; a: number; v: number; x: number; y: number }
+  | { k: 'block'; a: number; v: number; x: number; y: number; /** A guard crush ender (enders.ts) was blocked. */ crush?: true }
   /** perfect: met in the first frames of the parry (full stagger + riposte); otherwise a late deflect. */
   | { k: 'parry'; a: number; v: number; x: number; y: number; perfect: boolean }
   /** Two live hitboxes met: both swings bounce and both fighters reset to neutral. */
@@ -257,13 +263,11 @@ const SHIELD_MAX = 100;
 const SHIELD_DRAIN = 100 / 270; // a full guard held with nothing hitting it lasts 4.5 s (Ethan, 2026-12-07)
 const SHIELD_REGEN = 0.35;
 // Easier parry (Ethan, 8 Dec, from the Duelist preview): every window ~33% wider, plus an early-press grace.
-const PARRY_WINDOW = 11; // was 8
-const DUELIST_PARRY_WINDOW = 16; // was 12; matches the rig's parry (live f2 to f18, then the grace to f22)
-const WARDEN_PARRY_WINDOW = 19; // was 14; Warden keeps the widest window
+// Base windows are per fighter (fighterKit.ts parryWindow).
 const PARRY_GRACE = 4; // the window runs this much longer: a tap pressed a touch early still deflects (counts as late)
 const PARRY_STUN = 36;
 // Parry depth (Ethan, 2026-12-07), mirrored from the Duelist preview. Starting numbers, tune by feel.
-export const PERFECT_PARRY = 5; // frames after the press (0-5, so 6 frames; was 4) that count as a perfect parry
+const GUARD_DROP = 5; // frames of recovery after a guard or parry that met an attack ends
 const LATE_PARRY_STUN = 16; // a late parry only deflects: short stagger, the parrier keeps guarding
 const PARRY_IFRAMES = 4; // frames of i-frames after a parry (they hold through its hit-stop freeze)
 const PARRY_STOP = 8; // frames of hit-stop on both sides of a perfect parry (a late parry holds half)
@@ -276,7 +280,6 @@ const PARRY_TAP = 32; // (covers the widest window + grace + perk + a full parry
 const CLASH_STUN = 16; // both fighters' recoil when their live hitboxes meet
 const CLASH_STOP = 6;
 const CLASH_PUSH = 4;
-const DUELIST_FINISHER_CHAIN = 2; // lights already chained before the finisher comes out
 const SHIELDBREAK_STUN = 150;
 // Guard meter (Ethan, 2026-12-07, like Dueling Grounds): every parry you suffer fills a pip; a full meter breaks
 // your guard and you can't guard or parry for a short time. Starting numbers, tune by feel.
@@ -307,23 +310,12 @@ const LEAP_KB = 0.45; // small push, no pop-up: the target stays in reach of the
 // keeps its short landing (landLag). An air dash into the floor skips it, at the price of the dash and its cooldown.
 export const AIR_WHIFF_LAND = 12;
 const AIR_LAND_LAG = 4; // landing mid air move, for moves with no landLag of their own
-export const isOverhead = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && (mv.tier === 1 || mv.tier === 2);
-export const isLeap = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && mv.tier === 2;
-/** Duelist air light (Air slash / Aerial crescent, every direction). */
-const isAirSlash = (p: Player, mv: Move) => p.arch === 'duelist' && mv.aerial && mv.tier === 1;
-const STICKY_MOVES = new Set(['jab', 'sideLight', 'hl', 'ghostStep']); // the light links (Duelist L1, L2, Pommel, dash light)
-// The Duelist's heavy links (Overhead chop H, Rising crescent H,H) hold the target too, so the H branch can carry on:
-// they used to knock a grounded foe ~150 px away, out of reach of every follow-up. The opener (H) holds only below
-// this much damage (%), so a lone heavy at kill percent still launches (and the H strings end there). H,H holds a
-// grounded foe you already hold in hit-stun at any damage: it used to launch once the opener pushed them past 80%,
-// dropping H,H,x from ~67%. On a fresh foe (the opener whiffed) it still launches above the cutoff.
-const DUELIST_STICKY_HEAVIES = new Set(['sideHeavy', 'hh']);
-export const HEAVY_LINK_MAX_DAMAGE = 80;
-const HELD_AT_ANY_DAMAGE = new Set(['hh']);
-// The Rising launcher (L,H) pops a foe you already hold in hit-stun to the height it does at 0%, whatever their
-// damage: its knockback grew with damage, so from ~30% it threw them over L,H,L and L,H,H and the L,H branch dropped.
-// Up + K on a fresh foe (alone, or after a whiffed jab) still scales: a kill move.
-const FIXED_LAUNCH_LINKS = new Set(['upHeavy']);
+export const isOverhead = (p: Player, mv: Move) => kitOf(p).airOverheads && mv.aerial && (mv.tier === 1 || mv.tier === 2);
+export const isLeap = (p: Player, mv: Move) => kitOf(p).airOverheads && mv.aerial && mv.tier === 2;
+/** Overhead air light (the Duelist's Air slash / Aerial crescent, every direction). */
+const isAirSlash = (p: Player, mv: Move) => kitOf(p).airOverheads && mv.aerial && mv.tier === 1;
+// Links that hold the target (combo assist) and launches fixed on a held foe are per fighter (fighterKit.ts
+// stickyLinks, heavyLinks, fixedLaunchLinks).
 const STICK_GAP = 46; // after a link the attacker slides toward this distance (feet to feet)...
 const STICK_MAX = 16; // ...by at most this many px...
 // ...or steps BACK by up to this many px when the hit landed with the bodies overlapping or the target behind you
@@ -337,9 +329,6 @@ export const FOCUS_RANGE = 200; // (was 160) feet-to-feet distance within which 
 const FOCUS_DROP = 420; // focus is lost past this distance...
 export const FOCUS_FRAMES = 240; // ...or 4 s after your last contact with them
 const NUDGE_MAX = 36; // a swing at your focus closes up to this many px over its windup, if they're just out of reach
-const CANCEL_WINDOW = 6;
-const DUELIST_CANCEL_WINDOW = 12;
-const BRAWLER_ARMOR = 8;
 const COMBO_RESET = 60;
 const HITSTUN_MAX = 60;
 const DI_DEGREES = 15;
@@ -358,20 +347,20 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
     return {
       id: s.id, slot: i, trim: trims[i], name: s.name, arch: s.arch, bot: !!s.bot, tapJump: s.tapJump !== false,
       x, y: main.y, vx: 0, vy: 0, facing: x < stage.centerX ? 1 : -1,
-      grounded: true, dropTimer: 0, downHeld: 0, jumps: 1, airDashes: airDashesFor(s.arch),
+      grounded: true, dropTimer: 0, downHeld: 0, jumps: 1, airDashes: kitOf(s).airDashes,
       usedUpSpecial: false, usedSideSpecial: false, airWhiff: false, fastFall: false,
       mode: 'idle', timer: 0, jumpFromUp: false, pendingAirJump: 0,
       move: null, moveFrame: 0, mvStartup: 0, mvActive: 0, mvTotal: 0, hitIds: [], moveHit: false,
       dashCd: 0, dashX: 0, dashY: 0,
       damage: 0, lives: config.startingLives, kills: 0, streak: 0, shell: false, lastHitBy: -1, lastHitFrame: -9999,
-      invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: shield, shieldPressFrame: -9999,
+      invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: shield, shieldPressFrame: -9999, guardDropAt: -9999,
       combo: 0, comboTimer: 0,
-      btn: 0, prev: 0, buffer: 0, bufferTimer: 0, holdLight: [0, 0], holdHeavy: [0, 0], respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
+      btn: 0, prev: 0, buffer: 0, bufferTimer: 0, holdLight: [0, 0], holdHeavy: [0, 0], lateStun: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0,
       feints: FEINTS_PER_LIFE, feintTimer: 0,
       guardPips: 0, guardPipTimer: 0, guardBroken: 0, blockLag: 0, blockRev: 0, leapG: 0,
-      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, enderLock: 0, comboHits: 0, comboBy: -1, stats: emptyStats(),
+      focus: -1, focusAge: 0, nudge: 0, stickPx: 0, stickStep: 0, struck: false, stunRun: 0, stunFree: 0, runBy: -1, enderLock: 0, comboHits: 0, comboBy: -1, stats: emptyStats(),
     };
   });
   return {
@@ -379,10 +368,6 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
     suddenDeath: false,
     stage: stage.id, blast: { ...stage.blast }, leader: -1, config: { ...config }, events: [],
   };
-}
-
-function airDashesFor(arch: Arch) {
-  return arch === 'skirmisher' ? 2 : 1; // Skirmisher base trait: extra air-dash
 }
 
 export function cloneState(s: GameState): GameState {
@@ -519,8 +504,8 @@ function updatePlayer(s: GameState, p: Player) {
       break;
     case 'dash':
       p.timer++;
-      // Duelist dash attack: heavy during a ground dash (Run-up Uppercut, or Ghost Step if equipped).
-      if (p.arch === 'duelist' && p.grounded && p.dashY === 0 && p.timer >= DASH_ATTACK_MIN && p.buffer & B.HEAVY) {
+      // Dash attack: heavy during a ground dash (Run-up Uppercut, or Ghost Step if equipped).
+      if (kitOf(p).dashAttacks && p.grounded && p.dashY === 0 && p.timer >= DASH_ATTACK_MIN && p.buffer & B.HEAVY) {
         consume(p, B.HEAVY);
         p.facing = (p.dashX >= 0 ? 1 : -1);
         p.dashCd = dashCdOf(p);
@@ -528,9 +513,9 @@ function updatePlayer(s: GameState, p: Player) {
         startMove(s, p, slotMove(p, p.variants.dashAttack === 'ghostStep' ? 'ghostStep' : 'dashThrust'));
         break;
       }
-      // Duelist air dash: J/K cuts it short into the air attack (Air slash, Leaping slash) with the dash's exit speed,
+      // Air dash: J/K cuts it short into the air attack (Air slash, Leaping slash) with the dash's exit speed,
       // instead of the press waiting out the whole dash. A buffered special keeps the dash (it isn't held, see inputHold).
-      if (p.arch === 'duelist' && !p.grounded && p.timer >= DASH_ATTACK_MIN && p.buffer & (B.LIGHT | B.HEAVY) && !(p.buffer & B.SPECIAL)) {
+      if (kitOf(p).airDashCancel && !p.grounded && p.timer >= DASH_ATTACK_MIN && p.buffer & (B.LIGHT | B.HEAVY) && !(p.buffer & B.SPECIAL)) {
         endDash(p);
         tryAttack(s, p, true);
         break;
@@ -597,6 +582,7 @@ function updatePlayer(s: GameState, p: Player) {
       else p.vx *= p.grounded ? 0.82 : 0.95;
       integrate(s, p, true, p.mode === 'hitstun' ? MAX_FALL_HITSTUN : MAX_FALL);
       if (p.timer <= 0) {
+        if (p.mode === 'landing' && guardAfterDrop(s, p)) break;
         if (p.mode === 'shieldbreak') p.shieldHp = 40;
         // Still holding L after a blocked hit: stay in guard (a hold means a hold). The parry window
         // doesn't reopen: that needs a fresh press, and shieldContact stops a release from becoming a tap.
@@ -622,8 +608,7 @@ function fromBehind(vic: Player, fromX: number) {
 }
 
 function parryWindow(p: Player) {
-  const base = p.arch === 'warden' ? WARDEN_PARRY_WINDOW : p.arch === 'duelist' ? DUELIST_PARRY_WINDOW : PARRY_WINDOW;
-  return Math.max(2, base + modsOf(p).parryWindowAdd) + p.parryChain * PARRY_CHAIN_WINDOW + PARRY_GRACE;
+  return Math.max(2, kitOf(p).parryWindow + modsOf(p).parryWindowAdd) + p.parryChain * PARRY_CHAIN_WINDOW + PARRY_GRACE;
 }
 
 /**
@@ -646,7 +631,25 @@ function endGuard(s: GameState, p: Player) {
   if (whiff && p.shieldPressFrame - p.parryPrev <= MASH_WINDOW) {
     setMode(p, 'landing', MASH_RECOVERY);
     s.events.push({ k: 'mash', v: p.id });
-  } else setMode(p, 'landing', whiff ? WHIFF_RECOVERY : 5); // dropping a held guard keeps its 5f
+  } else setMode(p, 'landing', whiff ? WHIFF_RECOVERY : GUARD_DROP); // dropping a held guard keeps its 5f
+  if (p.shieldContact) p.guardDropAt = s.frame;
+}
+
+/**
+ * Out of a guard drop: an L pressed during those GUARD_DROP frames comes out now, as a guard if still held or a
+ * tapped parry if not, timed from the press. The input buffer ran out a frame early here, and a tap released before
+ * the recovery ended was dropped, so the next parry of a chain could vanish.
+ */
+function guardAfterDrop(s: GameState, p: Player) {
+  if (!p.grounded || p.guardBroken > 0 || p.shieldPressFrame <= p.guardDropAt) return false;
+  if (p.buffer & (B.LIGHT | B.HEAVY | B.SPECIAL | B.DASH)) return false; // an attack or dash pressed too goes first, as ever
+  if (s.frame - p.guardDropAt > GUARD_DROP || s.frame - p.shieldPressFrame > parryWindow(p)) return false;
+  consume(p, B.SHIELD);
+  p.guardDropAt = -9999;
+  setMode(p, held(p, B.SHIELD) ? 'shield' : 'parry', 0);
+  p.blockRev = 0;
+  p.move = null;
+  return true;
 }
 
 function setMode(p: Player, mode: Mode, timer: number) {
@@ -802,15 +805,16 @@ function tryAttack(s: GameState, p: Player, aerial: boolean, fromCancel = false)
   if (tier === 3 && d !== 0) p.facing = d as 1 | -1;
   // No direction held (or one toward them): a grounded light or heavy turns to your focus.
   if (tier !== 3 && !aerial && p.grounded) aimAtFocus(s, p, d);
-  // Lights chained on hit count up; the Duelist's third grounded light is its finisher slot.
+  // Lights chained on hit count up; with a finisher in the kit, the light after finisherChain of them is that slot.
   const prevTier = fromCancel && p.move ? moveByName(p.move).tier : 0;
   const chain = tier === 1 && prevTier === 1 ? p.chain + 1 : 0;
+  const kit = kitOf(p);
   let mv = pickMove(tier, dir, aerial);
-  if (p.arch === 'duelist' && !aerial && tier === 1 && (dir === 'neutral' || dir === 'side')) {
-    // Combo tree: J always opens with l1; the rest of the string comes from routes (updateAttack).
-    mv = slotMove(p, 'jab');
+  if (kit.lightOpener && !aerial && tier === 1 && (dir === 'neutral' || dir === 'side')) {
+    // Combo tree: J always opens the light strings; the rest of the string comes from routes (updateAttack).
+    mv = slotMove(p, kit.lightOpener);
     p.chain = 0;
-  } else if (p.arch === 'duelist' && tier === 1 && !aerial && chain >= DUELIST_FINISHER_CHAIN) {
+  } else if (kit.finisherChain !== undefined && tier === 1 && !aerial && chain >= kit.finisherChain) {
     mv = finisherSlot(p);
     p.chain = -1; // the light after a finisher starts a fresh chain
   } else {
@@ -836,8 +840,8 @@ function startMove(s: GameState, p: Player, mv: Move) {
   let startup = mv.startup;
   let active = mv.active;
   let recovery = mv.recovery;
-  // Duelist: frame data from the combo tree, matching the rig (a route trims the windup a little).
-  const node = p.arch === 'duelist' ? duelistNode(mv.name) : undefined;
+  // A combo-tree fighter: frame data from the tree, matching the rig (a route trims the windup a little).
+  const node = kitNode(p, mv.name);
   if (node) {
     [startup, active, recovery] = node.f;
     if (p.mode === 'attack') startup = Math.max(1, startup - node.link);
@@ -845,14 +849,14 @@ function startMove(s: GameState, p: Player, mv: Move) {
   if (mv.name === 'riposte') startup = chainedRiposteStartup(p, startup);
   p.route = '';
   p.riposte = 0; // any attack spends the riposte window
-  // Duelist grounded swings (not dash attacks). Facing was set from the held direction on the press
+  // Grounded swings with momentum (the Duelist; not dash attacks). Facing was set from the held direction on the press
   // and stays locked until the attack ends (or a parry-cancel); a light route can turn it (updateAttack).
   // Lights keep up to 70% of run speed in either direction and steer through the swing.
   // Heavies keep at most 40%, only along the swing, and turn it into a lunge at the strike.
   const base = mv.name;
   p.lunge = 0;
-  if (p.arch === 'duelist' && p.grounded && !mv.aerial && base !== 'dashThrust' && base !== 'ghostStep') {
-    if (isDuelistLight(mv.name)) {
+  if (kitOf(p).attackMomentum && p.grounded && !mv.aerial && base !== 'dashThrust' && base !== 'ghostStep') {
+    if (isKitLight(p, mv.name)) {
       const cap = LIGHT_MOVE * RUN_SPEED;
       p.vx = Math.max(-cap, Math.min(cap, p.vx)) || 0;
     } else {
@@ -921,16 +925,10 @@ function ledgeRoom(s: GameState, p: Player, dx: number) {
   return Math.max(pl.x1 - p.x, Math.min(pl.x2 - p.x, dx));
 }
 
-/** Duelist light-input moves (rig clips l1, l2, l3, hl, lhl, hll, hhl): these move with you. */
-const DUELIST_LIGHT_CLIPS = new Set(['l1', 'l2', 'l3', 'hl', 'lhl', 'hll', 'hhl']);
-function isDuelistLight(moveName: string) {
-  const n = duelistNode(moveName);
-  return !!n && DUELIST_LIGHT_CLIPS.has(n.clip);
-}
-
 function moveArmor(p: Player, mv: Move): number {
-  if (p.arch !== 'brawler' || mv.tier !== 2) return Math.max(mv.armor ?? 0, mv.tier === 2 ? modsOf(p).heavyArmor : 0);
-  return BRAWLER_ARMOR; // Brawler base trait: super armour on heavy attacks
+  const trait = kitOf(p).heavyArmor; // a fighter's own heavy armour replaces the move's and the perk's
+  if (trait === undefined || mv.tier !== 2) return Math.max(mv.armor ?? 0, mv.tier === 2 ? modsOf(p).heavyArmor : 0);
+  return trait;
 }
 
 function moveShieldDmg(p: Player, mv: Move): number {
@@ -949,13 +947,14 @@ function updateAttack(s: GameState, p: Player) {
 
   if (f === p.mvStartup) emitAct(s, p, mv.tier >= 2 ? 'heavySwing' : 'swing');
 
-  // Duelist combo tree: J/K inside the window queues the next move; it comes out at the cancel frame, hit or whiff.
-  const node = p.arch === 'duelist' && p.grounded ? duelistNode(mv.name) : undefined;
+  // Combo tree: J/K inside the window queues the next move; it comes out at the cancel frame, hit or whiff.
+  const node = p.grounded ? kitNode(p, mv.name) : undefined;
+  const kit = kitOf(p);
 
-  // Duelist parry-cancel: L during your own grounded attack turns it into a parry, either as a feint
+  // Parry-cancel: L during your own grounded attack turns it into a parry, either as a feint
   // before the hitbox comes out, or in recovery from the cancel frame (string enders: 4 frames after
   // the hitbox ends). Active frames always commit, and the parry beats a queued route.
-  if (p.arch === 'duelist' && p.grounded && p.buffer & B.SHIELD && held(p, B.SHIELD)) {
+  if (kit.parryCancel && p.grounded && p.buffer & B.SHIELD && held(p, B.SHIELD)) {
     const from = node?.win ? node.win[1] + (p.mvStartup - node.f[0]) : p.mvStartup + p.mvActive + 4;
     if (f <= p.mvStartup || f >= from + p.blockLag) {
       consume(p, B.SHIELD);
@@ -967,7 +966,7 @@ function updateAttack(s: GameState, p: Player) {
   }
   // Feint (mastery sidegrade, feint.ts): a fresh I press in a heavy's windup cancels it into a fake glint and a short
   // recovery. A fresh press only, so an I buffered before the swing never feints it. The parry-cancel above wins.
-  const heavyInput = mv.tier === 2 && !mv.aerial && !isDuelistLight(mv.name);
+  const heavyInput = mv.tier === 2 && !mv.aerial && !isKitLight(p, mv.name);
   if ((p.btn & ~p.prev & B.SPECIAL) !== 0 && canFeint(p, f, heavyInput, mv.name === 'dashThrust' || mv.name === 'ghostStep')) {
     consume(p, B.SPECIAL);
     p.feints--;
@@ -991,7 +990,7 @@ function updateAttack(s: GameState, p: Player) {
       // Links keep the current facing, except a light link with a direction held: it turns that
       // way, so a string can switch targets in a crowd.
       const d = dirX(p);
-      if (d !== 0 && isDuelistLight(next.name)) p.facing = d as 1 | -1;
+      if (d !== 0 && isKitLight(p, next.name)) p.facing = d as 1 | -1;
       else aimAtFocus(s, p, d); // a link turns to your focus if they ended up behind you
       startMove(s, p, next);
       updateAttack(s, p);
@@ -1000,19 +999,19 @@ function updateAttack(s: GameState, p: Player) {
   }
 
   // Cancels: on hit, a higher-tier attack can interrupt the rest of this move.
-  // Duelist combo-tree moves only cancel into specials this way; their strings use the routes above.
-  // In the air, a Duelist air attack has no same-tier cancel: every direction's air heavy is the Leaping slash (and
+  // Combo-tree string moves only cancel into specials this way; their strings use the routes above.
+  // In the air, an air attack has no same-tier cancel (the Duelist's): every direction's air heavy is the Leaping slash (and
   // every air light the Air slash), so a re-press on hit restarted the same swing, re-armed the leap's arc beside the
   // target and looped. Touched down early, the ground cancel still applies.
-  const window = (p.arch === 'duelist' ? DUELIST_CANCEL_WINDOW : CANCEL_WINDOW) + modsOf(p).cancelWindowAdd;
+  const window = kit.cancelWindow + modsOf(p).cancelWindowAdd;
   const cancelFrom = p.blockLag ? blockedActionFrame(p) : p.mvStartup; // on block, not before the blocker's edge
   if (p.moveHit && f > cancelFrom && f <= (p.blockLag ? cancelFrom : p.mvStartup + p.mvActive) + window) {
     const next: Tier | 0 = p.buffer & B.SPECIAL ? 3 : p.buffer & B.HEAVY ? 2 : p.buffer & B.LIGHT ? 1 : 0;
     const inString = !!node && (!!node.routes || !!node.ends);
-    // Duelist down/up + J (hits on f12) don't cancel into another light: they cancelled into J and skipped the 14f
+    // Quick lights (the Duelist's down/up + J, hit on f12) don't cancel into another light: they skipped the 14f
     // string opener (PR 39), a faster way into the light strings than pressing J.
-    const quickLight = p.arch === 'duelist' && (mv.name === 'downLight' || mv.name === 'upLight') && next === 1;
-    const allowed = inString ? next === 3 : next > mv.tier || (p.arch === 'duelist' && next === mv.tier && next < 3 && !quickLight && !(mv.aerial && !p.grounded));
+    const quickLight = !!kit.noLightCancel?.has(mv.name) && next === 1;
+    const allowed = inString ? next === 3 : next > mv.tier || (kit.sameTierCancel && next === mv.tier && next < 3 && !quickLight && !(mv.aerial && !p.grounded));
     if (next && allowed && tryAttack(s, p, !p.grounded, true)) {
       updateAttack(s, p);
       return;
@@ -1032,14 +1031,15 @@ function updateAttack(s: GameState, p: Player) {
   if (base === 'riposte' && f === 5) p.vx = p.facing * 8; // the lunge in (rig root motion f5-f11)
   const ghostLive = base === 'ghostStep' && f > p.mvStartup && f <= p.mvStartup + p.mvActive;
   if (ghostLive) p.vx = p.facing * 13; // passes through them
-  // Duelist string moves that travel: Passing moon-cut slides through, Sky-piercer and Rending leap hop.
-  if (p.arch === 'duelist' && p.grounded) {
-    if (base === 'hlh' && f === p.mvStartup) p.vx = p.facing * 11;
-    if ((base === 'lhl' && f === p.mvStartup - 2) || (base === 'hhh' && f === p.mvStartup - 8)) {
-      p.vy = base === 'lhl' ? -8 : -7;
-      p.vx = p.facing * 3;
+  // String moves that travel (tree root motion): the Duelist's Passing moon-cut slides through, Sky-piercer and
+  // Rending leap hop.
+  const travel = p.grounded ? kitNode(p, base)?.travel : undefined;
+  if (travel && f === p.mvStartup + travel.at) {
+    if (travel.vy !== undefined) {
+      p.vy = travel.vy;
       p.grounded = false;
     }
+    p.vx = p.facing * travel.vx;
   }
   if (base === 'sideSpecial' && f === p.mvStartup) {
     p.vx = p.facing * 13;
@@ -1052,7 +1052,7 @@ function updateAttack(s: GameState, p: Player) {
     if (d) p.vx = Math.max(-air, Math.min(air, p.vx + d * AIR_ACCEL * 0.6));
   } else if (p.grounded && base !== 'sideSpecial' && !ghostLive) {
     const d = dirX(p);
-    if (p.arch === 'duelist' && isDuelistLight(mv.name) && !mv.aerial) {
+    if (kit.attackMomentum && isKitLight(p, mv.name) && !mv.aerial) {
       // light on the move: A/D drives the body up to 70% of run speed, no plant
       if (d) p.vx += (d * LIGHT_MOVE * RUN_SPEED - p.vx) * RUN_ACCEL;
       else p.vx *= RUN_STOP;
@@ -1085,7 +1085,7 @@ function updateAttack(s: GameState, p: Player) {
     if (step > 0) p.x += ledgeRoom(s, p, p.facing * step);
   }
 
-  const duelAir = p.arch === 'duelist' && mv.aerial;
+  const duelAir = kit.airOverheads && mv.aerial;
   const wasGrounded = p.grounded;
   if (p.leapG > 0) integrate(s, p, true, LEAP_MAX_FALL, p.leapG / GRAVITY);
   else integrate(s, p, true, MAX_FALL, base === 'upSpecial' && f < mv.startup + mv.active ? 0.5 : 1);
@@ -1093,7 +1093,7 @@ function updateAttack(s: GameState, p: Player) {
     landFromAttack(p, mv);
     return;
   }
-  // Duelist air swing that touched down early: it finishes its live frames on the floor, then lands
+  // Overhead air swing that touched down early: it finishes its live frames on the floor, then lands
   if (duelAir && p.grounded && f >= p.mvStartup + p.mvActive) {
     landFromAttack(p, mv);
     return;
@@ -1108,7 +1108,7 @@ function landFromAttack(p: Player, mv: Move) {
   p.airWhiff = false;
 }
 
-/** Landing lag (frames) for an air attack that touches down mid-move: the Duelist's air swings land heavier on a whiff. */
+/** Landing lag (frames) for an air attack that touches down mid-move: overhead air swings land heavier on a whiff. */
 function airLandLag(p: Player, mv: Move): number {
   if (isLeap(p, mv)) return p.moveHit ? LEAP_HIT_LAND : LEAP_WHIFF_LAND;
   if (isAirSlash(p, mv) && p.airWhiff) return AIR_WHIFF_LAND;
@@ -1180,7 +1180,7 @@ function land(s: GameState, p: Player, pl: Platform, wasGrounded: boolean) {
   p.grounded = true;
   p.fastFall = false;
   p.jumps = 1;
-  p.airDashes = airDashesFor(p.arch);
+  p.airDashes = kitOf(p).airDashes;
   p.usedUpSpecial = false;
   p.usedSideSpecial = false;
   p.pendingAirJump = 0;
@@ -1199,9 +1199,9 @@ function hurtbox(p: Player): Rect {
   return { x1: p.x - PLAYER_HW, y1: p.y - PLAYER_H, x2: p.x + PLAYER_HW, y2: p.y };
 }
 
-/** A move's hitbox for this player: the Duelist's tree can override it to match the clip's blade path. */
+/** A move's hitbox for this player: a combo tree can override it to match the clip's blade path. */
 function moveBox(p: Player, mv: Move): { x: number; y: number; w: number; h: number; centred: boolean } {
-  const o = p.arch === 'duelist' ? duelistNode(mv.name)?.hb : undefined;
+  const o = kitNode(p, mv.name)?.hb;
   return o ? { ...o, centred: !!o.centred } : { ...mv.hb, centred: !!mv.centred };
 }
 
@@ -1280,6 +1280,24 @@ function resolveHits(s: GameState) {
     h.att.hitIds.push(h.vic.id);
     if (applyHit(s, h.att, h.vic, h.mv, h.dir, h.att.id) !== 'miss') h.att.airWhiff = false; // any contact clears a whiffed air slash
   }
+  holdForEnderFreeze(s, pending);
+}
+
+/**
+ * A landed ender's confirm freeze (enders.ts) holds everyone its swing touched this frame, not only its foe: a crowd
+ * clear's second foe, or someone who blocked it, would otherwise spend the attacker's freeze as free frames.
+ */
+function holdForEnderFreeze(s: GameState, pending: PendingHit[]) {
+  for (const e of s.events) {
+    if (e.k !== 'hit' || !e.ender) continue;
+    for (const h of pending) {
+      if (h.att.id !== e.a || (h.vic.mode !== 'hitstun' && h.vic.mode !== 'shieldstun')) continue;
+      const add = h.att.hitstop - h.vic.hitstop;
+      if (add <= 0) continue;
+      h.vic.hitstop += add;
+      if (h.vic.mode === 'hitstun') h.vic.stunRun -= add; // not hit-stun the cap should count
+    }
+  }
 }
 
 const focusDist = (a: Player, b: Player) => Math.abs(b.x - a.x) + Math.abs(b.y - a.y) * 0.5;
@@ -1351,7 +1369,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
         const hb = hitboxRect(att, mv);
         py = Math.min(vic.y, Math.max(vic.y - PLAYER_H, (hb.y1 + hb.y2) / 2));
       }
-      parry(s, vic, att, cx, py, s.frame - vic.shieldPressFrame <= PERFECT_PARRY);
+      parry(s, vic, att, cx, py, s.frame - vic.shieldPressFrame <= perfectWindow(vic));
       return 'parry';
     }
     if (att && isLeap(att, mv)) {
@@ -1374,7 +1392,7 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     vic.shieldHp -= att ? moveShieldDmg(att, mv) : mv.dmg * 1.4;
     if (att) {
       att.hitstop = 3;
-      if (att.arch === 'duelist') att.moveHit = true; // Duelist can cancel on block
+      if (kitOf(att).cancelOnBlock) att.moveHit = true;
     }
     vic.hitstop = 3;
     if (att) {
@@ -1387,11 +1405,12 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
       vic.vx = dir * BLOCK_PUSH;
     }
     vic.stats.blocks++;
-    s.events.push({ k: 'block', a: att ? att.id : creditId, v: vic.id, x: cx, y: cy });
     // blocking fills your own guard meter; if that breaks it, you're knocked out of guard into a stagger
     const by = att ?? s.players.find((q) => q.id === creditId);
-    const crush = att?.arch === 'duelist' && duelistEnder(mv.name)?.kind === 'guardCrush' ? GUARD_CRUSH_PIPS : 0;
-    if (vic.mode !== 'shieldbreak' && by && addGuardPip(s, vic, by, blockPips(vic, att, mv, fromX) + crush)) {
+    const crush = att && kitEnder(att, mv.name)?.kind === 'guardCrush' ? GUARD_CRUSH_PIPS : 0;
+    const pips = vic.mode !== 'shieldbreak' && !!by;
+    s.events.push({ k: 'block', a: att ? att.id : creditId, v: vic.id, x: cx, y: cy, crush: (pips && crush > 0) || undefined });
+    if (pips && by && addGuardPip(s, vic, by, blockPips(vic, att, mv, fromX) + crush)) {
       setMode(vic, 'shieldbreak', OVERHEAD_BREAK_STUN);
     }
     if (att && att.mode === 'attack' && vic.mode === 'shieldstun') blockEdge(s, att, vic, dir);
@@ -1409,8 +1428,10 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   }
 
   const src = att ?? s.players.find((q) => q.id === creditId) ?? null;
-  // a Duelist string hit on a foe this attacker already holds in hit-stun (not a fresh hit after a whiffed link)
-  const inCombo = att?.arch === 'duelist' && vic.mode === 'hitstun' && vic.lastHitBy === creditId;
+  // a string hit (combo-tree fighter) on a foe this attacker already holds in hit-stun (not a fresh hit after a
+  // whiffed link)
+  const kit = att ? kitOf(att) : undefined;
+  const inCombo = !!kit?.tree && vic.mode === 'hitstun' && vic.lastHitBy === creditId;
   const dmg = perkDamage(src, vic, mv);
   const prevDamage = vic.damage;
   vic.damage = Math.min(999, vic.damage + dmg);
@@ -1428,26 +1449,14 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     }
   }
 
-  const fixedLaunch = inCombo && FIXED_LAUNCH_LINKS.has(mv.name);
+  const fixedLaunch = inCombo && !!kit?.fixedLaunchLinks?.has(mv.name);
   const kb = (mv.base + (fixedLaunch ? 0 : vic.damage * mv.growth)) * modsOf(vic).kbTakenMul * (src ? (vic.id === s.leader ? modsOf(src).leaderKbMul : modsOf(src).otherKbMul) : 1);
   const rad = (mv.angle * Math.PI) / 180;
-  let lx = Math.cos(rad) * dir;
-  let ly = Math.sin(rad); // y-up
-  // Directional influence: holding a direction bends the launch angle a little.
-  const hx = dirX(vic);
-  const hy = (held(vic, B.UP) ? 1 : 0) - (held(vic, B.DOWN) ? 1 : 0);
-  if (hx || hy) {
-    const hl = Math.hypot(hx, hy);
-    const cross = (lx * hy - ly * hx) / hl;
-    const rot = (DI_DEGREES * Math.PI / 180) * cross;
-    const nx = lx * Math.cos(rot) - ly * Math.sin(rot);
-    const ny = lx * Math.sin(rot) + ly * Math.cos(rot);
-    lx = nx;
-    ly = ny;
-  }
+  const [lx, ly] = influence(vic, Math.cos(rad) * dir, Math.sin(rad)); // y-up
   // Combo links push only a little and keep a grounded target on the ground; the attacker slides after them.
-  const heavyLink = att?.arch === 'duelist' && DUELIST_STICKY_HEAVIES.has(mv.name) && (prevDamage < HEAVY_LINK_MAX_DAMAGE || (inCombo && HELD_AT_ANY_DAMAGE.has(mv.name)));
-  const link = STICKY_MOVES.has(mv.name) || heavyLink;
+  const hl = kit?.heavyLinks;
+  const heavyLink = !!hl && hl.moves.has(mv.name) && (prevDamage < hl.maxDamage || (inCombo && hl.heldAtAnyDamage.has(mv.name)));
+  const link = !!kit?.stickyLinks.has(mv.name) || heavyLink;
   const sticky = !!att && att.grounded && vic.grounded && link;
   if (sticky) {
     // a heavy link pushes as if at 0% (perks still scale it), so the string still reaches at any damage
@@ -1467,10 +1476,11 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     vic.vy = -ly * kb;
   }
   if (att) setFocus(att, vic);
+  noteRunHit(vic, creditId);
   const ender = inCombo && att ? enderEffect(s, att, vic, mv, dir, kb) : undefined;
   if (vic.grounded && vic.vy < 0) vic.grounded = false;
-  // Duelist string moves hold the target for at least the rig's stun, so strings combo at low damage.
-  const minStun = att && att.arch === 'duelist' ? duelistNode(mv.name)?.stun ?? 0 : 0;
+  // Combo-tree moves hold the target for at least the rig's stun, so strings combo at low damage.
+  const minStun = att ? kitNode(att, mv.name)?.stun ?? 0 : 0;
   // A held heavy link stuns for exactly its string stun: enough for the follow-up, no free combo near the 80% cutoff.
   const stun = ender?.stun ?? (sticky && heavyLink ? minStun : Math.max(minStun, Math.floor(kb * 1.6) + 4));
   setMode(vic, 'hitstun', Math.min(HITSTUN_MAX, stun));
@@ -1489,10 +1499,15 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
     vic.comboBy = src.id;
     src.stats.bestCombo = Math.max(src.stats.bestCombo, vic.comboHits);
   }
-  const stop = Math.min(12, 3 + Math.floor(mv.dmg / 3));
-  vic.hitstop = stop;
+  // an ender whose job landed adds its confirm freeze to both sides (enderStunRun keeps it off the cap's count)
+  const freeze = ender?.kind ? ENDER_FREEZE[ender.kind] : 0;
+  const stop = Math.min(12, 3 + Math.floor(mv.dmg / 3)) + freeze;
+  vic.hitstop = Math.max(vic.hitstop, stop); // max: a plain hit landing on the same frame mustn't cut the freeze short
+  if (ender) enderStunRun(vic, creditId, !!ender.followUp, vic.timer + vic.hitstop);
   if (att) {
-    att.hitstop = stop;
+    // max: a crowd clear can land its ender and a plain hit on the same frame, and the attacker must stay frozen as
+    // long as the ender's foe (or the confirm freeze would hand the attacker free frames)
+    att.hitstop = Math.max(att.hitstop, stop);
     att.moveHit = true;
     att.combo++;
     att.comboTimer = COMBO_RESET;
@@ -1503,41 +1518,52 @@ function applyHit(s: GameState, att: Player | null, vic: Player, mv: Move, dir: 
   return 'hit';
 }
 
+/** Directional influence: holding a direction bends a launch (lx, ly: unit vector, y-up) a little. */
+function influence(vic: Player, lx: number, ly: number): [number, number] {
+  const hx = dirX(vic);
+  const hy = (held(vic, B.UP) ? 1 : 0) - (held(vic, B.DOWN) ? 1 : 0);
+  if (!hx && !hy) return [lx, ly];
+  const hl = Math.hypot(hx, hy);
+  const rot = (DI_DEGREES * Math.PI / 180) * ((lx * hy - ly * hx) / hl);
+  return [lx * Math.cos(rot) - ly * Math.sin(rot), lx * Math.sin(rot) + ly * Math.cos(rot)];
+}
+
 /**
- * A Duelist string ender landing as a combo hit (enders.ts): sets the foe's launch for the ender's job. Returns its
- * kind, and the hit-stun to use when the ender sets one. Follow-up enders (Launcher, Floor splat) start the foe's
- * hit-stun cap over and lock out the next follow-up for ENDER_LOCK frames; inside the lock they knock back as usual.
+ * A string ender landing as a combo hit (enders.ts): sets the foe's launch for the ender's job. Returns its
+ * kind, the hit-stun to use, and whether it set up a follow-up (the caller fixes the stun cap: enderStunRun). Follow-up
+ * enders (Launcher, Floor splat) lock out the next follow-up for ENDER_LOCK frames; inside the lock they knock back as
+ * usual and return no kind (the job didn't happen, so the hit isn't tagged and gets no confirm).
  */
-function enderEffect(s: GameState, att: Player, vic: Player, mv: Move, dir: number, kb: number): { kind: EnderKind; stun?: number } | undefined {
-  const info = duelistEnder(mv.name);
+function enderEffect(s: GameState, att: Player, vic: Player, mv: Move, dir: number, kb: number): { kind?: EnderKind; stun?: number; followUp?: boolean } | undefined {
+  const info = kitEnder(att, mv.name);
   if (!info) return undefined;
   // never minus on hit: the foe stays in hit-stun at least until the attacker can act (Rending leap was -12)
-  const safe = Math.max(duelistNode(mv.name)?.stun ?? 0, Math.floor(kb * 1.6) + 4, att.mvTotal - att.moveFrame + ENDER_SAFE_PLUS);
-  // the ender ends the combo, so the hit-stun cap starts over: K,K,K runs past the 1.5 s cap, and the burst used to
-  // cancel its launch mid-flight (the foe hung in the air, and the attacker was left -12)
-  vic.stunRun = vic.stunFree = 0;
+  const safe = Math.max(kitNode(att, mv.name)?.stun ?? 0, Math.floor(kb * 1.6) + 4, att.mvTotal - att.moveFrame + ENDER_SAFE_PLUS);
   const followUp = info.kind === 'launcher' || info.kind === 'splat';
-  if (followUp && vic.enderLock > 0) return { kind: info.kind, stun: safe };
+  if (followUp && vic.enderLock > 0) return { stun: safe };
   if (info.kind === 'switch') {
+    // thrown behind you on SWITCH_ANGLE; the foe's DI still bends it like any other launch
     const rad = (SWITCH_ANGLE * Math.PI) / 180;
-    vic.vx = Math.cos(rad) * dir * kb;
-    vic.vy = -Math.sin(rad) * kb;
+    const [sx, sy] = influence(vic, Math.cos(rad) * dir, Math.sin(rad));
+    vic.vx = sx * kb;
+    vic.vy = -sy * kb;
   }
   if (!followUp) return { kind: info.kind, stun: safe };
   vic.enderLock = ENDER_LOCK;
   const stun = info.kind === 'launcher' ? LAUNCH_STUN : SPLAT_STUN;
-  // the follow-up's own window doesn't count towards the cap: the new chain gets the full 1.5 s from its first hit
-  // (else a K string after the splat burst out on its second hit, while a J string fit)
-  vic.stunRun = -stun;
   if (info.kind === 'launcher') {
     vic.vx = dir * LAUNCH_VX;
     vic.vy = -LAUNCH_VY;
-  } else {
+  } else if (vic.grounded) {
     vic.vx = dir * SPLAT_VX;
     vic.vy = -SPLAT_BOUNCE_VY;
     emitAct(s, vic, 'bodyFloor');
+  } else {
+    // caught in the air: slammed down, and the floor bounces them up into the follow-up (land() in this file)
+    vic.vx = dir * SPLAT_VX;
+    vic.vy = SPLAT_SLAM_VY;
   }
-  return { kind: info.kind, stun };
+  return { kind: info.kind, stun, followUp: true };
 }
 
 /** Damage after loadout perks: flat changes first, then the attacker's and victim's multipliers. */
@@ -1610,7 +1636,7 @@ function blockPips(vic: Player, att: Player | null, mv: Move, fromX: number) {
 /** True for a hit that costs the heavy block rate. */
 function blockedHeavy(att: Player | null, mv: Move) {
   if (!att) return false;
-  return att.arch === 'duelist' && !mv.aerial ? !isDuelistLight(mv.name) : mv.tier >= 2;
+  return kitOf(att).tree && !mv.aerial ? !isKitLight(att, mv.name) : mv.tier >= 2;
 }
 
 /**
@@ -1704,12 +1730,13 @@ function respawn(s: GameState, p: Player) {
   p.damage = 0;
   p.grounded = true;
   p.jumps = 1;
-  p.airDashes = airDashesFor(p.arch);
+  p.airDashes = kitOf(p).airDashes;
   p.usedUpSpecial = p.usedSideSpecial = p.airWhiff = false;
   p.shieldHp = shieldMax(p);
   p.guardPips = p.guardPipTimer = p.guardBroken = 0;
   p.stunRun = p.stunFree = 0;
   p.enderLock = 0;
+  p.runBy = -1;
   p.feints = FEINTS_PER_LIFE;
   p.feintTimer = 0;
   p.invuln = s.config.respawnInvulnFrames;

@@ -7,7 +7,7 @@ import type { Arch, GameEvent, GameState } from '../shared/sim';
 import type { Profile } from '../shared/progression';
 import { claimReward, clearedCount, markCleared, rewardClaimed, rewardNames, rewardOptions, trainingComplete, TRAINING_IDS } from '../shared/trainingReward';
 import { PLAYER_H } from '../shared/stage';
-import { PERFECT_PARRY } from '../shared/sim';
+import { perfectWindow, stacksIn } from '../shared/parryChain';
 import { ADVANCED, CORE_DRILLS, DRILLS, TrainingRun, GATES, LOW_PLATFORMS, ME } from '../shared/training';
 import { TRIMS, TRIM_CSS } from './render';
 import type { Keyboard } from './keys';
@@ -318,7 +318,7 @@ export class Training {
       // training wheels: a ring closes on the attacker's swing and turns white when it's time to tap L
       for (const { p, left } of run.incoming()) {
         if (left > 26) continue;
-        const now = left <= PERFECT_PARRY; // white exactly while a tap would land a perfect parry
+        const now = left <= perfectWindow(run.me, stacksIn(run.state, run.me, left)); // white exactly while a tap would land a perfect parry
         const x = p.x + p.facing * 30, y = p.y - PLAYER_H * 0.65;
         const trim = TRIMS[p.trim % TRIMS.length];
         g.lineStyle(now ? 5 : 3, now ? WHITE : trim, now ? 1 : 0.85).strokeCircle(x, y, 16 + left * 4);

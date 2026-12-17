@@ -4,7 +4,9 @@
 import assert from 'node:assert/strict';
 import { createMatch, step, GameState, Player, GUARD_PIPS } from '../src/shared/sim';
 import { DUELIST_TREE } from '../src/shared/duelistTree';
-import { DUELIST_ENDERS } from '../src/shared/enders';
+import { DUELIST_ENDERS, ENDER_FREEZE, enderStunRun } from '../src/shared/enders';
+import { noteRunHit, RUN_MIXED, STUN_CAP } from '../src/shared/burst';
+import type { EnderKind } from '../src/shared/enders';
 import { B } from '../src/shared/input';
 
 let passed = 0;
@@ -35,7 +37,7 @@ function duel(damage = 0, gap = 45) {
 
 interface Result {
   /** Hits that landed on B, with the ender kind the sim tagged on each. */
-  hits: { ender?: string; stunned: boolean }[];
+  hits: { ender?: EnderKind; stunned: boolean; stopA: number; stopB: number }[];
   /** B's hit-stun frames left minus A's frames to act, when A could first act after the last string hit. */
   adv: number;
   a: Player;
@@ -84,7 +86,7 @@ function play(strings: string[], o: { damage?: number; follow?: string; bGuard?:
     if (a.mode === 'attack') facing = a.facing;
     const stunned = b.mode === 'hitstun';
     step(s, { 1: mask, 2: o.bGuard ? B.SHIELD : 0 });
-    for (const e of s.events) if (e.k === 'hit' && e.v === 2) hits.push({ ender: e.ender, stunned });
+    for (const e of s.events) if (e.k === 'hit' && e.v === 2) hits.push({ ender: e.ender, stunned, stopA: a.hitstop, stopB: b.hitstop });
     maxGuard = Math.max(maxGuard, b.guardBroken > 0 ? GUARD_PIPS : b.guardPips);
   }
   return { hits, adv, a, b, behind, maxGuard };
@@ -152,6 +154,169 @@ for (const keys of ['LLL', 'LLH', 'HLL', 'HLH', 'HHL', 'HHH']) {
     }
   });
 }
+
+test('a landed ender adds its confirm freeze to both fighters alike', () => {
+  for (const keys of ALL) {
+    const r = play([keys]);
+    const h = r.hits[2];
+    const kind = DUELIST_ENDERS[ENDER_OF[keys]].kind;
+    assert.equal(h.stopA, h.stopB, `${keys}: attacker and foe frozen alike`);
+    assert.ok(h.stopB >= 3 + ENDER_FREEZE[kind], `${keys}: freeze ${h.stopB}f includes the confirm`);
+  }
+});
+
+test('a crowd clear holds its second foe for the whole confirm freeze too', () => {
+  const s: GameState = createMatch([{ id: 1, name: 'A', arch: 'duelist' }, { id: 2, name: 'B', arch: 'duelist' }, { id: 3, name: 'C', arch: 'duelist' }]);
+  for (let i = 0; i < 5; i++) step(s, {});
+  const [a, b, c] = s.players;
+  b.x = a.x + 45;
+  c.x = a.x - 40;
+  a.facing = c.facing = 1;
+  b.facing = -1;
+  let next = 0, pressedFor = '', checked = false;
+  for (let f = 0; f < 200 && !checked; f++) {
+    const n = a.move ? DUELIST_TREE[a.move] : undefined;
+    const k = 'HHL'[next];
+    const go = !!k && (next === 0 ? f === 0 : a.mode === 'attack' && pressedFor !== a.move && !!n?.win && a.moveFrame >= n.win[0] + (a.mvStartup - n.f[0]));
+    if (go) { pressedFor = a.move ?? ''; next++; }
+    c.x = Math.min(c.x, a.x - 40); // C stays close behind A
+    step(s, { 1: go ? (k === 'L' ? B.LIGHT : B.HEAVY) : 0 });
+    const ender = s.events.find((e) => e.k === 'hit' && e.ender === 'crowd');
+    const onC = s.events.some((e) => e.k === 'hit' && e.v === 3 && e.a === 1);
+    if (ender && onC) {
+      assert.equal(c.hitstop, a.hitstop, 'C frozen as long as A');
+      assert.equal(b.hitstop, a.hitstop, 'B frozen as long as A');
+      checked = true;
+    }
+  }
+  assert.ok(checked, 'the turning cut hit both B (ender) and C on the same frame');
+});
+
+test('a follow-up ender inside the lock is not tagged and gets no confirm freeze', () => {
+  const r = play(['LHH', 'LHH']);
+  assert.equal(r.hits[2].ender, 'splat', 'the first splat landed');
+  assert.ok(r.hits.length >= 6, 'both strings landed');
+  assert.equal(r.hits[5].ender, undefined, 'the locked splat was tagged');
+  assert.ok(r.hits[5].stopB < r.hits[2].stopB, `locked splat froze ${r.hits[5].stopB}f, first ${r.hits[2].stopB}f`);
+});
+
+test('a blocked Iron ram (K,J,J) is flagged as a guard crush; other blocks are not', () => {
+  for (const [keys, want] of [['HLL', true], ['HLH', false]] as const) {
+    const { s, a } = duel(0);
+    let crush = false;
+    let next = 0, pressedFor = '';
+    for (let f = 0; f < 160; f++) {
+      const n = a.move ? DUELIST_TREE[a.move] : undefined;
+      const k = keys[next];
+      const go = !!k && (next === 0 ? f === 0 : a.mode === 'attack' && pressedFor !== a.move && !!n?.win && a.moveFrame >= n.win[0] + (a.mvStartup - n.f[0]));
+      if (go) { pressedFor = a.move ?? ''; next++; }
+      step(s, { 1: go ? (k === 'L' ? B.LIGHT : B.HEAVY) : 0, 2: B.SHIELD });
+      for (const e of s.events) if (e.k === 'block' && e.crush) crush = true;
+    }
+    assert.equal(crush, want, `${keys} crush flag`);
+  }
+});
+
+test('Iron ram (K,J,J) shoves them back rather than popping them up', () => {
+  for (const damage of [0, 60]) {
+    const { s, a, b } = duel(damage);
+    let next = 0, pressedFor = '', launch: [number, number] | null = null;
+    for (let f = 0; f < 160 && !launch; f++) {
+      const n = a.move ? DUELIST_TREE[a.move] : undefined;
+      const k = 'HLL'[next];
+      const go = !!k && (next === 0 ? f === 0 : a.mode === 'attack' && pressedFor !== a.move && !!n?.win && a.moveFrame >= n.win[0] + (a.mvStartup - n.f[0]));
+      if (go) { pressedFor = a.move ?? ''; next++; }
+      step(s, { 1: go ? (k === 'L' ? B.LIGHT : B.HEAVY) : 0, 2: 0 });
+      if (s.events.some((e) => e.k === 'hit' && e.ender === 'guardCrush')) launch = [b.vx, b.vy];
+    }
+    assert.ok(launch, `ram landed at ${damage}%`);
+    assert.ok(launch![0] > -launch![1], `back ${launch![0].toFixed(1)} vs up ${(-launch![1]).toFixed(1)} at ${damage}%`);
+  }
+});
+
+/** A plays one string on B from 0%; `each(f)` runs before every step and returns B's input mask. */
+function drive(keys: string, each: (a: Player, b: Player) => number, frames = 200) {
+  const { s, a, b } = duel(0);
+  let next = 0, pressedFor = '';
+  const events: { f: number; vx: number; vy: number; ender?: EnderKind; stunned: boolean }[] = [];
+  for (let f = 0; f < frames; f++) {
+    const n = a.move ? DUELIST_TREE[a.move] : undefined;
+    const k = keys[next];
+    const go = !!k && (next === 0 ? f === 0 : a.mode === 'attack' && pressedFor !== a.move && !!n?.win && a.moveFrame >= n.win[0] + (a.mvStartup - n.f[0]));
+    if (go) { pressedFor = a.move ?? ''; next++; }
+    const stunned = b.mode === 'hitstun';
+    step(s, { 1: go ? (k === 'L' ? B.LIGHT : B.HEAVY) : 0, 2: each(a, b) });
+    for (const e of s.events) if (e.k === 'hit' && e.v === 2) events.push({ f, vx: b.vx, vy: b.vy, ender: e.ender, stunned });
+  }
+  return { s, a, b, events };
+}
+
+test('Floor splat that catches them in the air slams them down, then the floor bounces them up', () => {
+  let bounced = false;
+  const r = drive('LHH', (a, b) => {
+    if (a.move === 'lhh' && a.moveFrame === 14 && b.grounded) { b.y -= 30; b.grounded = false; b.vy = 0; } // a juggle
+    if (b.mode === 'hitstun' && b.vy < 0 && b.lastHitBy === 1 && a.move !== 'upHeavy') bounced = true;
+    return 0;
+  }, 120);
+  const splat = r.events.find((e) => e.ender === 'splat');
+  assert.ok(splat, 'the splat landed');
+  assert.ok(splat!.vy > 0, `heading down at the hit (vy ${splat!.vy})`);
+  assert.ok(bounced, 'the floor bounced them up');
+});
+
+test('Side switch keeps the foe\'s DI (holding up or down bends the throw)', () => {
+  const launch = (mask: number) => drive('HLH', (a) => (a.move === 'hlh' ? mask : 0), 120).events.find((e) => e.ender === 'switch')!;
+  const up = launch(B.UP), down = launch(B.DOWN), none = launch(0);
+  assert.ok(up && down && none, 'the switch landed every time');
+  assert.ok(up.vy < none.vy && none.vy < down.vy, `vy up ${up.vy.toFixed(1)} none ${none.vy.toFixed(1)} down ${down.vy.toFixed(1)}`);
+});
+
+test('stun run ownership: a second attacker makes the run mixed, and only the owner\'s ender stretches the cap', () => {
+  const p = { mode: 'idle', stunRun: 0, stunFree: 0, runBy: -1 } as unknown as Player;
+  noteRunHit(p, 1);
+  assert.equal(p.runBy, 1, 'fresh run belongs to the first attacker');
+  p.mode = 'hitstun';
+  p.stunRun = 80;
+  noteRunHit(p, 1);
+  assert.equal(p.runBy, 1, 'same attacker keeps it');
+  enderStunRun(p, 1, false, 40);
+  assert.equal(p.stunRun, STUN_CAP - 1 - 40, 'owner\'s ender keeps the cap off its own launch');
+  noteRunHit(p, 3);
+  assert.equal(p.runBy, RUN_MIXED, 'a second attacker mixes the run');
+  p.stunRun = 80;
+  enderStunRun(p, 3, false, 40);
+  assert.equal(p.stunRun, 80, 'a scrum ender leaves the cap alone');
+  enderStunRun(p, 3, true, 50);
+  assert.equal(p.stunRun, 80, 'nor does a scrum follow-up give a fresh budget');
+  noteRunHit(p, 1);
+  assert.equal(p.runBy, RUN_MIXED, 'stays mixed for the rest of the run');
+});
+
+test('in a scrum, a second attacker\'s string ender cannot dodge the 1.5 s cap', () => {
+  const s: GameState = createMatch([{ id: 1, name: 'A', arch: 'duelist' }, { id: 2, name: 'B', arch: 'duelist' }, { id: 3, name: 'C', arch: 'duelist' }]);
+  for (let i = 0; i < 5; i++) step(s, {});
+  const [a, b, c] = s.players;
+  b.x = a.x + 45;
+  c.x = b.x + 45;
+  a.facing = 1;
+  b.facing = -1;
+  c.facing = -1;
+  // C opens on B, then A runs a full K,K,K on B inside C's stun: the run is mixed, so the ender can't reset it
+  // continuous hit-stun counted here, independently of the sim's own counter (gaps under 15 frames don't end it)
+  let next = 0, pressedFor = '', run = 0, free = 0, longest = 0, sawMixed = false;
+  for (let f = 0; f < 240; f++) {
+    const n = a.move ? DUELIST_TREE[a.move] : undefined;
+    const k = 'HHH'[next];
+    const go = f >= 6 && !!k && (next === 0 ? f === 6 : a.mode === 'attack' && pressedFor !== a.move && !!n?.win && a.moveFrame >= n.win[0] + (a.mvStartup - n.f[0]));
+    if (go) { pressedFor = a.move ?? ''; next++; }
+    step(s, { 1: go ? (k === 'L' ? B.LIGHT : B.HEAVY) : 0, 3: f === 0 ? B.LIGHT : 0 });
+    if (b.runBy === RUN_MIXED) sawMixed = true;
+    if (b.mode === 'hitstun') { run++; free = 0; } else if (++free >= 15) run = 0;
+    longest = Math.max(longest, run);
+  }
+  assert.ok(sawMixed, 'C and A both hit B in one run');
+  assert.ok(longest <= STUN_CAP + 1, `B stayed in hit-stun ${longest} frames in a row`);
+});
 
 test('Side switch (K,J,K): throws them behind you', () => {
   for (const damage of [0, 60]) {

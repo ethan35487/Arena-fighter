@@ -340,6 +340,46 @@ const RECIPES: Record<CueId, (v: Voice) => void> = {
     tone(v, 'sine', 120, 60, 0.09, 0.55);
     noise(v, 'lowpass', 1000, 300, 0.07, 0.4);
   },
+  // Combo enders: the heavy cut, then one accent that sounds like the job. Kept short so a chain stays readable.
+  // Safe push: a clean steel ring, the "done, you're clear" ping.
+  enderPush: (v) => {
+    cut(v, 1.1, 120, 0.14);
+    ring(v, 2350, 0.3, 0.22);
+  },
+  // Kill move: a deep boom under the cut and a low toll, a smaller cousin of the KO.
+  enderKill: (v) => {
+    cut(v, 1.3, 90, 0.3);
+    tone(v, 'sine', 110, 40, 0.45, 0.9);
+    ring(v, 520, 0.6, 0.24, 0.015);
+  },
+  // Launcher: a rising whoosh after the cut, the foe going up.
+  enderLaunch: (v) => {
+    cut(v, 1.1, 120, 0.14);
+    whoosh(v, 400, 3600, 0.3, 0.45, 0.2, 1.4, 0.02);
+  },
+  // Floor splat: a falling whoosh into a floor-shaking thud.
+  enderSplat: (v) => {
+    cut(v, 1.2, 100, 0.2);
+    whoosh(v, 2600, 300, 0.14, 0.4, 0.03, 1.2);
+    tone(v, 'sine', 70, 28, 0.35, 1, 0.06);
+  },
+  // Guard crush: a heavy clang with a crack, the guard giving way.
+  enderCrush: (v) => {
+    steelStrike(v, 1.1, 0.75, 0, true);
+    ring(v, 760, 0.4, 0.3);
+    noise(v, 'bandpass', 5200, 2600, 0.07, 0.35, 0.03, 4);
+    tone(v, 'sine', 120, 50, 0.18, 0.7);
+  },
+  // Side switch: a whoosh that passes over and drops in pitch, the foe flying past you.
+  enderSwitch: (v) => {
+    cut(v, 1.1, 120, 0.14);
+    whoosh(v, 3200, 700, 0.26, 0.45, 0.12, 1.2, 0.02);
+  },
+  // Crowd clear: a wide noise shockwave sweeping out, like a small burst.
+  enderCrowd: (v) => {
+    cut(v, 1.1, 110, 0.16);
+    noise(v, 'bandpass', 300, 2800, 0.3, 0.45, 0.02, 1.2);
+  },
   // Feint: a short bright glint that is snatched away, the fake-out.
   feint: (v) => {
     ring(v, 2900, 0.22, 0.2);

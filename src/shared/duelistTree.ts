@@ -27,6 +27,11 @@ export interface TreeNode {
   ends?: boolean;
   /** Duelist-only hitbox (sword reach already included), when the clip's blade path differs from the shared move's box. */
   hb?: { x: number; y: number; w: number; h: number; centred?: boolean };
+  /**
+   * Root motion on the ground (the clip travels): on move frame `at` frames from the hitbox start (negative = before
+   * it), set vx to `vx` px/frame forward; with `vy` (px/frame, negative = up) it also leaves the floor as a hop.
+   */
+  travel?: { at: number; vx: number; vy?: number };
 }
 
 /**
@@ -49,16 +54,16 @@ export const DUELIST_TREE: Record<string, TreeNode> = {
   finisherRecoil: { ends: true, clip: 'l3', f: [12, 5, 18], link: 1, stun: 25 },
   downHeavy: { ends: true, clip: 'l2h', f: [19, 6, 19], link: 0, stun: 33, hb: { x: 54, y: -62, w: 104, h: 88 } }, // Wheel cleave: over the top, stops level at the shoulder (front only)
   upHeavy: { clip: 'l1h', f: [16, 5, 19], link: 0, win: [17, 21, 32], routes: { light: 'lhl', heavy: 'lhh' }, stun: 36, hb: { x: 40, y: -64, w: 60, h: 124 } }, // Rising launcher: from the floor in front up past the head (the shared box sat above a standing foe's head, so L,H never connected)
-  lhl: { ends: true, clip: 'lhl', f: [11, 5, 20], link: 0, stun: 30 },
+  lhl: { ends: true, clip: 'lhl', f: [11, 5, 20], link: 0, stun: 30, travel: { at: -2, vx: 3, vy: -8 } },
   lhh: { ends: true, clip: 'lhh', f: [19, 6, 21], link: 0, stun: 33 },
   // H branch
   sideHeavy: { clip: 'heavy', f: [20, 5, 18], link: 0, win: [21, 25, 36], routes: { light: 'hl', heavy: 'hh' }, stun: 30 },
   hl: { clip: 'hl', f: [11, 3, 16], link: 0, win: [11, 14, 24], routes: { light: 'hll', heavy: 'hlh' }, stun: 24 },
-  hll: { ends: true, clip: 'hll', f: [11, 4, 15], link: 0, stun: 24 },
-  hlh: { ends: true, clip: 'hlh', f: [18, 5, 21], link: 0, stun: 30 },
+  hll: { ends: true, clip: 'hll', f: [11, 4, 15], link: 0, stun: 24, hb: { x: 58, y: -46, w: 44, h: 32 } }, // Iron ram: the blade driven forward at chest height (x 39..77, y -60..-32, plus a few px of grace)
+  hlh: { ends: true, clip: 'hlh', f: [18, 5, 21], link: 0, stun: 30, travel: { at: 0, vx: 11 } },
   hh: { clip: 'hh', f: [20, 6, 20], link: 0, win: [21, 26, 38], routes: { light: 'hhl', heavy: 'hhh' }, stun: 30 },
   hhl: { ends: true, clip: 'hhl', f: [13, 6, 17], link: 0, stun: 25, hb: { x: 0, y: -30, w: 150, h: 56, centred: true } }, // Reversing cut: continues H→H's turn: falls behind, wheels under, up the front (low sweep, both sides)
-  hhh: { ends: true, clip: 'hhh', f: [24, 6, 22], link: 0, stun: 36 },
+  hhh: { ends: true, clip: 'hhh', f: [24, 6, 22], link: 0, stun: 36, travel: { at: -8, vx: 3, vy: -7 } },
   // Dash attacks start a branch: the light one acts as L, the heavy one as H.
   // Ghost Step: the box reaches the blade's low cut in front (x 40-82) and still covers the body you pass through.
   ghostStep: { clip: 'dashLight', f: [11, 4, 15], link: 0, win: [12, 15, 26], routes: { light: 'sideLight', heavy: 'upHeavy' }, stun: 18, hb: { x: 20, y: -40, w: 130, h: 60 } },

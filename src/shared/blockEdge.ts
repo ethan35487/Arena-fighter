@@ -6,7 +6,7 @@
 // Shared sim code: deterministic, plain data only. Every attack stays parryable: nothing here touches the parry.
 
 import type { Player } from './sim';
-import { duelistNode } from './duelistTree';
+import { kitNode } from './fighterKit';
 
 /** Frames the blocker can act before the blocked attacker's next action (route link or end of the swing). */
 export const BLOCK_EDGE = 8;
@@ -19,11 +19,11 @@ export const BLOCK_RECOIL_PX = 10;
 export const BLOCK_RECOIL_FRAMES = 6;
 
 /**
- * Move frame of the attacker's next action without any block lag: the route's cancel point in a grounded Duelist
+ * Move frame of the attacker's next action without any block lag: the route's cancel point in a grounded combo-tree
  * string (it comes out there, hit or whiff), otherwise the end of the swing.
  */
 function nextActionFrame(att: Player): number {
-  const node = att.arch === 'duelist' && att.grounded && att.move ? duelistNode(att.move) : undefined;
+  const node = att.grounded && att.move ? kitNode(att, att.move) : undefined;
   if (node?.win && node.routes) return node.win[1] + (att.mvStartup - node.f[0]);
   return att.mvTotal - att.blockLag;
 }
