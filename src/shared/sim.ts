@@ -100,6 +100,8 @@ export interface Player {
   /** J and K: [frames left, frames since the press] (inputHold.ts). */
   holdLight: [number, number];
   holdHeavy: [number, number];
+  /** J/K bits pressed in the last inputBufferFrames frames of the block-stun you're in (inputHold.ts). */
+  lateStun: number;
   respawnTimer: number;
   eliminated: boolean;
   placement: number;
@@ -370,7 +372,7 @@ export function createMatch(setups: PlayerSetup[], config: GameConfig = DEFAULT_
       damage: 0, lives: config.startingLives, kills: 0, streak: 0, shell: false, lastHitBy: -1, lastHitFrame: -9999,
       invuln: 0, respawnInvuln: false, hitstop: 0, shieldHp: shield, shieldPressFrame: -9999, guardDropAt: -9999,
       combo: 0, comboTimer: 0,
-      btn: 0, prev: 0, buffer: 0, bufferTimer: 0, holdLight: [0, 0], holdHeavy: [0, 0], respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
+      btn: 0, prev: 0, buffer: 0, bufferTimer: 0, holdLight: [0, 0], holdHeavy: [0, 0], lateStun: 0, respawnTimer: 0, eliminated: false, placement: 0, flash: 0,
       loadout: { ...(s.loadout ?? emptyLoadout()), perks }, variants: moveVariants(s.arch, s.loadout), chain: 0, route: '',
       riposte: 0, riposteTarget: -1, parryPrev: -9999, shieldContact: false, parryChain: 0, parryChainAt: -PARRY_CHAIN_GAP - 1, lunge: 0,
       feints: FEINTS_PER_LIFE, feintTimer: 0,
