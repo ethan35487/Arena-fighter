@@ -1,7 +1,7 @@
 // Combat sound mixing: event -> cue mapping, own-fight priority and the crowd voice cap.
 // Run: npx tsx test/audioMix.test.ts
 import assert from 'node:assert/strict';
-import { cueFor, VoiceLimiter, HEAVY_DMG, OTHERS_GAIN, SPECTATOR_GAIN, MAX_VOICES, MAX_OTHER_VOICES, OTHER_REPEAT_GAP } from '../src/client/audioMix';
+import { cueFor, ENDER_CUE, VoiceLimiter, HEAVY_DMG, OTHERS_GAIN, SPECTATOR_GAIN, MAX_VOICES, MAX_OTHER_VOICES, OTHER_REPEAT_GAP } from '../src/client/audioMix';
 import type { GameEvent } from '../src/shared/sim';
 
 function test(name: string, fn: () => void) {
@@ -18,6 +18,14 @@ const hit = (a: number, v: number, dmg: number): GameEvent => ({ k: 'hit', a, v,
 test('light and heavy hits pick different cues', () => {
   assert.equal(cueFor(hit(1, 2, HEAVY_DMG - 1), 1)?.id, 'lightHit');
   assert.equal(cueFor(hit(1, 2, HEAVY_DMG), 1)?.id, 'heavyHit');
+});
+test('every combo ender has its own hit cue, and a blocked guard crush its own block cue', () => {
+  const ids = new Set(Object.values(ENDER_CUE));
+  assert.equal(ids.size, Object.keys(ENDER_CUE).length, 'one cue per job');
+  for (const kind of Object.keys(ENDER_CUE) as (keyof typeof ENDER_CUE)[]) {
+    assert.equal(cueFor({ ...hit(1, 2, 3), ender: kind } as GameEvent, 1)?.id, ENDER_CUE[kind]);
+  }
+  assert.equal(cueFor({ k: 'block', a: 1, v: 2, x: 0, y: 0, crush: true }, 1)?.id, 'enderCrush');
 });
 test('parry, perfect parry, guard break, burst and KO each map', () => {
   assert.equal(cueFor({ k: 'parry', a: 1, v: 2, x: 0, y: 0, perfect: false }, 1)?.id, 'parry');
