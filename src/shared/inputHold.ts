@@ -3,7 +3,7 @@
 // expired before the combo window opened and was silently eaten: the classic "button didn't respond".
 // Rules it keeps: only J and K are held (W, Space, L, Shift and I keep the plain buffer, so nothing turns into a
 // late jump, guard, dash or special cancel), only in your own lockouts (never in hit-stun), and among swings only in
-// Duelist combo-tree moves that have routes. Those can only be cancelled on hit into a special, so a held J or K
+// combo-tree moves that have routes (fighterKit.ts). Those can only be cancelled on hit into a special, so a held J or K
 // becomes the next route or a fresh swing after recovery, never an automatic hit-confirmed cancel.
 // Block-stun keeps only the end of the plain buffer: a J or K pressed in its last inputBufferFrames frames waits for
 // the first frame you can act (the block reversal, blockEdge.ts), instead of running out a frame or two early. It
@@ -14,7 +14,7 @@
 import type { Player } from './sim';
 import type { GameConfig } from './config';
 import { B } from './input';
-import { duelistNode } from './duelistTree';
+import { kitNode } from './fighterKit';
 
 /** The buttons that can be held. */
 export const HOLD_BITS = B.LIGHT | B.HEAVY;
@@ -32,8 +32,8 @@ export function notePress(p: Player, pressed: number, cfg: GameConfig) {
 /** True while you're locked in a move you chose and a press can't be used yet (see the rules above). */
 export function holdsPresses(p: Player): boolean {
   if (p.mode === 'dash' || p.mode === 'parry' || p.mode === 'landing') return true;
-  if (p.mode !== 'attack' || p.arch !== 'duelist' || !p.grounded || !p.move) return false;
-  return !!duelistNode(p.move)?.routes;
+  if (p.mode !== 'attack' || !p.grounded || !p.move) return false;
+  return !!kitNode(p, p.move)?.routes;
 }
 
 /** One frame (skipped in hit-stop, like the buffer): count down unless held, and clear a button that ran out. */

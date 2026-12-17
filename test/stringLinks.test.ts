@@ -3,7 +3,8 @@
 // real combo and not three separate swings.
 // Run: npx tsx test/stringLinks.test.ts
 import assert from 'node:assert/strict';
-import { createMatch, step, GameState, HEAVY_LINK_MAX_DAMAGE } from '../src/shared/sim';
+import { createMatch, step, GameState } from '../src/shared/sim';
+import { HEAVY_LINK_MAX_DAMAGE } from '../src/shared/fighterKit';
 import { DUELIST_TREE } from '../src/shared/duelistTree';
 import { B } from '../src/shared/input';
 
